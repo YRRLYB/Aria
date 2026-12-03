@@ -252,6 +252,7 @@ export function SettingsPanel({
   onNeteaseAccountChange,
   onSourceAccountChange,
   onOpenPrivateCloud,
+  onOpenPluginMarketplace,
   autoCrossSourceEnabled = true,
   onAutoCrossSourceEnabledChange,
   crossSourceBindingCount = 0,
@@ -307,6 +308,7 @@ export function SettingsPanel({
   /** Fired after a non-NetEase source account changes so the header can refresh. */
   onSourceAccountChange?: () => void;
   onOpenPrivateCloud?: () => void;
+  onOpenPluginMarketplace?: () => void;
   autoCrossSourceEnabled?: boolean;
   onAutoCrossSourceEnabledChange?: (enabled: boolean) => void;
   crossSourceBindingCount?: number;
@@ -696,7 +698,7 @@ export function SettingsPanel({
 
           {showSection("plugins") && (
             <section className="settings-section pb-7">
-              <PluginCenterPanel />
+              <PluginCenterPanel onOpenMarketplace={onOpenPluginMarketplace} />
             </section>
           )}
 

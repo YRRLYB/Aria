@@ -23,6 +23,7 @@ import {
 import { resolvePluginRelativePath, type AriaPluginManifest } from "./manifest";
 import { OfficialRuntime, type OfficialRuntimeOptions, type WorkerTarget } from "./officialRuntime";
 import { CommunityScriptManager } from "./communityRuntime";
+import { PluginCatalogService, type PluginCatalogServiceOptions } from "./catalog";
 import type { KillSwitchState } from "./security";
 
 function resolvePluginSourceId(manifest: AriaPluginManifest): SourceId | null {
@@ -89,12 +90,15 @@ export class PluginRuntimeHost {
   readonly manager: PluginManager;
   readonly runtime: OfficialRuntime;
   readonly community: CommunityScriptManager;
+  readonly catalog: PluginCatalogService;
   private readonly registeredSourceIds = new Map<string, SourceId>();
   private readonly officialOverrideIds = new Map<string, BuiltinSourceId>();
 
   constructor(
     manager: PluginManager = getDefaultPluginManager(),
-    runtimeOptions: Omit<OfficialRuntimeOptions, "onWorkerCrash"> = {},
+    runtimeOptions: Omit<OfficialRuntimeOptions, "onWorkerCrash"> & {
+      catalogOptions?: PluginCatalogServiceOptions;
+    } = {},
   ) {
     this.manager = manager;
     this.runtime = new OfficialRuntime(this.manager, {
@@ -105,6 +109,10 @@ export class PluginRuntimeHost {
     });
     this.community = new CommunityScriptManager(this.manager.dataDir, {
       httpFetcher: runtimeOptions.httpFetcher,
+    });
+    this.catalog = new PluginCatalogService(this.manager.dataDir, {
+      httpFetcher: runtimeOptions.httpFetcher,
+      ...runtimeOptions.catalogOptions,
     });
   }
 

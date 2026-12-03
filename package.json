@@ -14,7 +14,7 @@
     "build:native": "node scripts/build-native.cjs",
     "build:web": "vite build",
     "build:server": "node -e \"require('node:fs').rmSync('dist-server',{recursive:true,force:true})\" && esbuild server/index.ts --bundle --platform=node --format=cjs --external:NeteaseCloudMusicApi --external:sharp --external:quickjs-emscripten --external:node:sqlite --outfile=dist-server/index.cjs && node scripts/copy-ncm-runtime.cjs",
-    "build:desktop": "npm run ensure:mpv && npm run build:native && npm run build:updater && npm run build:web && npm run build:server",
+    "build:desktop": "npm run ensure:mpv && npm run build:native && npm run build:updater && npm run build:web && npm run build:server && npm run build:plugins",
     "dist:beta": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --win nsis --x64",
     "dist:mac": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --mac --x64 --arm64",
     "dist:linux": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --linux --x64",

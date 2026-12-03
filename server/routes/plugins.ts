@@ -268,6 +268,164 @@ export function createPluginsRouter(
     }
   });
 
+  async function respondInstallZip(
+    res: express.Response,
+    next: express.NextFunction,
+    zipBuffer: Buffer,
+    options: { allowPermissionExpansion?: boolean; allowUnsignedDev?: boolean },
+  ) {
+    try {
+      const installed = await controller.installFromZip(zipBuffer, options);
+      res.status(201).json({ plugin: installed });
+    } catch (error) {
+      if (error instanceof PluginPermissionExpansionError) {
+        res.status(error.status).json({
+          error: error.message,
+          code: error.code,
+          addedPermissions: error.addedPermissions,
+        });
+        return;
+      }
+      next(error);
+    }
+  }
+
+  router.get("/catalog", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件目录服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+      const installed = await controller.listPlugins();
+      res.json(await runtimeHost.catalog.getCatalog(installed, { refresh }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/catalog/install", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件目录服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      const body = z
+        .object({
+          pluginId: z.string().trim().min(1).max(160),
+          allowPermissionExpansion: z.boolean().optional(),
+        })
+        .parse(req.body);
+      const pkg = await runtimeHost.catalog.resolveOfficialPluginPackage(body.pluginId);
+      await respondInstallZip(res, next, pkg.zipBuffer, {
+        allowPermissionExpansion: body.allowPermissionExpansion,
+        allowUnsignedDev: pkg.allowUnsignedDev,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/subscriptions", async (_req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        res.json({ subscriptions: [] });
+        return;
+      }
+      res.json({ subscriptions: await runtimeHost.catalog.listSubscriptions() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/subscriptions", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件订阅服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      const body = z
+        .object({
+          url: z.string().trim().url().max(1000),
+          name: z.string().trim().max(120).optional(),
+        })
+        .parse(req.body);
+      const result = await runtimeHost.catalog.addSubscription(body);
+      const installedScripts = await runtimeHost.community.listScripts();
+      const synced = await runtimeHost.catalog.getSubscriptionPlugins(
+        result.subscription.id,
+        installedScripts,
+      );
+      res.status(201).json(synced);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/subscriptions/:subId/plugins", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件订阅服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+      const installedScripts = await runtimeHost.community.listScripts();
+      res.json(
+        await runtimeHost.catalog.getSubscriptionPlugins(
+          req.params.subId,
+          installedScripts,
+          { refresh },
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/subscriptions/install", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件订阅服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      const body = z
+        .object({
+          url: z.string().trim().url().max(1000),
+          filename: z.string().trim().min(1).max(160).optional(),
+          allowedHosts: z.array(z.string().trim().min(1).max(255)).optional(),
+          protocol: z.enum(["lx", "musicfree"]).optional(),
+          previewOnly: z.boolean().optional(),
+        })
+        .parse(req.body);
+      const fetched = await runtimeHost.catalog.fetchCommunityScriptFromUrl(
+        body.url,
+        body.filename,
+      );
+      if (body.previewOnly) {
+        res.json({
+          filename: fetched.filename,
+          preview: fetched.preview,
+        });
+        return;
+      }
+      const script = await runtimeHost.community.installScript({
+        filename: body.filename ?? fetched.filename,
+        code: fetched.code,
+        allowedHosts: body.allowedHosts ?? fetched.preview.detectedHosts,
+        protocol: body.protocol ?? fetched.preview.protocol,
+      });
+      res.status(201).json({ script });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete("/subscriptions/:subId", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "插件订阅服务未挂载", "CATALOG_NOT_AVAILABLE");
+      }
+      res.json(await runtimeHost.catalog.removeSubscription(req.params.subId));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post(
     "/install",
     express.raw({ type: ["application/zip", "application/octet-stream"], limit: "32mb" }),
@@ -282,19 +440,8 @@ export function createPluginsRouter(
         }
         const allowPermissionExpansion =
           req.query.allowPermissionExpansion === "true" || req.query.allowPermissionExpansion === "1";
-        const installed = await controller.installFromZip(req.body, {
-          allowPermissionExpansion,
-        });
-        res.status(201).json({ plugin: installed });
+        await respondInstallZip(res, next, req.body, { allowPermissionExpansion });
       } catch (error) {
-        if (error instanceof PluginPermissionExpansionError) {
-          res.status(error.status).json({
-            error: error.message,
-            code: error.code,
-            addedPermissions: error.addedPermissions,
-          });
-          return;
-        }
         next(error);
       }
     },

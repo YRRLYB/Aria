@@ -88,7 +88,8 @@ export type ViewId =
   | "privateCloud"
   | "stats"
   | "settings"
-  | "listenTogether";
+  | "listenTogether"
+  | "plugins";
 
 export const navItems = [
   { id: "home" as const, label: "主页", icon: Home },

@@ -234,6 +234,10 @@ function PluginConfigForm({
 }
 
 export type PluginCenterPanelProps = {
+  section?: "all" | "official" | "community";
+  refreshTrigger?: number;
+  onOpenMarketplace?: () => void;
+  onPluginsChanged?: () => void;
   initialPlugins?: UiPluginSummary[];
   initialCommunityScripts?: UiCommunityScript[];
   initialKillSwitch?: UiKillSwitchState | null;
@@ -242,6 +246,10 @@ export type PluginCenterPanelProps = {
 };
 
 export function PluginCenterPanel({
+  section = "all",
+  refreshTrigger = 0,
+  onOpenMarketplace,
+  onPluginsChanged,
   initialPlugins,
   initialCommunityScripts,
   initialKillSwitch = null,
@@ -302,6 +310,7 @@ export function PluginCenterPanel({
         res.script,
       ]);
       setNotice(`已导入社区脚本 ${res.script.name}（请在下方确认允许访问的外网域名）`);
+      onPluginsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入社区脚本失败");
     } finally {
@@ -312,7 +321,7 @@ export function PluginCenterPanel({
   useEffect(() => {
     if (initialPlugins !== undefined) return;
     void refresh();
-  }, [initialPlugins, refresh]);
+  }, [initialPlugins, refresh, refreshTrigger]);
 
   async function handleInstallFile(file: Blob, fileName: string, allowPermissionExpansion = false) {
     setInstalling(true);
@@ -333,6 +342,7 @@ export function PluginCenterPanel({
         setPendingExpansion(null);
         setNotice(`已安装 ${result.plugin.manifest.name} v${result.plugin.currentVersion}`);
         await refresh();
+        onPluginsChanged?.();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "安装插件失败");
@@ -347,6 +357,7 @@ export function PluginCenterPanel({
     setNotice(null);
     try {
       await action();
+      onPluginsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -369,54 +380,65 @@ export function PluginCenterPanel({
         if (dropped) void handleInstallFile(dropped, dropped.name);
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight text-neutral-950">插件中心</h2>
-            {killSwitch && (
-              <Badge className="h-6 px-2.5 text-[11px] font-normal">
-                <ShieldCheck className="mr-1 size-3 text-emerald-600" />
-                安全吊销表 rev.{killSwitch.revision}
-              </Badge>
-            )}
+      {section !== "community" && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold tracking-tight text-neutral-950">插件中心</h2>
+              {killSwitch && (
+                <Badge className="h-6 px-2.5 text-[11px] font-normal">
+                  <ShieldCheck className="mr-1 size-3 text-emerald-600" />
+                  安全吊销表 rev.{killSwitch.revision}
+                </Badge>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              安装经 Ed25519 签名的 `.ariaplugin` 扩展包；支持双版本热更新、10 秒启动崩坏自动回滚与按源参数自动表单。
+            </p>
           </div>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            安装经 Ed25519 签名的 `.ariaplugin` 扩展包；支持双版本热更新、10 秒启动崩坏自动回滚与按源参数自动表单。
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".ariaplugin,.zip"
-            aria-label="选择 .ariaplugin 插件包"
-            className="hidden"
-            onChange={(e) => {
-              const selected = e.target.files?.[0];
-              e.target.value = "";
-              if (selected) void handleInstallFile(selected, selected.name);
-            }}
-          />
-          <Button
-            size="sm"
-            variant="subtle"
-            disabled={loading}
-            onClick={() => void refresh()}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            刷新
-          </Button>
-          <Button
-            size="sm"
-            disabled={installing}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload className="size-3.5" />
-            {installing ? "安装中…" : "安装 .ariaplugin"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".ariaplugin,.zip"
+              aria-label="选择 .ariaplugin 插件包"
+              className="hidden"
+              onChange={(e) => {
+                const selected = e.target.files?.[0];
+                e.target.value = "";
+                if (selected) void handleInstallFile(selected, selected.name);
+              }}
+            />
+            {onOpenMarketplace && (
+              <Button
+                size="sm"
+                variant="glass"
+                onClick={onOpenMarketplace}
+              >
+                打开插件商城
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={loading}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              刷新
+            </Button>
+            <Button
+              size="sm"
+              disabled={installing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="size-3.5" />
+              {installing ? "安装中…" : "安装 .ariaplugin"}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {dragActive && (
         <div className="rounded-xl border-2 border-dashed border-sky-500/50 bg-sky-500/10 px-4 py-3 text-center text-xs font-medium text-sky-700">
@@ -488,7 +510,7 @@ export function PluginCenterPanel({
         </p>
       )}
 
-      {plugins.length === 0 ? (
+      {section !== "community" && (plugins.length === 0 ? (
         <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
           <Package className="size-7 text-neutral-400" />
           <p className="text-sm font-medium text-neutral-800">
@@ -726,9 +748,10 @@ export function PluginCenterPanel({
             );
           })}
         </div>
-      )}
+      ))}
 
-      <div className="settings-row-divider border-t pt-5">
+      {section !== "official" && (
+        <div className={cn(section === "all" && "settings-row-divider border-t pt-5")}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-neutral-950">
@@ -890,7 +913,8 @@ export function PluginCenterPanel({
             })}
           </div>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -152,6 +152,7 @@ export async function buildOfficialPluginZip(pluginKey, options = {}) {
     }
 
     const zipBuffer = createZipBuffer(files);
+    const zipSha256 = crypto.createHash("sha256").update(zipBuffer).digest("hex");
     let outPath = null;
     if (options.outPath) {
       outPath = path.resolve(options.outPath);
@@ -163,6 +164,7 @@ export async function buildOfficialPluginZip(pluginKey, options = {}) {
       manifest,
       bundleBytes: bundleBuf.byteLength,
       zipBytes: zipBuffer.byteLength,
+      zipSha256,
       zipBuffer,
       outPath,
     };
@@ -192,6 +194,7 @@ async function runCli() {
     buildAll || !pluginName ? Object.keys(OFFICIAL_PLUGIN_PACKAGES) : [pluginName];
 
   const privateKeyPem = keyPath ? await readFile(path.resolve(keyPath), "utf8") : undefined;
+  const catalogEntries = [];
   for (const key of keys) {
     const entry = OFFICIAL_PLUGIN_PACKAGES[key];
     if (!entry) {
@@ -202,16 +205,43 @@ async function runCli() {
     const manifest = JSON.parse(
       await readFile(path.join(REPO_ROOT, "packages", entry.dir, "aria-plugin.json"), "utf8"),
     );
-    const outPath = path.join(outDir, `${manifest.id}.ariaplugin`);
+    const filename = `${manifest.id}.ariaplugin`;
+    const outPath = path.join(outDir, filename);
     const result = await buildOfficialPluginZip(key, {
       privateKeyPem,
       outPath,
       versionOverride: versionOverride ?? undefined,
     });
+    catalogEntries.push({
+      id: result.manifest.id,
+      version: result.manifest.version,
+      filename,
+      sha256: result.zipSha256,
+      sizeBytes: result.zipBytes,
+      signed: Boolean(privateKeyPem),
+    });
     console.log(
       `[build-official-plugins] ${result.manifest.id}@${result.manifest.version} -> ${result.outPath} (${result.zipBytes} bytes, signed=${Boolean(privateKeyPem)})`,
     );
   }
+
+  await mkdir(outDir, { recursive: true });
+  const catalogPath = path.join(outDir, "catalog.json");
+  await writeFile(
+    catalogPath,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        signed: Boolean(privateKeyPem),
+        plugins: catalogEntries,
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  console.log(`[build-official-plugins] wrote catalog -> ${catalogPath}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

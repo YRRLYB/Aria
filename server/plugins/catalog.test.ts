@@ -1,0 +1,251 @@
+import http from "node:http";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { afterEach, describe, expect, it } from "vitest";
+import { createPluginsRouter } from "../routes/plugins";
+import { PluginManager } from "./manager";
+import { PluginRuntimeHost } from "./runtimeHost";
+import { generateEd25519KeyPairForTests } from "./security";
+
+async function startMockServer(
+  handler: http.RequestListener,
+): Promise<{ server: http.Server; baseUrl: string }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return { server, baseUrl: `http://127.0.0.1:${port}` };
+}
+
+describe("Plugin Marketplace catalog & community subscriptions", () => {
+  const hosts: PluginRuntimeHost[] = [];
+  const servers: http.Server[] = [];
+  const dirsToClean: string[] = [];
+
+  afterEach(async () => {
+    while (hosts.length) {
+      await hosts.pop()!.disposeAll();
+    }
+    while (servers.length) {
+      await new Promise<void>((resolve) => {
+        servers.pop()!.close(() => resolve());
+      });
+    }
+    while (dirsToClean.length) {
+      await rm(dirsToClean.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  it("serves merged catalog from bundled archives, installs official plugin in 1 click, and marks installed", async () => {
+    const keys = generateEd25519KeyPairForTests();
+    const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+    const bundledDir = await mkdtemp(path.join(tmpdir(), "aria-bundled-plugins-"));
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-catalog-data-"));
+    dirsToClean.push(bundledDir, dataDir);
+
+    const lrclib = await buildOfficialPluginZip("lrclib", {
+      privateKeyPem: keys.privateKeyPem,
+      versionOverride: "1.0.2",
+      outPath: path.join(bundledDir, "aria.lyrics.lrclib.ariaplugin"),
+    });
+    await writeFile(
+      path.join(bundledDir, "catalog.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        updatedAt: "2026-12-03T00:00:00Z",
+        signed: true,
+        plugins: [
+          {
+            id: lrclib.manifest.id,
+            version: lrclib.manifest.version,
+            filename: "aria.lyrics.lrclib.ariaplugin",
+            sha256: lrclib.zipSha256,
+            sizeBytes: lrclib.zipBytes,
+            signed: true,
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const manager = new PluginManager({
+      dataDir,
+      ariaVersion: "0.9.2",
+      publicKeyPem: keys.publicKeyPem,
+    });
+    const host = new PluginRuntimeHost(manager, {
+      reapIntervalMs: 0,
+      catalogOptions: {
+        bundledPluginsDir: bundledDir,
+        remoteCatalogUrl: null,
+      },
+    });
+    hosts.push(host);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/plugins", createPluginsRouter(host));
+    const apiServer = await startMockServer(app);
+    servers.push(apiServer.server);
+
+    const initialCatalogRes = await fetch(`${apiServer.baseUrl}/api/plugins/catalog`);
+    expect(initialCatalogRes.status).toBe(200);
+    const initialCatalog = (await initialCatalogRes.json()) as {
+      plugins: Array<{
+        id: string;
+        version: string;
+        installMode: string;
+        canInstall: boolean;
+        installedVersion: string | null;
+      }>;
+    };
+    const lrcEntry = initialCatalog.plugins.find((p) => p.id === "aria.lyrics.lrclib");
+    expect(lrcEntry).toMatchObject({
+      version: "1.0.2",
+      installMode: "bundled",
+      canInstall: true,
+      installedVersion: null,
+    });
+
+    const installRes = await fetch(`${apiServer.baseUrl}/api/plugins/catalog/install`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pluginId: "aria.lyrics.lrclib" }),
+    });
+    expect(installRes.status).toBe(201);
+
+    const afterCatalogRes = await fetch(`${apiServer.baseUrl}/api/plugins/catalog`);
+    const afterCatalog = (await afterCatalogRes.json()) as {
+      plugins: Array<{ id: string; installedVersion: string | null; hasUpdate: boolean }>;
+    };
+    expect(afterCatalog.plugins.find((p) => p.id === "aria.lyrics.lrclib")).toMatchObject({
+      installedVersion: "1.0.2",
+      hasUpdate: false,
+    });
+  });
+
+  it("blocks local SSRF subscriptions in strict mode and installs MusicFree feed scripts when allowed", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-sub-data-"));
+    dirsToClean.push(dataDir);
+    await mkdir(dataDir, { recursive: true });
+
+    const remoteFeed = await startMockServer((req, res) => {
+      if (req.url === "/feed.json") {
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            name: "测试社区订阅仓库",
+            plugins: [
+              {
+                name: "Demo LX Resolver",
+                version: "1.1.0",
+                author: "Tester",
+                description: "Test LX resolver from subscription",
+                url: `${remoteFeed.baseUrl}/demo-lx.js`,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (req.url === "/demo-lx.js") {
+        res.setHeader("content-type", "application/javascript");
+        res.end(`
+          // @name Demo LX Resolver
+          // @version 1.1.0
+          // @author Tester
+          lx.on(lx.EVENT_NAMES.request, async () => {
+            const resp = await lx.request("https://api.community.test/v1/url");
+            return { url: resp.body.url };
+          });
+        `);
+        return;
+      }
+      res.statusCode = 404;
+      res.end("not found");
+    });
+    servers.push(remoteFeed.server);
+
+    const keys = generateEd25519KeyPairForTests();
+    const manager = new PluginManager({
+      dataDir,
+      ariaVersion: "0.9.2",
+      publicKeyPem: keys.publicKeyPem,
+    });
+
+    // Strict SSRF check rejects 127.0.0.1 subscription URLs
+    const strictHost = new PluginRuntimeHost(manager, { reapIntervalMs: 0 });
+    hosts.push(strictHost);
+    await expect(
+      strictHost.catalog.addSubscription({ url: `${remoteFeed.baseUrl}/feed.json` }),
+    ).rejects.toMatchObject({ code: "COMMUNITY_SSRF_BLOCKED" });
+
+    // Local test host allows mock subscription endpoints
+    const testHost = new PluginRuntimeHost(manager, {
+      reapIntervalMs: 0,
+      catalogOptions: { allowLocalUrlsForTests: true },
+    });
+    hosts.push(testHost);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/plugins", createPluginsRouter(testHost));
+    const apiServer = await startMockServer(app);
+    servers.push(apiServer.server);
+
+    const addRes = await fetch(`${apiServer.baseUrl}/api/plugins/subscriptions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: `${remoteFeed.baseUrl}/feed.json` }),
+    });
+    expect(addRes.status).toBe(201);
+    const added = (await addRes.json()) as {
+      subscription: { id: string; name: string; pluginCount: number };
+      plugins: Array<{ name: string; url: string; installed: boolean }>;
+    };
+    expect(added.subscription.name).toBe("测试社区订阅仓库");
+    expect(added.subscription.pluginCount).toBe(1);
+    expect(added.plugins[0].installed).toBe(false);
+
+    const previewRes = await fetch(`${apiServer.baseUrl}/api/plugins/subscriptions/install`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: added.plugins[0].url, previewOnly: true }),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewJson = (await previewRes.json()) as {
+      preview: { protocol: string; detectedHosts: string[] };
+    };
+    expect(previewJson.preview.protocol).toBe("lx");
+    expect(previewJson.preview.detectedHosts).toEqual(["api.community.test"]);
+
+    const installScriptRes = await fetch(`${apiServer.baseUrl}/api/plugins/subscriptions/install`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        url: added.plugins[0].url,
+        allowedHosts: ["api.community.test"],
+      }),
+    });
+    expect(installScriptRes.status).toBe(201);
+
+    const refreshedRes = await fetch(
+      `${apiServer.baseUrl}/api/plugins/subscriptions/${added.subscription.id}/plugins`,
+    );
+    const refreshed = (await refreshedRes.json()) as {
+      plugins: Array<{ installed: boolean }>;
+    };
+    expect(refreshed.plugins[0].installed).toBe(true);
+
+    const delRes = await fetch(
+      `${apiServer.baseUrl}/api/plugins/subscriptions/${added.subscription.id}`,
+      { method: "DELETE" },
+    );
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ removed: true });
+  });
+});

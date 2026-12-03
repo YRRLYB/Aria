@@ -141,6 +141,122 @@ export type UiPlaybackBusEvent = {
   scrobbleEligible: boolean;
 };
 
+export type UiCatalogIconKey =
+  | "netease"
+  | "qq"
+  | "bilibili"
+  | "youtube"
+  | "lrclib"
+  | "lastfm"
+  | "generic";
+
+export type UiCatalogCategory = "source" | "lyrics" | "integration";
+
+export type UiCatalogPlugin = {
+  id: string;
+  name: string;
+  version: string;
+  tagline: string;
+  description: string;
+  author: string;
+  category: UiCatalogCategory;
+  domains: UiPluginDomain[];
+  accentColor: string;
+  iconKey: UiCatalogIconKey;
+  verifiedOfficial: boolean;
+  builtinEquivalent?: string | null;
+  minAriaVersion: string;
+  changelog: string;
+  tags: string[];
+  permissions: {
+    network: string[];
+    secrets: boolean;
+    playbackEvents: boolean;
+  };
+  installedVersion: string | null;
+  installedEnabled: boolean;
+  installedState: UiPluginLifecycleState | null;
+  hasUpdate: boolean;
+  installMode: "remote" | "bundled" | "unavailable";
+  canInstall: boolean;
+  sizeBytes: number | null;
+  sha256: string | null;
+};
+
+export type UiCatalogResponse = {
+  updatedAt: string;
+  remoteCatalogUrl: string | null;
+  remoteError: string | null;
+  plugins: UiCatalogPlugin[];
+};
+
+export type UiCommunitySubscription = {
+  id: string;
+  name: string;
+  url: string;
+  addedAt: number;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  pluginCount: number;
+};
+
+export type UiSubscriptionPluginItem = {
+  name: string;
+  url: string;
+  version: string;
+  author: string;
+  description: string;
+  protocol?: "lx" | "musicfree";
+  installed: boolean;
+  installedScriptId: string | null;
+};
+
+export type UiCommunityScriptPreview = {
+  filename: string;
+  preview: {
+    name: string;
+    version: string;
+    description: string;
+    author: string;
+    protocol: "lx" | "musicfree";
+    detectedHosts: string[];
+  };
+};
+
+async function parseInstallResponse(response: Response): Promise<PluginInstallResult> {
+  if (response.status === 409) {
+    let body: { code?: string; error?: string; addedPermissions?: string[] } = {};
+    try {
+      body = (await response.json()) as typeof body;
+    } catch {
+      // fallback below
+    }
+    if (body.code === "PLUGIN_PERMISSION_EXPANSION") {
+      return {
+        ok: false,
+        kind: "permission_expansion",
+        message: body.error ?? "插件请求新增权限，需要确认后升级",
+        addedPermissions: Array.isArray(body.addedPermissions) ? body.addedPermissions : [],
+      };
+    }
+    throw new Error(body.error ?? "安装冲突 (409)");
+  }
+
+  if (!response.ok) {
+    let message = `安装失败 (${response.status})`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (typeof body.error === "string" && body.error) message = body.error;
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(message);
+  }
+
+  const payload = (await response.json()) as { plugin: UiPluginSummary };
+  return { ok: true, plugin: payload.plugin };
+}
+
 async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...init,
@@ -179,38 +295,85 @@ export const pluginsApi = {
       },
       body: file,
     });
+    return parseInstallResponse(response);
+  },
 
-    if (response.status === 409) {
-      let body: { code?: string; error?: string; addedPermissions?: string[] } = {};
-      try {
-        body = (await response.json()) as typeof body;
-      } catch {
-        // fallback below
-      }
-      if (body.code === "PLUGIN_PERMISSION_EXPANSION") {
-        return {
-          ok: false,
-          kind: "permission_expansion",
-          message: body.error ?? "插件请求新增权限，需要确认后升级",
-          addedPermissions: Array.isArray(body.addedPermissions) ? body.addedPermissions : [],
-        };
-      }
-      throw new Error(body.error ?? "安装冲突 (409)");
-    }
+  getCatalog(refresh = false): Promise<UiCatalogResponse> {
+    const query = refresh ? "?refresh=1" : "";
+    return jsonRequest(`/api/plugins/catalog${query}`);
+  },
 
-    if (!response.ok) {
-      let message = `安装失败 (${response.status})`;
-      try {
-        const body = (await response.json()) as { error?: string };
-        if (typeof body.error === "string" && body.error) message = body.error;
-      } catch {
-        // ignore parse failure
-      }
-      throw new Error(message);
-    }
+  async installFromCatalog(
+    pluginId: string,
+    options: { allowPermissionExpansion?: boolean } = {},
+  ): Promise<PluginInstallResult> {
+    const response = await fetch(apiUrl("/api/plugins/catalog/install"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        pluginId,
+        allowPermissionExpansion: Boolean(options.allowPermissionExpansion),
+      }),
+    });
+    return parseInstallResponse(response);
+  },
 
-    const payload = (await response.json()) as { plugin: UiPluginSummary };
-    return { ok: true, plugin: payload.plugin };
+  listSubscriptions(): Promise<{ subscriptions: UiCommunitySubscription[] }> {
+    return jsonRequest("/api/plugins/subscriptions");
+  },
+
+  addSubscription(payload: {
+    url: string;
+    name?: string;
+  }): Promise<{
+    subscription: UiCommunitySubscription;
+    plugins: UiSubscriptionPluginItem[];
+  }> {
+    return jsonRequest("/api/plugins/subscriptions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getSubscriptionPlugins(
+    subId: string,
+    refresh = false,
+  ): Promise<{
+    subscription: UiCommunitySubscription;
+    plugins: UiSubscriptionPluginItem[];
+  }> {
+    const query = refresh ? "?refresh=1" : "";
+    return jsonRequest(`/api/plugins/subscriptions/${encodeURIComponent(subId)}/plugins${query}`);
+  },
+
+  previewCommunityScriptUrl(
+    url: string,
+    filename?: string,
+  ): Promise<UiCommunityScriptPreview> {
+    return jsonRequest("/api/plugins/subscriptions/install", {
+      method: "POST",
+      body: JSON.stringify({ url, filename, previewOnly: true }),
+    });
+  },
+
+  installCommunityScriptFromUrl(payload: {
+    url: string;
+    filename?: string;
+    allowedHosts?: string[];
+    protocol?: "lx" | "musicfree";
+  }): Promise<{ script: UiCommunityScript }> {
+    return jsonRequest("/api/plugins/subscriptions/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  removeSubscription(subId: string): Promise<{ removed: boolean }> {
+    return jsonRequest(`/api/plugins/subscriptions/${encodeURIComponent(subId)}`, {
+      method: "DELETE",
+    });
   },
 
   setEnabled(pluginId: string, enabled: boolean): Promise<{ plugin: UiPluginSummary }> {

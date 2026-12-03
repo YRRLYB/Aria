@@ -94,14 +94,10 @@ function isPrivateOrLoopbackIp(ip: string): boolean {
 }
 
 /**
- * Zero-trust URL guard executed BEFORE every QuickJS-WASM outbound request.
- * Blocks SSRF into loopback / RFC1918 / link-local addresses and enforces the
- * user-approved per-script domain allowlist.
+ * Zero-trust SSRF check rejecting non-HTTP protocols, localhost, `.local`,
+ * and loopback / RFC1918 / link-local IP addresses.
  */
-export function assertCommunityUrlAllowed(
-  rawUrl: string,
-  allowedHosts: readonly string[],
-): void {
+export function assertPublicHttpUrl(rawUrl: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -121,6 +117,20 @@ export function assertCommunityUrlAllowed(
   ) {
     throw new HttpError(403, `已拦截社区脚本访问内网或本机地址: ${host}`, "COMMUNITY_SSRF_BLOCKED");
   }
+  return parsed;
+}
+
+/**
+ * Zero-trust URL guard executed BEFORE every QuickJS-WASM outbound request.
+ * Blocks SSRF into loopback / RFC1918 / link-local addresses and enforces the
+ * user-approved per-script domain allowlist.
+ */
+export function assertCommunityUrlAllowed(
+  rawUrl: string,
+  allowedHosts: readonly string[],
+): void {
+  const parsed = assertPublicHttpUrl(rawUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (!isHostAllowedByNetworkPermissions(rawUrl, allowedHosts)) {
     throw new HttpError(
       403,

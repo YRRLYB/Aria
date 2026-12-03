@@ -62,6 +62,12 @@ const CrossSourceDialog = lazy(() =>
 const SettingsPanel = lazy(() =>
   import("@/components/music/SettingsPanels").then((mod) => ({ default: mod.SettingsPanel })),
 );
+const PluginMarketplaceView = lazy(() =>
+  import("@/components/music/PluginMarketplaceView").then((mod) => ({
+    default: mod.PluginMarketplaceView,
+  })),
+);
+import { PluginStoreIcon } from "@/components/music/PluginStoreIcon";
 import ariaIconUrl from "../build/icon.png";
 import { type Track, type ViewId } from "@/data/music";
 import {
@@ -330,6 +336,19 @@ export default function App() {
   const [mediaArtwork, setMediaArtwork] = useState<{ trackId: string; coverUrl: string; data: string | null } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [listenTogetherReturnView, setListenTogetherReturnView] = useState<ViewId>("home");
+  const [pluginsReturnView, setPluginsReturnView] = useState<ViewId>("home");
+  const [pluginUpdateCount, setPluginUpdateCount] = useState(0);
+  const refreshPluginUpdateCount = useCallback(() => {
+    void pluginsApi
+      .getCatalog(false)
+      .then((res) => {
+        setPluginUpdateCount(res.plugins.filter((p) => p.hasUpdate).length);
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    refreshPluginUpdateCount();
+  }, [refreshPluginUpdateCount]);
   const [listenTogetherLobbyMode, setListenTogetherLobbyMode] = useState<"aria" | "netease">("aria");
   const [ariaRoomSubPage, setAriaRoomSubPage] = useState<"main" | "info" | "profile" | "network">("main");
   useEffect(() => {
@@ -599,7 +618,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeView === "playlists" || activeView === "settings" || enabledOnlineSources === null) {
+    if (
+      activeView === "playlists" ||
+      activeView === "settings" ||
+      activeView === "plugins" ||
+      enabledOnlineSources === null
+    ) {
       refreshEnabledOnlineSources();
     }
   }, [activeView, enabledOnlineSources, refreshEnabledOnlineSources]);
@@ -4751,15 +4775,50 @@ export default function App() {
               state={updateState}
               onClick={() => setUpdateToastOpen((prev) => !prev)}
             />
-            <Button
-              variant="glass"
-              size="icon"
-              aria-label={resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
-              title={resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
-              onClick={() => applySmoothTheme(resolvedTheme === "dark" ? "light" : "dark")}
-            >
-              {resolvedTheme === "dark" ? <Sun /> : <Moon />}
-            </Button>
+            <div className="relative">
+              <Button
+                variant="glass"
+                size="icon"
+                aria-label="插件商城"
+                title={pluginUpdateCount > 0 ? `插件商城（${pluginUpdateCount} 项可更新）` : "插件商城"}
+                className={cn(
+                  "aria-plugin-header-btn",
+                  activeView === "plugins" && "is-viewing",
+                )}
+                onClick={() => {
+                  if (activeView === "plugins") {
+                    if (!navigateHistory(-1)) setActiveView(pluginsReturnView);
+                    return;
+                  }
+                  setPluginsReturnView(
+                    activeView === "settings" || activeView === "listenTogether"
+                      ? "home"
+                      : activeView,
+                  );
+                  clearSearchState();
+                  setSelectedArtist(null);
+                  setSelectedUser(null);
+                  setSelectedAlbum(null);
+                  setActiveView("plugins");
+                }}
+              >
+                <PluginStoreIcon className="size-[17px]" />
+              </Button>
+              {pluginUpdateCount > 0 ? (
+                <span className="pointer-events-none absolute right-0 top-0 size-2.5 rounded-full bg-[var(--aria-accent)] ring-2 ring-white dark:ring-[#17171f]" />
+              ) : null}
+            </div>
+            <div className="relative">
+              <Button
+                variant="glass"
+                size="icon"
+                aria-label={resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+                title={resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+                onClick={() => applySmoothTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              >
+                {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+              </Button>
+            </div>
             {activeView === "player" && <Button className="xl:hidden" variant="ghost" size="icon" aria-label="打开播放队列" onClick={() => setQueueOpen(true)}><AriaIcon name="queue" className="size-4" /></Button>}
             <div className="relative">
             <Button
@@ -4878,7 +4937,11 @@ export default function App() {
             "app-content relative grid grid-cols-1 min-h-0 flex-1 gap-4 p-4 2xl:gap-5 2xl:p-5",
             activeView === "home" && !searchActive && "app-content-home",
             activeView === "player" && !searchActive && "overflow-hidden",
-            searchActive || activeView === "settings" || activeView === "listenTogether" || activeView === "home"
+            searchActive ||
+            activeView === "settings" ||
+            activeView === "listenTogether" ||
+            activeView === "plugins" ||
+            activeView === "home"
               ? "grid-cols-1"
               : activeView === "player"
                 ? "lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_minmax(380px,18vw)]"
@@ -5887,8 +5950,25 @@ export default function App() {
                       setPlaybackNotice(`配置恢复完成：${summary}`);
                       return { summary };
                     }}
+                    onOpenPluginMarketplace={() => {
+                      setPluginsReturnView("settings");
+                      setActiveView("plugins");
+                    }}
                     onClose={() => {
                       if (!navigateHistory(-1)) setActiveView(settingsReturnView);
+                    }}
+                  />
+                </Suspense>
+              )}
+              {activeView === "plugins" && (
+                <Suspense fallback={null}>
+                  <PluginMarketplaceView
+                    onBack={() => {
+                      if (!navigateHistory(-1)) setActiveView(pluginsReturnView);
+                    }}
+                    onPluginsChanged={() => {
+                      refreshEnabledOnlineSources();
+                      refreshPluginUpdateCount();
                     }}
                   />
                 </Suspense>
@@ -6182,7 +6262,7 @@ export default function App() {
             </motion.div>
           </AnimatePresence>
 
-          {searchActive || activeView === "settings" || activeView === "listenTogether" || activeView === "home" ? null : activeView === "player" ? (
+          {searchActive || activeView === "settings" || activeView === "listenTogether" || activeView === "plugins" || activeView === "home" ? null : activeView === "player" ? (
             <PlayerSidePanel
               playing={playing}
               mode={playerSideView}

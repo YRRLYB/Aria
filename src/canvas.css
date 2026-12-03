@@ -220,6 +220,59 @@ html.dark .aria-page-shell,
   backdrop-filter: none;
 }
 
+/* ---------- Plugin Marketplace (Luminous Modular Gallery) ---------- */
+
+.aria-plugin-header-btn.is-viewing,
+html.dark .aria-plugin-header-btn.is-viewing {
+  border-color: color-mix(in srgb, var(--aria-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--aria-accent) 18%, var(--canvas-surface-card));
+  color: var(--text-primary);
+}
+
+.aria-plugin-store-hero {
+  border: 1px solid var(--canvas-border-subtle);
+  background:
+    radial-gradient(90% 120% at 10% 0%, color-mix(in srgb, var(--aria-accent) 16%, transparent), transparent 65%),
+    var(--canvas-surface-card);
+  box-shadow: var(--canvas-card-shadow);
+}
+
+.aria-plugin-segment {
+  border: 1px solid var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+}
+
+.aria-plugin-segment-item {
+  color: var(--text-secondary);
+  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.aria-plugin-segment-item:hover {
+  color: var(--text-primary);
+}
+
+.aria-plugin-segment-item.is-active {
+  background: var(--text-primary);
+  color: var(--page);
+  box-shadow: 0 4px 14px rgba(18, 20, 34, 0.14);
+}
+
+.aria-plugin-card {
+  border: 1px solid var(--canvas-border-subtle);
+  background: var(--canvas-surface-card);
+  box-shadow: var(--canvas-card-shadow);
+  transition: transform 220ms var(--ease-out), box-shadow 220ms var(--ease-out), background-color 220ms var(--ease-out);
+}
+
+.aria-plugin-card:hover {
+  transform: translateY(-2px);
+  background: var(--canvas-wash-hover);
+}
+
+.aria-plugin-card:active {
+  transform: scale(0.992);
+}
+
 .aria-page-header,
 html.dark .aria-page-header,
 .dark .aria-page-header {
