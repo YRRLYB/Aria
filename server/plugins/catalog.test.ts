@@ -5,6 +5,7 @@ import path from "node:path";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPluginsRouter } from "../routes/plugins";
+import { isSourceAvailable } from "../sources/registry";
 import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 import { generateEd25519KeyPairForTests } from "./security";
@@ -247,5 +248,85 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
     );
     expect(delRes.status).toBe(200);
     expect(await delRes.json()).toEqual({ removed: true });
+  });
+
+  it("enforces strict Pure Core until an unsigned SHA-256 verified bundled catalog source is installed", async () => {
+    const prevPureCore = process.env.ARIA_PURE_CORE;
+    process.env.ARIA_PURE_CORE = "1";
+    try {
+      const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+      const bundledDir = await mkdtemp(path.join(tmpdir(), "aria-pure-bundled-"));
+      const dataDir = await mkdtemp(path.join(tmpdir(), "aria-pure-data-"));
+      dirsToClean.push(bundledDir, dataDir);
+
+      const qqBuilt = await buildOfficialPluginZip("qq", {
+        versionOverride: "1.0.5",
+        outPath: path.join(bundledDir, "aria.source.qq.ariaplugin"),
+      });
+      await writeFile(
+        path.join(bundledDir, "catalog.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          updatedAt: "2026-12-03T00:00:00Z",
+          signed: false,
+          plugins: [
+            {
+              id: qqBuilt.manifest.id,
+              version: qqBuilt.manifest.version,
+              filename: "aria.source.qq.ariaplugin",
+              sha256: qqBuilt.zipSha256,
+              sizeBytes: qqBuilt.zipBytes,
+              signed: false,
+            },
+          ],
+        }),
+        "utf8",
+      );
+
+      const manager = new PluginManager({
+        dataDir,
+        ariaVersion: "0.9.2",
+      });
+      const host = new PluginRuntimeHost(manager, {
+        reapIntervalMs: 0,
+        catalogOptions: {
+          bundledPluginsDir: bundledDir,
+          remoteCatalogUrl: null,
+        },
+      });
+      hosts.push(host);
+
+      const app = express();
+      app.use(express.json());
+      app.use("/api/plugins", createPluginsRouter(host));
+      const apiServer = await startMockServer(app);
+      servers.push(apiServer.server);
+
+      expect(isSourceAvailable("qq")).toBe(false);
+      const catalogRes = await fetch(`${apiServer.baseUrl}/api/plugins/catalog`);
+      expect(catalogRes.status).toBe(200);
+      const catalogJson = (await catalogRes.json()) as { pureCoreMode: boolean };
+      expect(catalogJson.pureCoreMode).toBe(true);
+
+      const installRes = await fetch(`${apiServer.baseUrl}/api/plugins/catalog/install`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pluginId: "aria.source.qq" }),
+      });
+      expect(installRes.status).toBe(201);
+      expect(isSourceAvailable("qq")).toBe(true);
+
+      const uninstallRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.source.qq`, {
+        method: "DELETE",
+      });
+      expect(uninstallRes.status).toBe(200);
+      expect(isSourceAvailable("qq")).toBe(false);
+    } finally {
+      if (prevPureCore === undefined) {
+        delete process.env.ARIA_PURE_CORE;
+      } else {
+        process.env.ARIA_PURE_CORE = prevPureCore;
+      }
+    }
   });
 });

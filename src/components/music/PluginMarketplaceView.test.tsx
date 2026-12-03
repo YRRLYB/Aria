@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { UiCatalogPlugin, UiCommunitySubscription } from "@/lib/pluginsApi";
+import { AccountPanel } from "./SettingsPanels";
+import { LikedSurface } from "./CollectionSurfaces";
 import { PluginDomainGlyph, PluginStoreIcon } from "./PluginStoreIcon";
 import { PluginMarketplaceView } from "./PluginMarketplaceView";
 
@@ -162,5 +164,33 @@ describe("PluginStoreIcon & PluginMarketplaceView", () => {
     );
     expect(communityHtml).toContain("第三方社区订阅源");
     expect(communityHtml).toContain("公开订阅清单 (2)");
+  });
+
+  it("gates AccountPanel empty state and LikedSurface tabs by installed plugins", () => {
+    const accountHtml = renderToStaticMarkup(
+      <AccountPanel sourceAccounts={[]} onClose={() => {}} onOpenMarketplace={() => {}} />,
+    );
+    expect(accountHtml).toContain("尚未安装在线音源插件");
+    expect(accountHtml).toContain("前往插件商城");
+
+    const likedHtml = renderToStaticMarkup(
+      <LikedSurface
+        localTracks={[]}
+        neteaseTracks={[]}
+        qqTracks={[]}
+        bilibiliTracks={[]}
+        youtubeTracks={[]}
+        neteaseConnected={false}
+        qqConnected={false}
+        bilibiliConnected={false}
+        youtubeConnected={false}
+        availableSources={["local"]}
+        onPickTrack={() => {}}
+      />,
+    );
+    expect(likedHtml).toContain("本地我喜欢");
+    expect(likedHtml).not.toContain("我喜欢来源");
+    expect(likedHtml).not.toContain("网易云我喜欢");
+    expect(likedHtml).not.toContain("QQ 音乐");
   });
 });

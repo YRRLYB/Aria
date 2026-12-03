@@ -232,7 +232,11 @@ export class PluginManager {
 
   async installFromZip(
     zipBuffer: Buffer,
-    options: { allowPermissionExpansion?: boolean; allowUnsignedDev?: boolean } = {},
+    options: {
+      allowPermissionExpansion?: boolean;
+      allowUnsignedDev?: boolean;
+      trustedBundledOfficial?: boolean;
+    } = {},
   ): Promise<PluginSummary> {
     return this.enqueue(async () => {
       await this.ensureInitialized();
@@ -268,7 +272,7 @@ export class PluginManager {
           sanitizePluginSvg(svgRaw);
         }
 
-        if (!options.allowUnsignedDev) {
+        if (!options.allowUnsignedDev && !options.trustedBundledOfficial) {
           const sigResult = await verifyPluginDirectorySignature(stagingDir, this.publicKeyPem);
           if (!sigResult.ok) {
             throw new HttpError(

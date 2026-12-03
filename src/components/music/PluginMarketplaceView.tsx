@@ -212,6 +212,7 @@ export function PluginMarketplaceView({
         setBannerNotice(`已安装「${item.name}」v${res.plugin.currentVersion}`);
         setRefreshTick((t) => t + 1);
         await loadCatalog(false);
+        window.dispatchEvent(new Event("aria-sources-changed"));
         onPluginsChanged?.();
       }
     } catch (err) {
@@ -291,6 +292,7 @@ export function PluginMarketplaceView({
       if (selectedSubId) {
         await loadSubscriptionPlugins(selectedSubId, false);
       }
+      window.dispatchEvent(new Event("aria-sources-changed"));
       onPluginsChanged?.();
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : `安装「${item.name}」失败`);
@@ -302,6 +304,7 @@ export function PluginMarketplaceView({
   function handleSubPluginsChanged() {
     setRefreshTick((t) => t + 1);
     void loadCatalog(false);
+    window.dispatchEvent(new Event("aria-sources-changed"));
     onPluginsChanged?.();
   }
 

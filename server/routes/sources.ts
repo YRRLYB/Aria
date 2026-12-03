@@ -6,6 +6,7 @@ import {
   isAriaLevel,
   type AriaLevel,
 } from "../sources/contract";
+import { getDefaultPluginRuntimeHost } from "../plugins/runtimeHost";
 import { getSource, listSourceStates, setSourceEnabled } from "../sources/registry";
 import { proxyAudioStream } from "../sources/streamProxy";
 import { handleCoverRequest } from "./remoteCover";
@@ -40,6 +41,15 @@ async function describeSources() {
  */
 export function createSourcesRouter(options: SourcesRouterOptions) {
   const router = express.Router();
+
+  router.use(async (_req, _res, next) => {
+    try {
+      await getDefaultPluginRuntimeHost().ensureBooted();
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/", async (_req, res, next) => {
     try {

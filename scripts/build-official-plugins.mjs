@@ -115,6 +115,29 @@ export async function buildOfficialPluginZip(pluginKey, options = {}) {
   const workDir = await mkdtemp(path.join(tmpdir(), `aria-build-${pluginKey}-`));
   const outEntry = path.join(workDir, "dist", "index.mjs");
   try {
+    const hostNcmShimPlugin = {
+      name: "aria-host-ncm-shim",
+      setup(build) {
+        build.onResolve({ filter: /^NeteaseCloudMusicApi$/ }, () => ({
+          path: "NeteaseCloudMusicApi",
+          namespace: "aria-host-ncm",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "aria-host-ncm" }, () => ({
+          contents: `
+            import { createRequire as _ariaCreateRequire } from "node:module";
+            import path from "node:path";
+            const hostDir = process.env.ARIA_HOST_NODE_MODULES;
+            const req = hostDir
+              ? _ariaCreateRequire(path.join(hostDir, "_anchor.cjs"))
+              : _ariaCreateRequire(import.meta.url);
+            const ncmApi = req("NeteaseCloudMusicApi");
+            export default ncmApi;
+          `,
+          loader: "js",
+        }));
+      },
+    };
+
     await esbuild.build({
       entryPoints: [path.join(pluginDir, "src", "index.ts")],
       outfile: outEntry,
@@ -123,7 +146,8 @@ export async function buildOfficialPluginZip(pluginKey, options = {}) {
       format: "esm",
       target: "node22",
       minify: true,
-      external: entry.external,
+      plugins: entry.external.includes("NeteaseCloudMusicApi") ? [hostNcmShimPlugin] : [],
+      external: entry.external.filter((pkg) => pkg !== "NeteaseCloudMusicApi"),
       banner: {
         js: 'import { createRequire as __ariaCreateRequire } from "node:module"; const require = __ariaCreateRequire(import.meta.url);',
       },

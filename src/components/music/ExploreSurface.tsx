@@ -63,6 +63,7 @@ export function ExploreSurface({
   onTabChange,
   exploreSource = "netease",
   onExploreSourceChange,
+  availableSources = ["netease", "youtube"],
   youtubeDiscovery = null,
   youtubeDiscoveryLoading = false,
   youtubeDiscoveryError = null,
@@ -94,6 +95,7 @@ export function ExploreSurface({
   onTabChange: (tab: ExploreTab) => void;
   exploreSource?: "netease" | "youtube";
   onExploreSourceChange?: (source: "netease" | "youtube") => void;
+  availableSources?: Array<"netease" | "youtube">;
   youtubeDiscovery?: YoutubeExploreDiscovery | null;
   youtubeDiscoveryLoading?: boolean;
   youtubeDiscoveryError?: string | null;
@@ -157,13 +159,13 @@ export function ExploreSurface({
         <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">探索发现</h1>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {onExploreSourceChange && (
+          {onExploreSourceChange && availableSources.length > 1 && (
             <SourceToggle
               value={exploreSource}
               onChange={(source) => {
                 if (source === "netease" || source === "youtube") onExploreSourceChange(source);
               }}
-              options={["netease", "youtube"]}
+              options={availableSources}
               ariaLabel="探索来源"
             />
           )}

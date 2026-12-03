@@ -705,6 +705,7 @@ export class PluginCatalogService {
   async resolveOfficialPluginPackage(pluginId: string): Promise<{
     zipBuffer: Buffer;
     allowUnsignedDev: boolean;
+    trustedBundledOfficial: boolean;
   }> {
     const [bundled, remote] = await Promise.all([
       this.readBundledIndex(),
@@ -732,7 +733,7 @@ export class PluginCatalogService {
           );
         }
       }
-      return { zipBuffer, allowUnsignedDev: false };
+      return { zipBuffer, allowUnsignedDev: false, trustedBundledOfficial: false };
     }
 
     const bundledMeta = bundled.items.get(pluginId);
@@ -749,7 +750,8 @@ export class PluginCatalogService {
       }
       return {
         zipBuffer,
-        allowUnsignedDev: !bundledMeta.signed,
+        allowUnsignedDev: false,
+        trustedBundledOfficial: !bundledMeta.signed,
       };
     }
 

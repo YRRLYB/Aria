@@ -454,6 +454,7 @@ function directBackendEnvironment() {
     ARIA_API_PORT: String(apiPort),
     MUSICBOX_API_PORT: String(apiPort),
     ARIA_DATA_DIR: path.join(app.getPath("userData"), "data"),
+    ARIA_PURE_CORE: process.env.ARIA_PURE_CORE ?? "1",
   };
   // The backend performs NetEase requests directly. Strip inherited proxy
   // variables as well as the Chromium switch above so a stale system proxy
@@ -487,6 +488,7 @@ async function startBackend() {
       process.env.ARIA_API_PORT = env.ARIA_API_PORT;
       process.env.MUSICBOX_API_PORT = env.MUSICBOX_API_PORT;
       process.env.ARIA_DATA_DIR = env.ARIA_DATA_DIR;
+      process.env.ARIA_PURE_CORE = env.ARIA_PURE_CORE;
       for (const key of Object.keys(process.env)) {
         if (/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)) delete process.env[key];
       }

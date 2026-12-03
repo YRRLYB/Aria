@@ -5,6 +5,7 @@ import type { LyricCandidate, ScannedTrack } from "./types";
 import { getDefaultPluginRuntimeHost } from "./plugins/runtimeHost";
 import { fetchNeteaseLyrics } from "./services/lyricService";
 import { getQqLyrics, searchQqTracks } from "./sources/qq/client";
+import { isSourceAvailable } from "./sources/registry";
 import { parseNeteaseLyrics } from "./utils/lyricParser";
 
 type SearchSong = {
@@ -27,13 +28,20 @@ export async function searchLyricCandidates(query: {
   const keywords = [titleQuery, artistQuery].filter(Boolean).join(" ");
   const previewLimit = options?.previewLimit ?? 6;
 
+  const neteaseAvailable = isSourceAvailable("netease");
+  const qqAvailable = isSourceAvailable("qq");
+
   const [neteaseResult, qqResult, pluginResult] = await Promise.allSettled([
-    neteaseApi.cloudsearch({
-      keywords,
-      type: 1,
-      limit: 6,
-    }),
-    searchQqTracks(keywords, 4, 0),
+    neteaseAvailable
+      ? neteaseApi.cloudsearch({
+          keywords,
+          type: 1,
+          limit: 6,
+        })
+      : Promise.resolve({ body: { result: { songs: [] } } } as Awaited<
+          ReturnType<typeof neteaseApi.cloudsearch>
+        >),
+    qqAvailable ? searchQqTracks(keywords, 4, 0) : Promise.resolve([]),
     getDefaultPluginRuntimeHost()
       .searchLyricsViaPlugins({
         title: titleQuery,

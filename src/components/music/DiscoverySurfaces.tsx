@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -61,6 +61,7 @@ export function SearchSurface({
   artistAvatarCache,
   mode = "tracks",
   onModeChange,
+  availableSources,
   error = null,
   total = 0,
   more = false,
@@ -93,6 +94,7 @@ export function SearchSurface({
   artistAvatarCache: Record<string, string | null>;
   mode?: DiscoverySearchMode;
   onModeChange?: (mode: DiscoverySearchMode) => void;
+  availableSources?: Set<string>;
   error?: string | null;
   total?: number;
   more?: boolean;
@@ -114,6 +116,32 @@ export function SearchSurface({
   );
   // 融合但不同时铺开：来源芯片切到单一源时，只显示该源的结果。
   const [sourceFilter, setSourceFilter] = useState<"all" | SourceToggleOption | "bilibili" | "privateCloud">("all");
+  const filteredSourceChips = useMemo(
+    () =>
+      (
+        [
+          ["all", "全部", null],
+          ["netease", "网易云", "netease"],
+          ["qq", "QQ 音乐", "qq"],
+          ["bilibili", "B站", "bilibili"],
+          ["youtube", "YouTube", "youtube"],
+          ["privateCloud", "私有云", "subsonic"],
+          ["local", "本地", "local"],
+        ] as const
+      ).filter(([value]) => {
+        if (!availableSources || value === "all" || value === "local") return true;
+        if (value === "privateCloud") {
+          return availableSources.has("subsonic") || availableSources.has("webdav");
+        }
+        return availableSources.has(value);
+      }),
+    [availableSources],
+  );
+  useEffect(() => {
+    if (!filteredSourceChips.some(([value]) => value === sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [filteredSourceChips, sourceFilter]);
   const filteredTracks = useMemo(
     () =>
       sourceFilter === "all"
@@ -224,19 +252,9 @@ export function SearchSurface({
               : `${count} 项结果`}
         </span>
       </div>
-      {(mode === "tracks" || mode === "lyrics") && (
+      {(mode === "tracks" || mode === "lyrics") && filteredSourceChips.length > 2 && (
         <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2" aria-label="搜索结果来源">
-          {(
-            [
-              ["all", "全部", null],
-              ["netease", "网易云", "netease"],
-              ["qq", "QQ 音乐", "qq"],
-              ["bilibili", "B站", "bilibili"],
-              ["youtube", "YouTube", "youtube"],
-              ["privateCloud", "私有云", "subsonic"],
-              ["local", "本地", "local"],
-            ] as const
-          ).map(([value, label, logo]) => {
+          {filteredSourceChips.map(([value, label, logo]) => {
             const active = sourceFilter === value;
             return (
               <button

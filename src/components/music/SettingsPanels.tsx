@@ -253,6 +253,7 @@ export function SettingsPanel({
   onSourceAccountChange,
   onOpenPrivateCloud,
   onOpenPluginMarketplace,
+  installedSources,
   autoCrossSourceEnabled = true,
   onAutoCrossSourceEnabledChange,
   crossSourceBindingCount = 0,
@@ -309,6 +310,7 @@ export function SettingsPanel({
   onSourceAccountChange?: () => void;
   onOpenPrivateCloud?: () => void;
   onOpenPluginMarketplace?: () => void;
+  installedSources?: Set<string>;
   autoCrossSourceEnabled?: boolean;
   onAutoCrossSourceEnabledChange?: (enabled: boolean) => void;
   crossSourceBindingCount?: number;
@@ -342,6 +344,13 @@ export function SettingsPanel({
       : audioOutputMode === "shared"
         ? "WASAPI Shared"
         : "System";
+  const resolvedInstalledSources =
+    installedSources ?? new Set(["netease", "qq", "bilibili", "youtube"]);
+  const hasNeteaseSource = resolvedInstalledSources.has("netease");
+  const hasQqSource = resolvedInstalledSources.has("qq");
+  const hasBilibiliSource = resolvedInstalledSources.has("bilibili");
+  const hasYoutubeSource = resolvedInstalledSources.has("youtube");
+  const hasAnyOnlineSource = hasNeteaseSource || hasQqSource || hasBilibiliSource || hasYoutubeSource;
   const showSection = (id: Exclude<SettingsSection, "all">) => section === "all" || section === id;
   const qualityModeLabel = !hifiEnabled ? "标准 320K" : masterQualityEnabled ? "臻品母带优先" : "Hi-Res 无损优先";
   const qualityStages = [
@@ -525,7 +534,7 @@ export function SettingsPanel({
                   </SettingRow>
                 )}
 
-                {(onBilibiliDefaultVideoQnChange || onBilibiliDefaultAudioLevelChange) && (
+                {hasBilibiliSource && (onBilibiliDefaultVideoQnChange || onBilibiliDefaultAudioLevelChange) && (
                   <div className="settings-row-divider border-b py-3.5">
                     <BilibiliDefaultQualityControls
                       defaultVideoQn={bilibiliDefaultVideoQn}
@@ -669,10 +678,27 @@ export function SettingsPanel({
                 <p className="mt-0.5 text-xs text-neutral-500">管理在线音源登录状态与启用开关；关闭的音源不会参与搜索或请求。</p>
               </div>
               <div className="settings-divider">
-                <NeteaseSourceCard account={neteaseAccount} onAccountChange={onNeteaseAccountChange} />
-                <QqSourceCard onAccountChange={onSourceAccountChange} />
-                <BilibiliSourceCard onAccountChange={onSourceAccountChange} />
-                <YoutubeSourceCard onAccountChange={onSourceAccountChange} />
+                {hasNeteaseSource && (
+                  <NeteaseSourceCard account={neteaseAccount} onAccountChange={onNeteaseAccountChange} />
+                )}
+                {hasQqSource && <QqSourceCard onAccountChange={onSourceAccountChange} />}
+                {hasBilibiliSource && <BilibiliSourceCard onAccountChange={onSourceAccountChange} />}
+                {hasYoutubeSource && <YoutubeSourceCard onAccountChange={onSourceAccountChange} />}
+                {!hasAnyOnlineSource && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
+                      <p className="mt-0.5 text-xs text-neutral-500">
+                        纯核心模式下不内置商业在线音源。前往插件商城安装网易云、QQ 音乐、B站或 YouTube 插件后即可登录并同步账号。
+                      </p>
+                    </div>
+                    {onOpenPluginMarketplace && (
+                      <Button size="sm" onClick={onOpenPluginMarketplace}>
+                        前往插件商城安装音源
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <div className="py-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600">
@@ -1019,10 +1045,12 @@ export function AccountPanel({
   onClose,
   sourceAccounts = [],
   onManageSources,
+  onOpenMarketplace,
 }: {
   onClose: () => void;
   sourceAccounts?: { id: string; label: string; connected: boolean; nickname: string | null; avatarUrl?: string | null }[];
   onManageSources?: () => void;
+  onOpenMarketplace?: () => void;
 }) {
   return (
     <motion.div
@@ -1040,37 +1068,51 @@ export function AccountPanel({
       </div>
 
       {/* 头像与平台标识分离：头像代表当前账号，右下角小徽标标明所属平台。 */}
-      <div className="settings-divider mt-1">
-        {sourceAccounts.map((source) => {
-          const logo = source.id === "qq" ? "qq" : source.id === "bilibili" ? "bilibili" : source.id === "youtube" ? "youtube" : "netease";
-          return (
-            <div key={source.id} className="flex items-center gap-3 py-2.5">
-              <div className="relative shrink-0">
-                {source.avatarUrl && source.connected ? (
-                  <ArtworkImage src={source.avatarUrl} cacheSize={128} alt="" draggable={false} className="size-10 rounded-full object-cover shadow-xs" />
-                ) : (
-                  <div className="flex size-10 items-center justify-center rounded-full bg-white/80 shadow-xs">
-                    <SourceLogo source={logo} className="size-5" />
-                  </div>
-                )}
-                <span className="settings-qr-box absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full !p-0.5 shadow-xs ring-1 ring-black/5">
-                  <SourceLogo source={logo} className="size-3" />
-                </span>
+      {sourceAccounts.length === 0 ? (
+        <div className="py-3">
+          <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
+          <p className="mt-1 text-xs leading-5 text-neutral-500">
+            在插件商城获取网易云、QQ 音乐、B站或 YouTube 插件后即可登录同步账号。
+          </p>
+          {onOpenMarketplace && (
+            <Button className="mt-3 w-full" size="sm" onClick={onOpenMarketplace}>
+              前往插件商城
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="settings-divider mt-1">
+          {sourceAccounts.map((source) => {
+            const logo = source.id === "qq" ? "qq" : source.id === "bilibili" ? "bilibili" : source.id === "youtube" ? "youtube" : "netease";
+            return (
+              <div key={source.id} className="flex items-center gap-3 py-2.5">
+                <div className="relative shrink-0">
+                  {source.avatarUrl && source.connected ? (
+                    <ArtworkImage src={source.avatarUrl} cacheSize={128} alt="" draggable={false} className="size-10 rounded-full object-cover shadow-xs" />
+                  ) : (
+                    <div className="flex size-10 items-center justify-center rounded-full bg-white/80 shadow-xs">
+                      <SourceLogo source={logo} className="size-5" />
+                    </div>
+                  )}
+                  <span className="settings-qr-box absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full !p-0.5 shadow-xs ring-1 ring-black/5">
+                    <SourceLogo source={logo} className="size-3" />
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-neutral-900">
+                    {source.connected ? source.nickname ?? "已登录" : source.label}
+                  </p>
+                  <p className={cn("mt-0.5 text-xs", source.connected ? "text-emerald-600" : "text-neutral-400")}>
+                    {source.connected ? source.label : "未登录"}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-neutral-900">
-                  {source.connected ? source.nickname ?? "已登录" : source.label}
-                </p>
-                <p className={cn("mt-0.5 text-xs", source.connected ? "text-emerald-600" : "text-neutral-400")}>
-                  {source.connected ? source.label : "未登录"}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
-      {onManageSources && (
+      {onManageSources && sourceAccounts.length > 0 && (
         <Button className="mt-3 w-full" size="sm" onClick={onManageSources}>
           <Settings2 />
           前往设置管理账号
@@ -1313,6 +1355,8 @@ export function OnboardingDialog({
   onSourceAccountChange,
   qqAccount = null,
   bilibiliAccount = null,
+  installedSources,
+  onOpenMarketplace,
   onComplete,
 }: {
   neteaseAccount: NeteaseAccountSummary | null;
@@ -1332,9 +1376,19 @@ export function OnboardingDialog({
   qqAccount?: SourceAccountSummary | null;
   /** Bilibili account, shown in the summary step. */
   bilibiliAccount?: SourceAccountSummary | null;
+  installedSources?: Set<string>;
+  onOpenMarketplace?: () => void;
   onComplete: () => void;
 }) {
   const [step, setStep] = useState(0);
+  const resolvedInstalledSources =
+    installedSources ?? new Set(["netease", "qq", "bilibili", "youtube"]);
+  const hasNeteaseSource = resolvedInstalledSources.has("netease");
+  const hasQqSource = resolvedInstalledSources.has("qq");
+  const hasBilibiliSource = resolvedInstalledSources.has("bilibili");
+  const hasYoutubeSource = resolvedInstalledSources.has("youtube");
+  const hasAnyOnlineSource =
+    hasNeteaseSource || hasQqSource || hasBilibiliSource || hasYoutubeSource;
 
   function finish() {
     try {
@@ -1373,14 +1427,20 @@ export function OnboardingDialog({
           <div className="mt-8 grid gap-5 sm:grid-cols-[1.1fr_0.9fr] sm:items-center">
             <div>
               <h2 className="text-3xl font-semibold leading-tight">你的音乐，<br />从这里开始。</h2>
-              <p className="mt-4 text-sm leading-6 text-neutral-500">Aria 把本地音乐、网易云、QQ 音乐与 B站三个在线音源，以及高音质播放集中在一个安静的工作台里。</p>
+              <p className="mt-4 text-sm leading-6 text-neutral-500">
+                {hasAnyOnlineSource
+                  ? "Aria 把本地无损音乐、已安装的在线音源插件以及高音质播放集中在一个安静的工作台里。"
+                  : "Aria 采用纯核心扩展架构，先把本地无损音乐和高音质播放集中在安静的工作台里；需要在线音源时可随时前往插件商城按需安装。"}
+              </p>
             </div>
             <div className="rounded-[1.25rem] bg-neutral-950 p-5 text-white shadow-lg">
               <div className="space-y-3 text-sm text-white/80">
                 <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />本地无损音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />网易云音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />QQ 音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />B站视频与音频</p>
+                {hasNeteaseSource && <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />网易云音乐</p>}
+                {hasQqSource && <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />QQ 音乐</p>}
+                {hasBilibiliSource && <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />B站视频与音频</p>}
+                {hasYoutubeSource && <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />YouTube Music</p>}
+                {!hasAnyOnlineSource && <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />插件化音源与扩展生态</p>}
                 <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />{window.ariaDesktop?.platform === "darwin" ? "系统媒体控制" : "任务栏快捷控制"}</p>
               </div>
             </div>
@@ -1423,28 +1483,63 @@ export function OnboardingDialog({
         {step === 2 && (
           <div className="mt-5">
             <h2 className="text-xl font-semibold">连接你的播放源</h2>
-            <p className="mt-2 text-sm text-neutral-500">
-              Aria 支持多个音源：网易云音乐提供每日推荐、私人漫游与歌单，QQ 音乐提供搜索、播放、歌词、我喜欢、歌单读取和每日推荐，B站提供视频/音频双模式与收藏同步。也可以稍后在设置或右上角完成。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-emerald-200/70 bg-emerald-50/70 px-4 py-3 text-xs leading-6 text-emerald-900/80">
-              QQ 音乐提示：建议用手机 QQ 扫码登录，登录后才能同步「我喜欢」和读取歌单；歌曲旁出现 VIP 表示整首收听需要绿钻，只有高音质受限的歌曲不会标 VIP。QQ 音乐歌单目前在 Aria 内只读，编辑请回到 QQ 音乐。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-sky-200/70 bg-sky-50/70 px-4 py-3 text-xs leading-6 text-sky-900/80">
-              B站提示：扫码登录后可同步「Aria」收藏夹与「我的收藏夹」歌单；播放页红心会在第一次使用时自动创建该收藏夹，之后加入或移出。登录状态下视频清晰度更高。匿名搜索与播放无需登录。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-rose-200/70 bg-rose-50/60 px-4 py-3 text-xs leading-6 text-rose-900/80">
-              YouTube 提示：无需登录即可搜索与播放；无法直连时，可在设置 → 播放源里为 YouTube 单独配置代理端口，其它音源不受影响。
-            </p>
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <NeteaseSourceCard embedded account={neteaseAccount} onAccountChange={onAccountChange} />
-              <QqSourceCard embedded onAccountChange={onSourceAccountChange} />
-              <div className="lg:col-span-2">
-                <BilibiliSourceCard embedded onAccountChange={onSourceAccountChange} />
+            {!hasAnyOnlineSource ? (
+              <div className="mt-4 rounded-[1.1rem] border border-neutral-200/80 bg-white/75 p-5">
+                <p className="text-sm font-medium text-neutral-900">当前未安装在线音源插件</p>
+                <p className="mt-1.5 text-xs leading-6 text-neutral-500">
+                  纯核心模式下默认只启用本地无损与私有云。需要网易云、QQ 音乐、B站或 YouTube 时，可随时前往右上角「插件商城」安装对应插件后再回来登录。
+                </p>
+                {onOpenMarketplace && (
+                  <Button
+                    className="mt-4"
+                    size="sm"
+                    onClick={() => {
+                      finish();
+                      onOpenMarketplace();
+                    }}
+                  >
+                    前往插件商城安装音源
+                  </Button>
+                )}
               </div>
-              <div className="lg:col-span-2">
-                <YoutubeSourceCard embedded onAccountChange={onSourceAccountChange} />
-              </div>
-            </div>
+            ) : (
+              <>
+                <p className="mt-2 text-sm text-neutral-500">
+                  连接你已安装的在线音源插件，也可以稍后在设置或右上角账号面板完成。
+                </p>
+                {hasQqSource && (
+                  <p className="mt-3 rounded-[1rem] border border-emerald-200/70 bg-emerald-50/70 px-4 py-3 text-xs leading-6 text-emerald-900/80">
+                    QQ 音乐提示：建议用手机 QQ 扫码登录，登录后才能同步「我喜欢」和读取歌单；歌曲旁出现 VIP 表示整首收听需要绿钻，只有高音质受限的歌曲不会标 VIP。QQ 音乐歌单目前在 Aria 内只读，编辑请回到 QQ 音乐。
+                  </p>
+                )}
+                {hasBilibiliSource && (
+                  <p className="mt-3 rounded-[1rem] border border-sky-200/70 bg-sky-50/70 px-4 py-3 text-xs leading-6 text-sky-900/80">
+                    B站提示：扫码登录后可同步「Aria」收藏夹与「我的收藏夹」歌单；播放页红心会在第一次使用时自动创建该收藏夹，之后加入或移出。登录状态下视频清晰度更高。匿名搜索与播放无需登录。
+                  </p>
+                )}
+                {hasYoutubeSource && (
+                  <p className="mt-3 rounded-[1rem] border border-rose-200/70 bg-rose-50/60 px-4 py-3 text-xs leading-6 text-rose-900/80">
+                    YouTube 提示：无需登录即可搜索与播放；无法直连时，可在设置 → 播放源里为 YouTube 单独配置代理端口，其它音源不受影响。
+                  </p>
+                )}
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  {hasNeteaseSource && (
+                    <NeteaseSourceCard embedded account={neteaseAccount} onAccountChange={onAccountChange} />
+                  )}
+                  {hasQqSource && <QqSourceCard embedded onAccountChange={onSourceAccountChange} />}
+                  {hasBilibiliSource && (
+                    <div className="lg:col-span-2">
+                      <BilibiliSourceCard embedded onAccountChange={onSourceAccountChange} />
+                    </div>
+                  )}
+                  {hasYoutubeSource && (
+                    <div className="lg:col-span-2">
+                      <YoutubeSourceCard embedded onAccountChange={onSourceAccountChange} />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1472,17 +1567,24 @@ export function OnboardingDialog({
               ))}
             </div>
             <div className="mt-4 space-y-2">
-              {neteaseAccount?.connected && (
+              {hasNeteaseSource && neteaseAccount?.connected && (
                 <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />网易云音乐：{neteaseAccount.nickname ?? "已登录"}</p>
               )}
-              {qqAccount?.connected && (
+              {hasQqSource && qqAccount?.connected && (
                 <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />QQ 音乐：{qqAccount.nickname ?? "已登录"}</p>
               )}
-              {bilibiliAccount?.connected && (
+              {hasBilibiliSource && bilibiliAccount?.connected && (
                 <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />B站：{bilibiliAccount.nickname ?? "已登录"}</p>
               )}
-              {!neteaseAccount?.connected && !qqAccount?.connected && !bilibiliAccount?.connected && (
-                <p className="text-sm text-neutral-500">还没有登录在线音源，随时可以在右上角或设置里连接。</p>
+              {(!hasAnyOnlineSource ||
+                (!(hasNeteaseSource && neteaseAccount?.connected) &&
+                  !(hasQqSource && qqAccount?.connected) &&
+                  !(hasBilibiliSource && bilibiliAccount?.connected))) && (
+                <p className="text-sm text-neutral-500">
+                  {hasAnyOnlineSource
+                    ? "还没有登录在线音源，随时可以在右上角或设置里连接。"
+                    : "可在插件商城按需安装在线音源插件，并随时在右上角或设置里登录。"}
+                </p>
               )}
             </div>
           </div>

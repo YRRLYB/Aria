@@ -628,6 +628,66 @@ export default function App() {
     }
   }, [activeView, enabledOnlineSources, refreshEnabledOnlineSources]);
 
+  useEffect(() => {
+    window.addEventListener("aria-sources-changed", refreshEnabledOnlineSources);
+    return () => window.removeEventListener("aria-sources-changed", refreshEnabledOnlineSources);
+  }, [refreshEnabledOnlineSources]);
+
+  const hasNetease = Boolean(enabledOnlineSources?.has("netease"));
+  const hasQq = Boolean(enabledOnlineSources?.has("qq"));
+  const hasBilibili = Boolean(enabledOnlineSources?.has("bilibili"));
+  const hasYoutube = Boolean(enabledOnlineSources?.has("youtube"));
+  const installedOnlineSources = useMemo(
+    () => new Set(enabledOnlineSources ?? []),
+    [enabledOnlineSources],
+  );
+  const availableRecommendSources = useMemo(
+    () =>
+      (["netease", "qq", "youtube"] as const).filter((source) =>
+        source === "netease" ? hasNetease : source === "qq" ? hasQq : hasYoutube,
+      ),
+    [hasNetease, hasQq, hasYoutube],
+  );
+  const availableExploreSources = useMemo(
+    () =>
+      (["netease", "youtube"] as const).filter((source) =>
+        source === "netease" ? hasNetease : hasYoutube,
+      ),
+    [hasNetease, hasYoutube],
+  );
+  const availableLikedSources = useMemo<Array<"local" | "netease" | "qq" | "bilibili" | "youtube">>(
+    () => [
+      "local",
+      ...(hasNetease ? (["netease"] as const) : []),
+      ...(hasQq ? (["qq"] as const) : []),
+      ...(hasBilibili ? (["bilibili"] as const) : []),
+      ...(hasYoutube ? (["youtube"] as const) : []),
+    ],
+    [hasNetease, hasQq, hasBilibili, hasYoutube],
+  );
+  const availablePlaylistSources = useMemo<Array<"super-mix" | "netease" | "qq" | "bilibili" | "youtube" | "local">>(
+    () => [
+      "super-mix",
+      ...(hasNetease ? (["netease"] as const) : []),
+      ...(hasQq ? (["qq"] as const) : []),
+      ...(hasBilibili ? (["bilibili"] as const) : []),
+      ...(hasYoutube ? (["youtube"] as const) : []),
+      "local",
+    ],
+    [hasNetease, hasQq, hasBilibili, hasYoutube],
+  );
+  const floatingNavVisibleIds = useMemo<ViewId[]>(
+    () => [
+      "player",
+      "cloud",
+      "artists",
+      ...(availableExploreSources.length > 0 ? (["explore"] as ViewId[]) : []),
+      ...(availableRecommendSources.length > 0 ? (["daily", "radar"] as ViewId[]) : []),
+      "stats",
+    ],
+    [availableExploreSources.length, availableRecommendSources.length],
+  );
+
   const rescuedTrackIds = useMemo(
     () =>
       new Set([
@@ -963,7 +1023,7 @@ export default function App() {
     applyTrackUpdate,
     getWarmupLevel: (track) => selectPlaybackQuality(track, { hifiEnabled, masterQualityEnabled, qualityLevel, bilibiliDefaultAudioLevel }),
     playing,
-    canAutoSelectFirstTrack: activeTrackId === idleTrack.id && !localTracks.length,
+    canAutoSelectFirstTrack: hasNetease && activeTrackId === idleTrack.id && !localTracks.length,
     onAutoSelectTrack: setActiveTrackId,
     activeView,
     getActiveTrack: () => activeTrackRef.current,
@@ -971,10 +1031,10 @@ export default function App() {
     setPlayQueueIds,
   });
 
-  const neteaseConnected = Boolean(neteaseAccount?.connected);
-  const qqConnected = Boolean(qqAccount?.connected);
-  const bilibiliConnected = Boolean(bilibiliAccount?.connected);
-  const youtubeConnected = Boolean(youtubeAccount?.connected);
+  const neteaseConnected = Boolean(hasNetease && neteaseAccount?.connected);
+  const qqConnected = Boolean(hasQq && qqAccount?.connected);
+  const bilibiliConnected = Boolean(hasBilibili && bilibiliAccount?.connected);
+  const youtubeConnected = Boolean(hasYoutube && youtubeAccount?.connected);
   // The header shows a single account chip; NetEase wins when multiple sources are signed in.
   const primaryAccount = neteaseConnected
     ? neteaseAccount
@@ -987,23 +1047,61 @@ export default function App() {
           : null;
   const lastAccountRefreshAtRef = useRef(0);
   const refreshQqAccount = useEffectEvent(() => {
+    if (!hasQq) {
+      setQqAccount(null);
+      return;
+    }
     api
       .getSourceAccount("qq")
       .then(({ account }) => setQqAccount(account))
       .catch(() => undefined);
   });
   const refreshBilibiliAccount = useEffectEvent(() => {
+    if (!hasBilibili) {
+      setBilibiliAccount(null);
+      return;
+    }
     api
       .getSourceAccount("bilibili")
       .then(({ account }) => setBilibiliAccount(account))
       .catch(() => undefined);
   });
   const refreshYoutubeAccount = useEffectEvent(() => {
+    if (!hasYoutube) {
+      setYoutubeAccount(null);
+      return;
+    }
     api
       .getSourceAccount("youtube")
       .then(({ account }) => setYoutubeAccount(account))
       .catch(() => undefined);
   });
+
+  useEffect(() => {
+    if (enabledOnlineSources === null) return;
+    if (!hasNetease) {
+      setNeteaseAccount(null);
+    } else {
+      api
+        .getSettings()
+        .then((settings) => {
+          setNeteaseAccount((current) => (current?.connected ? current : settings.neteaseAccount));
+          if (settings.neteaseAccount.connected) {
+            refreshNeteaseData().catch(() => undefined);
+            if (!settings.neteaseAccount.userId) {
+              void api
+                .getNeteaseAccount()
+                .then(({ account }) => setNeteaseAccount(account))
+                .catch(() => undefined);
+            }
+          }
+        })
+        .catch(() => setNeteaseAccount(null));
+    }
+    refreshQqAccount();
+    refreshBilibiliAccount();
+    refreshYoutubeAccount();
+  }, [enabledOnlineSources, hasNetease, hasQq, hasBilibili, hasYoutube]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1078,26 +1176,56 @@ export default function App() {
       .map((id) => id.slice("youtube:".length))
       .slice(0, 20);
   useEffect(() => {
+    if (availableRecommendSources.length > 0 && !availableRecommendSources.includes(recommendSource)) {
+      setRecommendSource(availableRecommendSources[0]);
+    }
+  }, [availableRecommendSources, recommendSource]);
+  useEffect(() => {
+    if (availableExploreSources.length > 0 && !availableExploreSources.includes(exploreSource)) {
+      setExploreSource(availableExploreSources[0]);
+    }
+  }, [availableExploreSources, exploreSource]);
+  useEffect(() => {
+    if (enabledOnlineSources === null) return;
+    if (!hasNetease && cloudTab === "netease") setCloudTab("private");
+    if (!hasNetease && listenTogetherLobbyMode === "netease") setListenTogetherLobbyMode("aria");
+    if (
+      ((activeView === "daily" || activeView === "radar") && availableRecommendSources.length === 0) ||
+      (activeView === "explore" && availableExploreSources.length === 0)
+    ) {
+      setActiveView("home");
+    }
+  }, [
+    activeView,
+    availableExploreSources.length,
+    availableRecommendSources.length,
+    cloudTab,
+    enabledOnlineSources,
+    hasNetease,
+    listenTogetherLobbyMode,
+  ]);
+  useEffect(() => {
     if (recommendSource === "qq") {
-      if (!qqConnected) return;
+      if (!hasQq || !qqConnected) return;
       if (activeView === "daily") void qqData.loadDaily();
       if (activeView === "radar") void qqData.loadRoam(recentQqRoamExcludes());
       return;
     }
     if (recommendSource === "youtube") {
+      if (!hasYoutube) return;
       if (activeView === "daily") void youtubeData.loadDaily();
       if (activeView === "radar") void youtubeData.loadRoam(recentYoutubeRoamExcludes());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recommendSource, activeView, qqConnected, youtubeConnected]);
+  }, [recommendSource, activeView, hasQq, qqConnected, hasYoutube, youtubeConnected]);
   useEffect(() => {
-    if (activeView === "explore" && exploreSource === "youtube") {
+    if (activeView === "explore" && exploreSource === "youtube" && hasYoutube) {
       void youtubeData.loadDiscovery();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeView, exploreSource, youtubeConnected]);
+  }, [activeView, exploreSource, hasYoutube, youtubeConnected]);
   const cloudLibrary = useCloudLibrary({
-    enabled: activeView === "cloud" && cloudTab === "netease",
+    enabled: hasNetease && activeView === "cloud" && cloudTab === "netease",
     connected: neteaseConnected,
     accountId: neteaseAccount?.userId ?? null,
   });
@@ -1141,7 +1269,7 @@ export default function App() {
   }, [activeView, cloudTab]);
 
   useEffect(() => {
-    if (activeView !== "explore" || exploreStyleGroups.length) return;
+    if (!hasNetease || exploreSource !== "netease" || activeView !== "explore" || exploreStyleGroups.length) return;
     let cancelled = false;
     setExploreStylesLoading(true);
     setExploreStyleError(null);
@@ -1157,10 +1285,10 @@ export default function App() {
       if (!cancelled) setExploreStylesLoading(false);
     });
     return () => { cancelled = true; };
-  }, [activeView, exploreStyleGroups.length]);
+  }, [activeView, exploreSource, exploreStyleGroups.length, hasNetease]);
 
   useEffect(() => {
-    if (activeView !== "explore" || !exploreStyleId) return;
+    if (!hasNetease || exploreSource !== "netease" || activeView !== "explore" || !exploreStyleId) return;
     let cancelled = false;
     setExploreTracksLoading(true);
     setExploreStyleError(null);
@@ -1179,10 +1307,10 @@ export default function App() {
       if (!cancelled) setExploreTracksLoading(false);
     });
     return () => { cancelled = true; };
-  }, [activeView, exploreStyleId, exploreStyleSort]);
+  }, [activeView, exploreSource, exploreStyleId, exploreStyleSort, hasNetease]);
 
   async function loadMoreExploreTracks() {
-    if (!exploreStyleId || !exploreStyleCursor || !exploreStyleMore || exploreTracksLoadingMore) return;
+    if (!hasNetease || exploreSource !== "netease" || !exploreStyleId || !exploreStyleCursor || !exploreStyleMore || exploreTracksLoadingMore) return;
     setExploreTracksLoadingMore(true);
     setExploreStyleError(null);
     try {
@@ -1199,7 +1327,7 @@ export default function App() {
   }
 
   async function loadExploreDiscovery(force = false) {
-    if (exploreDiscoveryLoading || (exploreDiscovery && !force)) return;
+    if (!hasNetease || exploreSource !== "netease" || exploreDiscoveryLoading || (exploreDiscovery && !force)) return;
     setExploreDiscoveryLoading(true);
     setExploreDiscoveryError(null);
     try {
@@ -1213,70 +1341,92 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (activeView === "explore" && exploreTab === "discover" && !exploreDiscovery && !exploreDiscoveryLoading) {
+    if (hasNetease && exploreSource === "netease" && activeView === "explore" && exploreTab === "discover" && !exploreDiscovery && !exploreDiscoveryLoading) {
       void loadExploreDiscovery();
     }
-  }, [activeView, exploreDiscovery, exploreDiscoveryLoading, exploreTab]);
+  }, [activeView, exploreDiscovery, exploreDiscoveryLoading, exploreSource, exploreTab, hasNetease]);
+
+  const effectiveNeteaseTracks = useMemo(() => (hasNetease ? neteaseTracks : []), [hasNetease, neteaseTracks]);
+  const effectiveNeteaseLikedTracks = useMemo(() => (hasNetease ? neteaseLikedTracks : []), [hasNetease, neteaseLikedTracks]);
+  const effectiveDailyTracks = useMemo(() => (hasNetease ? dailyTracks : []), [hasNetease, dailyTracks]);
+  const effectiveRoamTracks = useMemo(() => (hasNetease ? roamTracks : []), [hasNetease, roamTracks]);
+  const effectivePlaylistTracks = useMemo(() => (hasNetease ? playlistTracks : []), [hasNetease, playlistTracks]);
+  const effectiveProviderPlaylists = useMemo(() => (hasNetease ? providerPlaylists : []), [hasNetease, providerPlaylists]);
+  const effectiveCloudTracks = useMemo(() => (hasNetease ? cloudTracks : []), [hasNetease, cloudTracks]);
+  const effectiveExploreTracks = useMemo(() => (hasNetease ? exploreTracks : []), [hasNetease, exploreTracks]);
+  const effectiveQqLikedTracks = useMemo(() => (hasQq ? qqData.likedTracks : []), [hasQq, qqData.likedTracks]);
+  const effectiveQqPlaylistTracks = useMemo(() => (hasQq ? qqData.playlistTracks : []), [hasQq, qqData.playlistTracks]);
+  const effectiveQqSearchTracks = useMemo(() => (hasQq ? qqSearchTracks : []), [hasQq, qqSearchTracks]);
+  const effectiveBilibiliLikedTracks = useMemo(() => (hasBilibili ? bilibiliData.likedTracks : []), [hasBilibili, bilibiliData.likedTracks]);
+  const effectiveBilibiliPlaylistTracks = useMemo(() => (hasBilibili ? bilibiliData.playlistTracks : []), [hasBilibili, bilibiliData.playlistTracks]);
+  const effectiveBilibiliSearchTracks = useMemo(() => (hasBilibili ? bilibiliSearchTracks : []), [hasBilibili, bilibiliSearchTracks]);
+  const effectiveYoutubeLikedTracks = useMemo(() => (hasYoutube ? youtubeData.likedTracks : []), [hasYoutube, youtubeData.likedTracks]);
+  const effectiveYoutubePlaylistTracks = useMemo(() => (hasYoutube ? youtubeData.playlistTracks : []), [hasYoutube, youtubeData.playlistTracks]);
+  const effectiveYoutubeSearchTracks = useMemo(() => (hasYoutube ? youtubeSearchTracks : []), [hasYoutube, youtubeSearchTracks]);
 
   const qqLibraryTracks = useMemo(
-    () => mergeTracks([
-      ...qqData.likedTracks,
-      ...qqData.playlistTracks,
-      ...qqData.dailyTracks,
-      ...qqData.roamTracks,
-    ]),
-    [qqData.likedTracks, qqData.playlistTracks, qqData.dailyTracks, qqData.roamTracks],
+    () =>
+      hasQq
+        ? mergeTracks([
+            ...qqData.likedTracks,
+            ...qqData.playlistTracks,
+            ...qqData.dailyTracks,
+            ...qqData.roamTracks,
+          ])
+        : [],
+    [hasQq, qqData.likedTracks, qqData.playlistTracks, qqData.dailyTracks, qqData.roamTracks],
   );
-  const bilibiliLibraryTracks = bilibiliData.likedTracks;
+  const bilibiliLibraryTracks = effectiveBilibiliLikedTracks;
   const allTracks = useMemo(
     () =>
       mergeTracks([
         ...localTracks,
-        ...neteaseTracks,
-        ...neteaseLikedTracks,
-        ...dailyTracks,
-        ...qqSearchTracks,
-        ...bilibiliSearchTracks,
-        ...youtubeSearchTracks,
+        ...effectiveNeteaseTracks,
+        ...effectiveNeteaseLikedTracks,
+        ...effectiveDailyTracks,
+        ...effectiveQqSearchTracks,
+        ...effectiveBilibiliSearchTracks,
+        ...effectiveYoutubeSearchTracks,
         ...privateCloudTracks,
         ...privateCloudSearchTracks,
         ...qqLibraryTracks,
         ...bilibiliLibraryTracks,
-        ...bilibiliData.playlistTracks,
-        ...youtubeData.likedTracks,
-        ...youtubeData.playlistTracks,
-        ...youtubeData.dailyTracks,
-        ...youtubeData.roamTracks,
-        ...(youtubeData.discovery?.quickPicks ?? []),
-        ...(youtubeData.discovery?.trendingTracks ?? []),
-        ...roamTracks,
-        ...playlistTracks,
-        ...cloudTracks,
-        ...exploreTracks,
+        ...effectiveBilibiliPlaylistTracks,
+        ...effectiveYoutubeLikedTracks,
+        ...effectiveYoutubePlaylistTracks,
+        ...(hasYoutube ? youtubeData.dailyTracks : []),
+        ...(hasYoutube ? youtubeData.roamTracks : []),
+        ...(hasYoutube ? youtubeData.discovery?.quickPicks ?? [] : []),
+        ...(hasYoutube ? youtubeData.discovery?.trendingTracks ?? [] : []),
+        ...effectiveRoamTracks,
+        ...effectivePlaylistTracks,
+        ...effectiveCloudTracks,
+        ...effectiveExploreTracks,
         ...ariaRoomGuestTracks,
       ]),
     [
       localTracks,
-      neteaseTracks,
-      neteaseLikedTracks,
-      dailyTracks,
-      qqSearchTracks,
-      bilibiliSearchTracks,
-      youtubeSearchTracks,
+      effectiveNeteaseTracks,
+      effectiveNeteaseLikedTracks,
+      effectiveDailyTracks,
+      effectiveQqSearchTracks,
+      effectiveBilibiliSearchTracks,
+      effectiveYoutubeSearchTracks,
       privateCloudTracks,
       privateCloudSearchTracks,
       qqLibraryTracks,
       bilibiliLibraryTracks,
-      bilibiliData.playlistTracks,
-      youtubeData.likedTracks,
-      youtubeData.playlistTracks,
+      effectiveBilibiliPlaylistTracks,
+      effectiveYoutubeLikedTracks,
+      effectiveYoutubePlaylistTracks,
+      hasYoutube,
       youtubeData.dailyTracks,
       youtubeData.roamTracks,
       youtubeData.discovery,
-      roamTracks,
-      playlistTracks,
-      cloudTracks,
-      exploreTracks,
+      effectiveRoamTracks,
+      effectivePlaylistTracks,
+      effectiveCloudTracks,
+      effectiveExploreTracks,
       ariaRoomGuestTracks,
     ],
   );
@@ -1310,31 +1460,31 @@ export default function App() {
     () =>
       mergeTracks([
         ...localTracks,
-        ...neteaseLikedTracks,
-        ...qqData.likedTracks,
-        ...qqData.playlistTracks,
-        ...cloudTracks,
+        ...effectiveNeteaseLikedTracks,
+        ...effectiveQqLikedTracks,
+        ...effectiveQqPlaylistTracks,
+        ...effectiveCloudTracks,
         ...privateCloudTracks,
-        ...playlistTracks,
+        ...effectivePlaylistTracks,
         ...bilibiliLibraryTracks,
-        ...bilibiliData.playlistTracks,
-        ...youtubeData.likedTracks,
-        ...youtubeData.playlistTracks,
+        ...effectiveBilibiliPlaylistTracks,
+        ...effectiveYoutubeLikedTracks,
+        ...effectiveYoutubePlaylistTracks,
         ...localPlaylistResolvedTracks,
         ...displayHistory.map((entry) => entry.track),
       ]),
     [
       localTracks,
-      neteaseLikedTracks,
-      qqData.likedTracks,
-      qqData.playlistTracks,
-      cloudTracks,
+      effectiveNeteaseLikedTracks,
+      effectiveQqLikedTracks,
+      effectiveQqPlaylistTracks,
+      effectiveCloudTracks,
       privateCloudTracks,
-      playlistTracks,
+      effectivePlaylistTracks,
       bilibiliLibraryTracks,
-      bilibiliData.playlistTracks,
-      youtubeData.likedTracks,
-      youtubeData.playlistTracks,
+      effectiveBilibiliPlaylistTracks,
+      effectiveYoutubeLikedTracks,
+      effectiveYoutubePlaylistTracks,
       localPlaylistResolvedTracks,
       displayHistory,
     ],
@@ -1660,19 +1810,28 @@ export default function App() {
     [localTracks, likedTrackIds],
   );
   const neteaseLikedDisplayTracks = useMemo(
-    () => [...neteaseLikedTracks].sort((left, right) => (right.likedAt ?? 0) - (left.likedAt ?? 0)),
-    [neteaseLikedTracks],
+    () =>
+      hasNetease
+        ? [...neteaseLikedTracks].sort((left, right) => (right.likedAt ?? 0) - (left.likedAt ?? 0))
+        : [],
+    [hasNetease, neteaseLikedTracks],
   );
   const likedDisplayTracks = useMemo(
     () =>
       mergeTracks([
         ...localLikedTracks,
         ...neteaseLikedDisplayTracks,
-        ...qqData.likedTracks,
-        ...bilibiliData.likedTracks,
-        ...youtubeData.likedTracks,
+        ...effectiveQqLikedTracks,
+        ...effectiveBilibiliLikedTracks,
+        ...effectiveYoutubeLikedTracks,
       ]),
-    [localLikedTracks, neteaseLikedDisplayTracks, qqData.likedTracks, bilibiliData.likedTracks, youtubeData.likedTracks],
+    [
+      localLikedTracks,
+      neteaseLikedDisplayTracks,
+      effectiveQqLikedTracks,
+      effectiveBilibiliLikedTracks,
+      effectiveYoutubeLikedTracks,
+    ],
   );
   const linkedLyricCount = useMemo(
     () => allTracks.filter((track) => track.lyricStatus === "linked").length,
@@ -4281,29 +4440,20 @@ export default function App() {
     api
       .getSettings()
       .then((settings) => {
-        setNeteaseAccount((current) => (current?.connected ? current : settings.neteaseAccount));
         setLyricBindings(settings.lyricBindings);
-        if (settings.neteaseAccount.connected) {
-          // Start the music refresh immediately from the persisted identity.
-          // The provider round trip below only replaces the provisional name
-          // and avatar once it completes.
-          refreshNeteaseData().catch(() => {
-            // Keep the startup snapshot on a transient provider failure. Only
-            // an explicit sign-out (account.connected === false) clears it.
-          });
-          if (!settings.neteaseAccount.userId) {
-            void api.getNeteaseAccount()
-              .then(({ account }) => setNeteaseAccount(account))
-              .catch(() => undefined);
-          }
-        }
       })
-      .catch(() => setNeteaseAccount(null));
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     if (activeTrack.source !== "netease" || !activeTrack.providerId) return;
     if (ariaRoom.isGuest && activeTrack.id.startsWith("aria-room:")) return;
+    if (!hasNetease) {
+      if (playing) {
+        setPlaybackError("请先在插件商城安装网易云音乐插件后再播放该曲目。");
+      }
+      return;
+    }
 
     let cancelled = false;
     api
@@ -4326,7 +4476,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeTrack.id, activeTrack.providerId, activeTrack.source, effectiveQualityLevel, playing, setPlaybackError]);
+  }, [activeTrack.id, activeTrack.providerId, activeTrack.source, effectiveQualityLevel, hasNetease, playing, setPlaybackError]);
 
   useEffect(() => {
     const primaryCover = activeTrack.coverUrl;
@@ -4865,39 +5015,52 @@ export default function App() {
                 <Suspense fallback={null}>
                   <AccountPanel
                     sourceAccounts={[
-                      {
-                        id: "netease",
-                        label: "网易云音乐",
-                        connected: neteaseConnected,
-                        nickname: neteaseAccount?.nickname ?? null,
-                        avatarUrl: neteaseAccount?.avatarUrl ?? null,
-                      },
-                      {
-                        id: "qq",
-                        label: "QQ 音乐",
-                        connected: qqConnected,
-                        nickname: qqAccount?.nickname ?? null,
-                        avatarUrl: qqAccount?.avatarUrl ?? null,
-                      },
-                      {
-                        id: "bilibili",
-                        label: "哔哩哔哩",
-                        connected: bilibiliConnected,
-                        nickname: bilibiliAccount?.nickname ?? null,
-                        avatarUrl: bilibiliAccount?.nickname ? bilibiliAccount.avatarUrl ?? null : bilibiliAccount?.avatarUrl ?? null,
-                      },
-                      {
-                        id: "youtube",
-                        label: "YouTube Music",
-                        connected: youtubeConnected,
-                        nickname: youtubeAccount?.nickname ?? null,
-                        avatarUrl: youtubeAccount?.avatarUrl ?? null,
-                      },
+                      ...(hasNetease
+                        ? [{
+                            id: "netease",
+                            label: "网易云音乐",
+                            connected: neteaseConnected,
+                            nickname: neteaseAccount?.nickname ?? null,
+                            avatarUrl: neteaseAccount?.avatarUrl ?? null,
+                          }]
+                        : []),
+                      ...(hasQq
+                        ? [{
+                            id: "qq",
+                            label: "QQ 音乐",
+                            connected: qqConnected,
+                            nickname: qqAccount?.nickname ?? null,
+                            avatarUrl: qqAccount?.avatarUrl ?? null,
+                          }]
+                        : []),
+                      ...(hasBilibili
+                        ? [{
+                            id: "bilibili",
+                            label: "哔哩哔哩",
+                            connected: bilibiliConnected,
+                            nickname: bilibiliAccount?.nickname ?? null,
+                            avatarUrl: bilibiliAccount?.avatarUrl ?? null,
+                          }]
+                        : []),
+                      ...(hasYoutube
+                        ? [{
+                            id: "youtube",
+                            label: "YouTube Music",
+                            connected: youtubeConnected,
+                            nickname: youtubeAccount?.nickname ?? null,
+                            avatarUrl: youtubeAccount?.avatarUrl ?? null,
+                          }]
+                        : []),
                     ]}
                     onManageSources={() => {
                       setAccountOpen(false);
                       setSettingsReturnView(activeView === "settings" ? "home" : activeView);
                       setActiveView("settings");
+                    }}
+                    onOpenMarketplace={() => {
+                      setAccountOpen(false);
+                      setPluginsReturnView(activeView === "plugins" ? "home" : activeView);
+                      setActiveView("plugins");
                     }}
                     onClose={() => setAccountOpen(false)}
                   />
@@ -5172,20 +5335,21 @@ export default function App() {
                   query={query.trim()}
                   loading={searchLoading}
                   localTracks={searchBundle.localTracks}
-                  neteaseTracks={searchBundle.neteaseTracks}
-                  qqTracks={searchBundle.qqTracks}
-                  bilibiliTracks={searchBundle.bilibiliTracks}
-                  youtubeTracks={searchBundle.youtubeTracks}
+                  neteaseTracks={hasNetease ? searchBundle.neteaseTracks : []}
+                  qqTracks={effectiveQqSearchTracks}
+                  bilibiliTracks={effectiveBilibiliSearchTracks}
+                  youtubeTracks={effectiveYoutubeSearchTracks}
                   privateCloudTracks={searchBundle.privateCloudTracks}
-                  qqError={searchQqError}
-                  bilibiliError={searchBilibiliError}
-                  youtubeError={searchYoutubeError}
+                  qqError={hasQq ? searchQqError : null}
+                  bilibiliError={hasBilibili ? searchBilibiliError : null}
+                  youtubeError={hasYoutube ? searchYoutubeError : null}
                   artists={searchBundle.artists}
                   playlists={searchBundle.playlists}
                   users={searchBundle.users}
                   albums={searchBundle.albums}
                   mode={searchMode}
                   onModeChange={setSearchMode}
+                  availableSources={installedOnlineSources}
                   error={searchError}
                   total={searchTotal}
                   more={searchMore}
@@ -5260,23 +5424,26 @@ export default function App() {
                 <LikedSurface
                   localTracks={localLikedTracks}
                   neteaseTracks={neteaseLikedDisplayTracks}
-                  qqTracks={qqData.likedTracks}
-                  bilibiliTracks={bilibiliData.likedTracks}
-                  youtubeTracks={youtubeData.likedTracks}
+                  qqTracks={effectiveQqLikedTracks}
+                  bilibiliTracks={effectiveBilibiliLikedTracks}
+                  youtubeTracks={effectiveYoutubeLikedTracks}
                   neteaseConnected={neteaseConnected}
                   qqConnected={qqConnected}
                   bilibiliConnected={bilibiliConnected}
                   youtubeConnected={youtubeConnected}
-                  bilibiliError={bilibiliData.listError}
-                  youtubeError={youtubeData.listError}
+                  bilibiliError={hasBilibili ? bilibiliData.listError : null}
+                  youtubeError={hasYoutube ? youtubeData.listError : null}
                   refreshing={qqData.listLoading || bilibiliData.listLoading || youtubeData.listLoading}
+                  availableSources={availableLikedSources}
                   onRefresh={(source) => {
-                    if (source === "netease" || source === "all") void refreshNeteaseData();
-                    if (source === "qq" || source === "all") void qqData.refresh();
-                    if (source === "bilibili" || source === "all") void bilibiliData.refresh();
-                    if (source === "youtube" || source === "all") void youtubeData.refresh();
+                    if (hasNetease && (source === "netease" || source === "all")) void refreshNeteaseData();
+                    if (hasQq && (source === "qq" || source === "all")) void qqData.refresh();
+                    if (hasBilibili && (source === "bilibili" || source === "all")) void bilibiliData.refresh();
+                    if (hasYoutube && (source === "youtube" || source === "all")) void youtubeData.refresh();
                   }}
-                  onVisibleTracksChange={(tracks) => bilibiliData.hydrateTracks(tracks, bilibiliDefaultAudioLevel)}
+                  onVisibleTracksChange={(tracks) => {
+                    if (hasBilibili) bilibiliData.hydrateTracks(tracks, bilibiliDefaultAudioLevel);
+                  }}
                   onPickTrack={chooseTrack}
                 />
               )}
@@ -5290,7 +5457,7 @@ export default function App() {
               )}
               {activeView === "playlists" && (
                 <PlaylistSurface
-                  playlists={providerPlaylists}
+                  playlists={effectiveProviderPlaylists}
                   superMix={{
                     playlists: localPlaylists.playlists.filter((playlist) => playlist.kind === "super-mix"),
                     localPlaylists: localPlaylists.playlists.filter((playlist) => playlist.kind !== "super-mix"),
@@ -5344,11 +5511,11 @@ export default function App() {
                     batchRescueBusy,
                     batchRescueSummary,
                   }}
-                  selectedPlaylist={selectedPlaylist}
-                  tracks={playlistTracks}
+                  selectedPlaylist={hasNetease ? selectedPlaylist : null}
+                  tracks={effectivePlaylistTracks}
                   playCounts={playCounts}
                   loading={playlistLoading}
-                  error={playlistError}
+                  error={hasNetease ? playlistError : null}
                   onUpdatePlaylist={updatePlaylist}
                   onUploadCover={uploadPlaylistCover}
                   onRemoveTracks={(id, tracks) => editPlaylistTracks(id, tracks, "del")}
@@ -5376,11 +5543,11 @@ export default function App() {
                   onPickTrack={chooseTrack}
                   qq={{
                     connected: qqConnected,
-                    playlists: qqData.playlists,
-                    selectedPlaylist: qqData.selectedPlaylist,
-                    tracks: qqData.playlistTracks,
+                    playlists: hasQq ? qqData.playlists : [],
+                    selectedPlaylist: hasQq ? qqData.selectedPlaylist : null,
+                    tracks: effectiveQqPlaylistTracks,
                     loading: qqData.playlistLoading,
-                    error: qqData.listError ?? qqData.playlistError,
+                    error: hasQq ? (qqData.listError ?? qqData.playlistError) : null,
                     onOpen: (playlist) => void qqData.openPlaylist(playlist),
                     onClose: () => {
                       qqData.closePlaylist();
@@ -5397,15 +5564,15 @@ export default function App() {
                   }}
                   bilibili={{
                     connected: bilibiliConnected,
-                    playlists: bilibiliData.playlists,
+                    playlists: hasBilibili ? bilibiliData.playlists : [],
                     loading: bilibiliData.playlistsLoading,
-                    error: bilibiliData.playlistsError,
-                    selectedPlaylist: bilibiliData.selectedPlaylist,
-                    tracks: bilibiliData.playlistTracks,
+                    error: hasBilibili ? bilibiliData.playlistsError : null,
+                    selectedPlaylist: hasBilibili ? bilibiliData.selectedPlaylist : null,
+                    tracks: effectiveBilibiliPlaylistTracks,
                     tracksLoading: bilibiliData.playlistLoading,
-                    tracksError: bilibiliData.playlistError,
+                    tracksError: hasBilibili ? bilibiliData.playlistError : null,
                     playCounts,
-                    referencedPlaylists: localPlaylists.playlists.filter((playlist) => playlist.remoteRef),
+                    referencedPlaylists: hasBilibili ? localPlaylists.playlists.filter((playlist) => playlist.remoteRef) : [],
                     onOpen: (playlist) => void bilibiliData.openPlaylist(playlist),
                     onClose: () => bilibiliData.closePlaylist(),
                     onRefresh: () => void bilibiliData.refreshPlaylists(),
@@ -5437,13 +5604,13 @@ export default function App() {
                   }}
                   youtube={{
                     connected: youtubeConnected,
-                    playlists: youtubeData.playlists,
+                    playlists: hasYoutube ? youtubeData.playlists : [],
                     loading: youtubeData.playlistsLoading,
-                    error: youtubeData.playlistsError,
-                    selectedPlaylist: youtubeData.selectedPlaylist,
-                    tracks: youtubeData.playlistTracks,
+                    error: hasYoutube ? youtubeData.playlistsError : null,
+                    selectedPlaylist: hasYoutube ? youtubeData.selectedPlaylist : null,
+                    tracks: effectiveYoutubePlaylistTracks,
                     tracksLoading: youtubeData.playlistLoading,
-                    tracksError: youtubeData.playlistError,
+                    tracksError: hasYoutube ? youtubeData.playlistError : null,
                     onOpen: (playlist) => youtubeData.openPlaylist(playlist),
                     onClose: () => {
                       youtubeData.closePlaylist();
@@ -5463,6 +5630,7 @@ export default function App() {
                       setActiveView("settings");
                     },
                   }}
+                  availableSources={availablePlaylistSources}
                   initialSource={playlistSourceIntent}
                   sourceRequest={playlistSourceRequest}
                 />
@@ -5520,7 +5688,11 @@ export default function App() {
                         : dailyError
                   }
                   onPickTrack={chooseTrack}
-                  sourceToggle={{ value: recommendSource, onChange: setRecommendSource }}
+                  sourceToggle={{
+                    value: recommendSource,
+                    onChange: setRecommendSource,
+                    options: [...availableRecommendSources],
+                  }}
                   emptyText={
                     recommendSource === "qq"
                       ? "QQ 榜单还没拿到歌曲，点刷新或稍后再试。"
@@ -5567,7 +5739,11 @@ export default function App() {
                     else void refreshRoamData();
                   }}
                   onPickTrack={chooseTrack}
-                  sourceToggle={{ value: recommendSource, onChange: setRecommendSource }}
+                  sourceToggle={{
+                    value: recommendSource,
+                    onChange: setRecommendSource,
+                    options: [...availableRecommendSources],
+                  }}
                   emptyText={
                     recommendSource === "qq"
                       ? "还没拿到漫游歌曲，点刷新试一次。"
@@ -5610,6 +5786,7 @@ export default function App() {
                     onTabChange={setExploreTab}
                     exploreSource={exploreSource}
                     onExploreSourceChange={setExploreSource}
+                    availableSources={[...availableExploreSources]}
                     youtubeDiscovery={youtubeData.discovery}
                     youtubeDiscoveryLoading={youtubeData.discoveryLoading}
                     youtubeDiscoveryError={youtubeData.discoveryError}
@@ -5659,8 +5836,8 @@ export default function App() {
               )}
               {(activeView === "cloud" || activeView === "privateCloud") && (() => {
                 const activeCloudTab: "netease" | "private" =
-                  activeView === "privateCloud" ? "private" : cloudTab;
-                const cloudSwitcher = (
+                  !hasNetease || activeView === "privateCloud" ? "private" : cloudTab;
+                const cloudSwitcher = hasNetease ? (
                   <div className="aria-segment inline-flex items-center gap-1 rounded-full p-1 text-xs" role="tablist" aria-label="云盘来源">
                     <button
                       type="button"
@@ -5693,7 +5870,7 @@ export default function App() {
                       私有云
                     </button>
                   </div>
-                );
+                ) : undefined;
                 return (
                   <Suspense fallback={null}>
                     {activeCloudTab === "private" ? (
@@ -5765,8 +5942,9 @@ export default function App() {
                     onRemoveLibraryRoot={(root) => void removeLibraryFolder(root)}
                     onToggleLibraryAutoScan={(enabled) => void toggleLibraryAutoScan(enabled)}
                     trackCount={allTracks.length}
-                    likedCount={localLikedTracks.length + neteaseLikedDisplayTracks.length + qqData.likedTracks.length + bilibiliData.likedTracks.length + youtubeData.likedTracks.length}
+                    likedCount={localLikedTracks.length + neteaseLikedDisplayTracks.length + effectiveQqLikedTracks.length + effectiveBilibiliLikedTracks.length + effectiveYoutubeLikedTracks.length}
                     lyricProgress={lyricProgress}
+                    installedSources={installedOnlineSources}
                     volume={volume}
                     onVolumeChange={setVolume}
                     audioOutputDevices={audioOutputDevices}
@@ -5817,15 +5995,19 @@ export default function App() {
                       refreshQqAccount();
                       refreshBilibiliAccount();
                       refreshYoutubeAccount();
-                      void qqData.refresh();
-                      void bilibiliData.refresh();
-                      void bilibiliData.refreshPlaylists();
-                      void youtubeData.refresh();
-                      void youtubeData.refreshPlaylists();
+                      if (hasQq) void qqData.refresh();
+                      if (hasBilibili) {
+                        void bilibiliData.refresh();
+                        void bilibiliData.refreshPlaylists();
+                      }
+                      if (hasYoutube) {
+                        void youtubeData.refresh();
+                        void youtubeData.refreshPlaylists();
+                      }
                     }}
                     onNeteaseAccountChange={(account) => {
                       setNeteaseAccount(account);
-                      if (account.connected) void refreshNeteaseData();
+                      if (hasNetease && account.connected) void refreshNeteaseData();
                     }}
                     onOpenPrivateCloud={() => {
                       setNavDirection(1);
@@ -6186,59 +6368,61 @@ export default function App() {
                                   LISTEN TOGETHER
                                 </p>
                                 <h2 className="text-3xl font-bold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)] sm:text-[2.35rem]">
-                                  {listenTogetherLobbyMode === "aria"
+                                  {!hasNetease || listenTogetherLobbyMode === "aria"
                                     ? "同一首歌，同一秒心动。"
                                     : "网易云好友，双端同频。"}
                                 </h2>
                                 <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--text-secondary)]">
-                                  {listenTogetherLobbyMode === "aria"
-                                    ? "支持本地、网易云、QQ、B站与 YouTube 跨源实时同步，最多 5 人同频共听。"
+                                  {!hasNetease || listenTogetherLobbyMode === "aria"
+                                    ? "支持本地、私有云与已安装在线音源跨源实时同步，最多 5 人同频共听。"
                                     : "连接你的网易云音乐账号，手机与桌面端实时同步切歌与播放进度。"}
                                 </p>
                               </div>
 
                               {/* Right: Effortless Single-Layer Action Column */}
                               <div className="w-full max-w-[440px] lg:justify-self-end lg:border-l lg:border-[var(--line)] lg:pl-12">
-                                <div
-                                  role="tablist"
-                                  aria-label="一起听模式"
-                                  className="aria-segment inline-flex items-center gap-1 rounded-full p-1"
-                                >
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={listenTogetherLobbyMode === "aria"}
-                                    onClick={() => setListenTogetherLobbyMode("aria")}
-                                    className={cn(
-                                      "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
-                                      listenTogetherLobbyMode === "aria" && "is-active",
-                                    )}
+                                {hasNetease && (
+                                  <div
+                                    role="tablist"
+                                    aria-label="一起听模式"
+                                    className="aria-segment mb-6 inline-flex items-center gap-1 rounded-full p-1"
                                   >
-                                    <Headphones className="size-3.5 shrink-0" />
-                                    <span>Aria 跨源同听</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={listenTogetherLobbyMode === "netease"}
-                                    onClick={() => setListenTogetherLobbyMode("netease")}
-                                    className={cn(
-                                      "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
-                                      listenTogetherLobbyMode === "netease" && "is-active",
-                                    )}
-                                  >
-                                    <SourceLogo source="netease" className="size-3.5 shrink-0" />
-                                    <span>网易云一起听</span>
-                                    {neteaseLobbyPendingCount > 0 && (
-                                      <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.2 text-[10px] font-semibold text-white tabular-nums">
-                                        {neteaseLobbyPendingCount}
-                                      </span>
-                                    )}
-                                  </button>
-                                </div>
+                                    <button
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={listenTogetherLobbyMode === "aria"}
+                                      onClick={() => setListenTogetherLobbyMode("aria")}
+                                      className={cn(
+                                        "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
+                                        listenTogetherLobbyMode === "aria" && "is-active",
+                                      )}
+                                    >
+                                      <Headphones className="size-3.5 shrink-0" />
+                                      <span>Aria 跨源同听</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={listenTogetherLobbyMode === "netease"}
+                                      onClick={() => setListenTogetherLobbyMode("netease")}
+                                      className={cn(
+                                        "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
+                                        listenTogetherLobbyMode === "netease" && "is-active",
+                                      )}
+                                    >
+                                      <SourceLogo source="netease" className="size-3.5 shrink-0" />
+                                      <span>网易云一起听</span>
+                                      {neteaseLobbyPendingCount > 0 && (
+                                        <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.2 text-[10px] font-semibold text-white tabular-nums">
+                                          {neteaseLobbyPendingCount}
+                                        </span>
+                                      )}
+                                    </button>
+                                  </div>
+                                )}
 
-                                <div className="mt-6">
-                                  {listenTogetherLobbyMode === "aria"
+                                <div>
+                                  {!hasNetease || listenTogetherLobbyMode === "aria"
                                     ? renderAriaRoomSection(true)
                                     : renderListenTogetherView(true)}
                                 </div>
@@ -6408,11 +6592,25 @@ export default function App() {
               scanProgress={libraryScanProgress}
               onAccountChange={(account) => {
                 setNeteaseAccount(account);
-                if (account.connected) void refreshNeteaseData();
+                if (hasNetease && account.connected) void refreshNeteaseData();
               }}
-              onSourceAccountChange={() => { refreshQqAccount(); refreshBilibiliAccount(); refreshYoutubeAccount(); void qqData.refresh(); void youtubeData.refresh(); void youtubeData.refreshPlaylists(); }}
+              onSourceAccountChange={() => {
+                refreshQqAccount();
+                refreshBilibiliAccount();
+                refreshYoutubeAccount();
+                if (hasQq) void qqData.refresh();
+                if (hasYoutube) {
+                  void youtubeData.refresh();
+                  void youtubeData.refreshPlaylists();
+                }
+              }}
               qqAccount={qqAccount}
               bilibiliAccount={bilibiliAccount}
+              installedSources={installedOnlineSources}
+              onOpenMarketplace={() => {
+                setPluginsReturnView("home");
+                setActiveView("plugins");
+              }}
               onComplete={() => setOnboardingOpen(false)}
             />
           </Suspense>
@@ -6431,6 +6629,7 @@ export default function App() {
           activeView={activeView}
           open={navOpen}
           raised={activeView === "player" && videoMode}
+          visibleIds={floatingNavVisibleIds}
           onOpenChange={(nextOpen) => {
             if (navCloseTimer.current !== null) {
               window.clearTimeout(navCloseTimer.current);

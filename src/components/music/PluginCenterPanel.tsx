@@ -310,6 +310,7 @@ export function PluginCenterPanel({
         res.script,
       ]);
       setNotice(`已导入社区脚本 ${res.script.name}（请在下方确认允许访问的外网域名）`);
+      window.dispatchEvent(new Event("aria-sources-changed"));
       onPluginsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入社区脚本失败");
@@ -342,6 +343,7 @@ export function PluginCenterPanel({
         setPendingExpansion(null);
         setNotice(`已安装 ${result.plugin.manifest.name} v${result.plugin.currentVersion}`);
         await refresh();
+        window.dispatchEvent(new Event("aria-sources-changed"));
         onPluginsChanged?.();
       }
     } catch (err) {
@@ -357,6 +359,7 @@ export function PluginCenterPanel({
     setNotice(null);
     try {
       await action();
+      window.dispatchEvent(new Event("aria-sources-changed"));
       onPluginsChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");

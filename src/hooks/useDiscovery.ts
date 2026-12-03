@@ -124,10 +124,10 @@ export function useDiscovery(options: {
     [options.localSearchSignature],
   );
 
-  // Source switches from settings: a disabled source must not receive requests
-  // (multi-source impl §5), so the fused search skips it instead of surfacing
-  // an error chip for something the user turned off on purpose.
+  // Source switches from settings: a disabled or uninstalled source must not
+  // receive requests, so fused search skips it instead of surfacing errors.
   const [sourceSwitches, setSourceSwitches] = useState<Record<string, boolean>>({});
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
   useEffect(() => {
     let alive = true;
     const loadSources = () => {
@@ -138,8 +138,11 @@ export function useDiscovery(options: {
           const next: Record<string, boolean> = {};
           for (const source of result.sources) next[source.id] = source.enabled !== false;
           setSourceSwitches(next);
+          setSourcesLoaded(true);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (alive) setSourcesLoaded(true);
+        });
     };
     loadSources();
     window.addEventListener("aria-sources-changed", loadSources);
@@ -148,6 +151,7 @@ export function useDiscovery(options: {
       window.removeEventListener("aria-sources-changed", loadSources);
     };
   }, []);
+  const isSourceEnabled = (id: string) => Boolean(sourcesLoaded && sourceSwitches[id] === true);
 
   useEffect(() => {
     selectedArtistIdRef.current = selectedArtist?.id ?? null;
@@ -195,9 +199,9 @@ export function useDiscovery(options: {
     const timer = window.setTimeout(() => {
       // "全部"搜索并行请求各源：单源失败只留在该源的错误通道里，
       // 不清空其它源的结果。网易云仍是主结果通道。
-      const neteaseSearch = (sourceSwitches.netease === false
-        ? Promise.resolve(null)
-        : api.searchNetease(text, searchMode, searchPageSize))
+      const neteaseSearch = (isSourceEnabled("netease")
+        ? api.searchNetease(text, searchMode, searchPageSize)
+        : Promise.resolve(null))
         .then((result) => {
           if (!result || requestId !== searchRequestRef.current) return;
           const remoteTracks = result.tracks.map((track, index) =>
@@ -245,7 +249,7 @@ export function useDiscovery(options: {
           ? searchMode
           : null;
       const qqSearch =
-        qqSearchMode && sourceSwitches.qq !== false
+        qqSearchMode && isSourceEnabled("qq")
           ? api
               .searchSource("qq", text, qqSearchMode, searchPageSize)
               .then((result) => {
@@ -308,7 +312,7 @@ export function useDiscovery(options: {
               })
           : Promise.resolve();
       const bilibiliSearch =
-        searchMode === "tracks" && sourceSwitches.bilibili !== false
+        searchMode === "tracks" && isSourceEnabled("bilibili")
           ? api
               .searchSource("bilibili", text, "tracks", searchPageSize)
               .then((result) => {
@@ -337,7 +341,7 @@ export function useDiscovery(options: {
       // YouTube 搜索与B站同构：一次性小页 + continuation 翻页，全部结果
       // 并入应用级曲目池（youtube: 前缀天然隔离）。
       const youtubeSearch =
-        searchMode === "tracks" && sourceSwitches.youtube !== false
+        searchMode === "tracks" && isSourceEnabled("youtube")
           ? api
               .searchSource("youtube", text, "tracks", searchPageSize)
               .then((result) => {
@@ -364,7 +368,7 @@ export function useDiscovery(options: {
               })
           : Promise.resolve();
       const privateCloudSearch =
-        searchMode === "tracks"
+        searchMode === "tracks" && sourcesLoaded
           ? Promise.allSettled([
               sourceSwitches.subsonic === false ? Promise.resolve(null) : api.searchSource("subsonic", text, "tracks", searchPageSize),
               sourceSwitches.webdav === false ? Promise.resolve(null) : api.searchSource("webdav", text, "tracks", searchPageSize),
@@ -397,13 +401,13 @@ export function useDiscovery(options: {
       window.clearTimeout(timer);
       searchRequestRef.current += 1;
     };
-  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, searchMode, searchRevision, sourceSwitches.qq, sourceSwitches.netease, sourceSwitches.bilibili, sourceSwitches.youtube]);
+  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, searchMode, searchRevision, sourcesLoaded, sourceSwitches]);
 
   const activeSuggestionQuery = options.suggestionQuery ?? options.query;
   useEffect(() => {
     const text = activeSuggestionQuery.trim();
     setSearchSuggestions([]);
-    if (!text) return;
+    if (!text || !sourcesLoaded || sourceSwitches.netease !== true) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       api
@@ -419,7 +423,7 @@ export function useDiscovery(options: {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeSuggestionQuery]);
+  }, [activeSuggestionQuery, sourcesLoaded, sourceSwitches.netease]);
 
   async function loadMoreSearch() {
     // “加载更多”必须同时推进两个在线源。只翻网易云会让 QQ 搜索看起来
@@ -428,13 +432,13 @@ export function useDiscovery(options: {
       searchMode === "tracks" || searchMode === "artists" || searchMode === "playlists" || searchMode === "albums"
         ? searchMode
         : null;
-    const shouldLoadNetease = searchMore;
-    const shouldLoadQq = Boolean(searchQqMore && qqSearchMode && sourceSwitches.qq !== false);
+    const shouldLoadNetease = Boolean(searchMore && isSourceEnabled("netease"));
+    const shouldLoadQq = Boolean(searchQqMore && qqSearchMode && isSourceEnabled("qq"));
     const shouldLoadBilibili = Boolean(
-      searchMode === "tracks" && searchBilibiliMore && sourceSwitches.bilibili !== false,
+      searchMode === "tracks" && searchBilibiliMore && isSourceEnabled("bilibili"),
     );
     const shouldLoadYoutube = Boolean(
-      searchMode === "tracks" && searchYoutubeMore && sourceSwitches.youtube !== false,
+      searchMode === "tracks" && searchYoutubeMore && isSourceEnabled("youtube"),
     );
     if ((!shouldLoadNetease && !shouldLoadQq && !shouldLoadBilibili && !shouldLoadYoutube) || searchLoadingRef.current) return;
 
@@ -701,6 +705,10 @@ export function useDiscovery(options: {
     const providerId = selectedArtist.providerId;
     if (providerId) {
       const artistSource = artistProviderSource(selectedArtist);
+      if (!isSourceEnabled(artistSource)) {
+        setArtistTracksLoading(false);
+        return;
+      }
       const requestKey = `tracks:${artistSource}:${providerId}`;
       if (
         !artistRemoteTracksCacheRef.current.has(artistId) &&
@@ -758,6 +766,10 @@ export function useDiscovery(options: {
       selectedArtist.source === "youtube"
     ) {
       const sourceId = selectedArtist.source;
+      if (!isSourceEnabled(sourceId)) {
+        setArtistTracksLoading(false);
+        return;
+      }
       const requestKey = `tracks:${sourceId}:name:${nameKey}`;
       if (
         !artistRemoteTracksCacheRef.current.has(artistId) &&
@@ -826,6 +838,8 @@ export function useDiscovery(options: {
       };
       if (artistLookupCacheRef.current.has(nameKey)) {
         applyArtist(artistLookupCacheRef.current.get(nameKey) ?? null);
+      } else if (!isSourceEnabled("netease") && !isSourceEnabled("qq")) {
+        setArtistTracksLoading(false);
       } else if (!artistRequestRef.current.has(requestKey)) {
         setArtistTracksLoading(true);
         setArtistTracksError(null);

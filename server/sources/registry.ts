@@ -40,7 +40,19 @@ const officialOverrides = new Set<BuiltinSourceId>();
 
 export function isPureCoreMode(): boolean {
   const flag = process.env.ARIA_PURE_CORE?.trim().toLowerCase();
-  return flag === "1" || flag === "true";
+  if (flag === "0" || flag === "false") return false;
+  if (flag === "1" || flag === "true") return true;
+  return !process.env.VITEST;
+}
+
+export function isSourceAvailable(id: string): boolean {
+  return isActiveSourceId(id);
+}
+
+export async function isSourceActiveAndEnabled(id: string): Promise<boolean> {
+  if (!isActiveSourceId(id)) return false;
+  const enabledMap = await readSourceEnabledMap();
+  return enabledMap[id] !== false;
 }
 
 function isActiveSourceId(id: string): id is SourceId {

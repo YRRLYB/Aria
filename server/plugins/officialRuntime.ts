@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { SourceId } from "../sources/contract";
 import { SourceError } from "../sources/contract";
@@ -22,6 +24,32 @@ const DEFAULT_BOOT_TIMEOUT_MS = 10_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 25 * 60_000;
 const DEFAULT_REAP_INTERVAL_MS = 60_000;
 const MAX_HOST_HTTP_BYTES = 10 * 1024 * 1024;
+
+function resolveHostNodeModulesDir(): string | null {
+  const candidates: string[] = [];
+  if (process.env.ARIA_HOST_NODE_MODULES?.trim()) {
+    candidates.push(process.env.ARIA_HOST_NODE_MODULES.trim());
+  }
+  const resourcesPath = (process as { resourcesPath?: string }).resourcesPath;
+  if (typeof resourcesPath === "string" && resourcesPath) {
+    candidates.push(
+      path.join(resourcesPath, "app.asar.unpacked", "dist-server", "node_modules"),
+    );
+  }
+  if (typeof __dirname === "string" && __dirname) {
+    candidates.push(path.join(__dirname, "node_modules"));
+    candidates.push(path.resolve(__dirname, "..", "node_modules"));
+    candidates.push(path.resolve(__dirname, "..", "..", "node_modules"));
+  }
+  candidates.push(path.join(process.cwd(), "node_modules"));
+
+  for (const dir of candidates) {
+    if (existsSync(path.join(dir, "NeteaseCloudMusicApi"))) {
+      return dir;
+    }
+  }
+  return null;
+}
 
 /**
  * Self-contained worker bootstrap executed with `{ eval: true }` so worker
@@ -393,8 +421,13 @@ export class OfficialRuntime {
       await this.terminateWorker(target.pluginId);
     }
 
+    const hostNodeModules = resolveHostNodeModulesDir();
     const worker = new Worker(OFFICIAL_WORKER_BOOTSTRAP_SCRIPT, {
       eval: true,
+      env: {
+        ...process.env,
+        ...(hostNodeModules ? { ARIA_HOST_NODE_MODULES: hostNodeModules } : {}),
+      },
       workerData: {
         pluginId: target.pluginId,
         version: target.version,

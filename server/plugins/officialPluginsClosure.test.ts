@@ -4,9 +4,22 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const storeState = vi.hoisted(() => ({
+  store: { sources: {} } as Record<string, unknown>,
+}));
+
+vi.mock("../store", () => ({
+  readStore: async () => storeState.store,
+  updateStore: async (updater: (store: Record<string, unknown>) => Record<string, unknown>) => {
+    storeState.store = await updater(storeState.store);
+    return storeState.store;
+  },
+}));
+
 import { createPluginsRouter } from "../routes/plugins";
-import { getSource, getSourceManifest, isOfficialSourceOverridden } from "../sources/registry";
+import { getSource, getSourceManifest, isOfficialSourceOverridden, isSourceAvailable } from "../sources/registry";
 import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 import { generateEd25519KeyPairForTests, verifyPluginDirectorySignature } from "./security";
@@ -30,6 +43,7 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
   const dirsToClean: string[] = [];
 
   afterEach(async () => {
+    storeState.store = { sources: {} };
     while (hosts.length) {
       await hosts.pop()!.disposeAll();
     }
@@ -340,5 +354,35 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
     expect(streamRes.status).toBe(200);
     const downloaded = Buffer.from(await streamRes.arrayBuffer());
     expect(downloaded.equals(audioPayload)).toBe(true);
+  });
+
+  it("activates unsigned bundled official netease plugin in strict Pure Core and resolves host NeteaseCloudMusicApi in worker_threads", async () => {
+    const prevPureCore = process.env.ARIA_PURE_CORE;
+    process.env.ARIA_PURE_CORE = "1";
+    try {
+      const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+      const neteaseBuilt = await buildOfficialPluginZip("netease");
+      const host = await createHost();
+
+      expect(isSourceAvailable("netease")).toBe(false);
+      await host.installFromZip(neteaseBuilt.zipBuffer, { trustedBundledOfficial: true });
+      expect(isSourceAvailable("netease")).toBe(true);
+
+      const neteaseSource = await getSource("netease");
+      const account = await neteaseSource.getAccount?.();
+      expect(typeof account?.connected).toBe("boolean");
+
+      const ltStatus = await neteaseSource.invokeExtension?.("listenTogether.status", {});
+      expect(ltStatus).toBeTruthy();
+
+      await host.uninstall("aria.source.netease");
+      expect(isSourceAvailable("netease")).toBe(false);
+    } finally {
+      if (prevPureCore === undefined) {
+        delete process.env.ARIA_PURE_CORE;
+      } else {
+        process.env.ARIA_PURE_CORE = prevPureCore;
+      }
+    }
   });
 });

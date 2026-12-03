@@ -17,6 +17,7 @@ export function FloatingNav({
   activeView,
   open,
   raised,
+  visibleIds,
   onOpenChange,
   onRequestClose,
   onPick,
@@ -24,22 +25,19 @@ export function FloatingNav({
   activeView: ViewId;
   open: boolean;
   raised?: boolean;
+  visibleIds?: ViewId[];
   onOpenChange: (open: boolean) => void;
   onRequestClose: () => void;
   onPick: (id: ViewId) => void;
 }) {
-  const nodes = (["player", "cloud", "artists", "explore", "daily", "radar", "stats"] as ViewId[])
+  const targetIds = visibleIds ?? (["player", "cloud", "artists", "explore", "daily", "radar", "stats"] as ViewId[]);
+  const nodes = targetIds
     .map((id) => navItems.find((item) => item.id === id))
     .filter((item): item is (typeof navItems)[number] => Boolean(item));
-  const nodePositions = [
-    { x: 120, y: 28 },
-    { x: 120, y: 84 },
-    { x: 120, y: 140 },
-    { x: 120, y: 196 },
-    { x: 120, y: 252 },
-    { x: 120, y: 308 },
-    { x: 120, y: 364 },
-  ];
+  const nodePositions = nodes.map((_, index) => ({
+    x: 120,
+    y: 364 - (nodes.length - 1 - index) * 56,
+  }));
   const center = { x: 42, y: 428 };
   const waveDelays = [0, 32, 58, 78, 94, 106, 114];
 

@@ -10,8 +10,10 @@ import {
 } from "../sources/contract";
 import {
   clearOfficialSourceOverride,
+  readSourceEnabledMap,
   registerDynamicSource,
   registerOfficialSourceOverride,
+  setSourceEnabled,
   unregisterDynamicSource,
 } from "../sources/registry";
 import { HttpError } from "../utils/httpError";
@@ -93,6 +95,7 @@ export class PluginRuntimeHost {
   readonly catalog: PluginCatalogService;
   private readonly registeredSourceIds = new Map<string, SourceId>();
   private readonly officialOverrideIds = new Map<string, BuiltinSourceId>();
+  private bootPromise: Promise<void> | null = null;
 
   constructor(
     manager: PluginManager = getDefaultPluginManager(),
@@ -259,12 +262,21 @@ export class PluginRuntimeHost {
   }
 
   async bootAll(): Promise<void> {
-    await this.manager.init();
-    const plugins = await this.manager.listPlugins();
-    for (const plugin of plugins) {
-      this.syncPluginSummary(plugin, plugin.id);
+    if (!this.bootPromise) {
+      this.bootPromise = (async () => {
+        await this.manager.init();
+        const plugins = await this.manager.listPlugins();
+        for (const plugin of plugins) {
+          this.syncPluginSummary(plugin, plugin.id);
+        }
+        await this.community.init();
+      })();
     }
-    await this.community.init();
+    return this.bootPromise;
+  }
+
+  async ensureBooted(): Promise<void> {
+    await this.bootAll();
   }
 
   async listPlugins(): Promise<PluginSummary[]> {
@@ -279,13 +291,29 @@ export class PluginRuntimeHost {
     return this.manager.getKillSwitchSummary();
   }
 
+  private async ensureOfficialSourceSwitchEnabled(summary: PluginSummary): Promise<void> {
+    const overrideSourceId = resolveOfficialOverrideSourceId(summary);
+    if (!overrideSourceId || !summary.enabled || summary.state !== "active" || summary.unsignedDev) {
+      return;
+    }
+    const enabledMap = await readSourceEnabledMap().catch(() => ({} as Record<string, boolean>));
+    if (enabledMap[overrideSourceId] === false) {
+      await setSourceEnabled(overrideSourceId, true).catch(() => undefined);
+    }
+  }
+
   async installFromZip(
     zipBuffer: Buffer,
-    options: { allowPermissionExpansion?: boolean; allowUnsignedDev?: boolean } = {},
+    options: {
+      allowPermissionExpansion?: boolean;
+      allowUnsignedDev?: boolean;
+      trustedBundledOfficial?: boolean;
+    } = {},
   ): Promise<PluginSummary> {
     const summary = await this.manager.installFromZip(zipBuffer, options);
     await this.runtime.terminateWorker(summary.id);
     this.syncPluginSummary(summary, summary.id);
+    await this.ensureOfficialSourceSwitchEnabled(summary);
     return summary;
   }
 
@@ -295,6 +323,9 @@ export class PluginRuntimeHost {
       await this.runtime.terminateWorker(pluginId);
     }
     this.syncPluginSummary(summary, pluginId);
+    if (enabled) {
+      await this.ensureOfficialSourceSwitchEnabled(summary);
+    }
     return summary;
   }
 

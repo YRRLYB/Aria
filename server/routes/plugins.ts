@@ -272,7 +272,11 @@ export function createPluginsRouter(
     res: express.Response,
     next: express.NextFunction,
     zipBuffer: Buffer,
-    options: { allowPermissionExpansion?: boolean; allowUnsignedDev?: boolean },
+    options: {
+      allowPermissionExpansion?: boolean;
+      allowUnsignedDev?: boolean;
+      trustedBundledOfficial?: boolean;
+    },
   ) {
     try {
       const installed = await controller.installFromZip(zipBuffer, options);
@@ -318,6 +322,7 @@ export function createPluginsRouter(
       await respondInstallZip(res, next, pkg.zipBuffer, {
         allowPermissionExpansion: body.allowPermissionExpansion,
         allowUnsignedDev: pkg.allowUnsignedDev,
+        trustedBundledOfficial: pkg.trustedBundledOfficial,
       });
     } catch (error) {
       next(error);
