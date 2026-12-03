@@ -22,6 +22,14 @@ const COOKIE_TTL_MS = 6 * 60 * 60_000;
 const REQUEST_TIMEOUT_MS = 9_000;
 const STREAM_URL_TTL_MS = 90 * 60_000;
 
+export type BilibiliCookieStore = {
+  read(): Promise<string>;
+  write(cookie: string): Promise<void>;
+  clear(): Promise<void>;
+};
+
+let customCookieStore: BilibiliCookieStore | null = null;
+
 type BiliAudio = {
   id: number;
   baseUrl?: string;
@@ -292,8 +300,11 @@ async function readAuthCookie(force = false): Promise<string> {
   if (!force && authCookieCache && Date.now() - authCookieCache.at < AUTH_COOKIE_CACHE_MS) {
     return authCookieCache.value;
   }
-  const store = await readStore();
-  const value = typeof store.bilibiliCookie === "string" ? store.bilibiliCookie : "";
+  const value = customCookieStore
+    ? await customCookieStore.read()
+    : await readStore().then((store) =>
+        typeof store.bilibiliCookie === "string" ? store.bilibiliCookie : "",
+      );
   authCookieCache = { value, at: Date.now() };
   return value;
 }
@@ -459,7 +470,11 @@ export async function saveBilibiliCookie(cookie: string): Promise<SourceAccount>
       "BILIBILI_COOKIE_INVALID",
     );
   }
-  await updateStore((store) => ({ ...store, bilibiliCookie: trimmed }));
+  if (customCookieStore) {
+    await customCookieStore.write(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, bilibiliCookie: trimmed }));
+  }
   clearBilibiliAuthCaches();
   authCookieCache = { value: trimmed, at: Date.now() };
   const account = accountFromNav(nav);
@@ -468,9 +483,23 @@ export async function saveBilibiliCookie(cookie: string): Promise<SourceAccount>
 }
 
 export async function clearBilibiliCookie(): Promise<SourceAccount> {
-  await updateStore((store) => ({ ...store, bilibiliCookie: null }));
+  if (customCookieStore) {
+    await customCookieStore.clear();
+  } else {
+    await updateStore((store) => ({ ...store, bilibiliCookie: null }));
+  }
   clearBilibiliAuthCaches();
   return disconnectedAccount();
+}
+
+/**
+ * Allows worker-hosted official Bilibili plugin builds to persist cookies via
+ * `ctx.secrets` without importing Core `store.json` on the worker side.
+ */
+export function configureBilibiliCookieStore(store: BilibiliCookieStore | null): void {
+  customCookieStore = store;
+  authCookieCache = null;
+  accountCache = null;
 }
 
 function pruneQrSessions() {

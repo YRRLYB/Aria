@@ -23,7 +23,8 @@
     "preview": "vite preview --host 127.0.0.1",
     "dist:mac:x64": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --mac dmg --x64",
     "dist:mac:arm64": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --mac dmg --arm64",
-    "build:updater": "node scripts/build-updater.cjs"
+    "build:updater": "node scripts/build-updater.cjs",
+    "build:plugin:bilibili": "node scripts/build-plugin-bilibili.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.3",

@@ -2,12 +2,18 @@ import {
   isBuiltinSourceId,
   isPluginSourceId,
   SourceError,
+  type BuiltinSourceId,
   type MusicSource,
   type SourceId,
   type SourceManifest,
   type SourceTrait,
 } from "../sources/contract";
-import { registerDynamicSource, unregisterDynamicSource } from "../sources/registry";
+import {
+  clearOfficialSourceOverride,
+  registerDynamicSource,
+  registerOfficialSourceOverride,
+  unregisterDynamicSource,
+} from "../sources/registry";
 import { HttpError } from "../utils/httpError";
 import {
   getDefaultPluginManager,
@@ -68,10 +74,21 @@ function buildSourceManifestFromPlugin(
   };
 }
 
+function resolveOfficialOverrideSourceId(plugin: PluginSummary): BuiltinSourceId | null {
+  if (plugin.unsignedDev) return null;
+  if (plugin.manifest.runtime !== "official-worker") return null;
+  if (!plugin.manifest.domains.includes("source")) return null;
+  if (!plugin.manifest.id.startsWith("aria.source.")) return null;
+  const candidate = plugin.manifest.sourceMeta?.sourceId;
+  if (!candidate || !isBuiltinSourceId(candidate)) return null;
+  return candidate;
+}
+
 export class PluginRuntimeHost {
   readonly manager: PluginManager;
   readonly runtime: OfficialRuntime;
   private readonly registeredSourceIds = new Map<string, SourceId>();
+  private readonly officialOverrideIds = new Map<string, BuiltinSourceId>();
 
   constructor(
     manager: PluginManager = getDefaultPluginManager(),
@@ -161,6 +178,7 @@ export class PluginRuntimeHost {
 
   private syncPluginSummary(plugin: PluginSummary | null, pluginId: string): void {
     const prevSourceId = this.registeredSourceIds.get(pluginId);
+    const prevOverrideId = this.officialOverrideIds.get(pluginId);
 
     const canServeSource =
       plugin !== null &&
@@ -169,14 +187,39 @@ export class PluginRuntimeHost {
       plugin.state !== "failed" &&
       plugin.manifest.runtime === "official-worker";
 
-    const nextSourceId = canServeSource ? resolvePluginSourceId(plugin.manifest) : null;
+    const nextOverrideId =
+      canServeSource && plugin ? resolveOfficialOverrideSourceId(plugin) : null;
+    const nextSourceId =
+      canServeSource && !nextOverrideId && plugin
+        ? resolvePluginSourceId(plugin.manifest)
+        : null;
+
+    if (prevOverrideId && prevOverrideId !== nextOverrideId) {
+      clearOfficialSourceOverride(prevOverrideId);
+      this.officialOverrideIds.delete(pluginId);
+    }
 
     if (prevSourceId && prevSourceId !== nextSourceId) {
       unregisterDynamicSource(prevSourceId);
       this.registeredSourceIds.delete(pluginId);
     }
 
-    if (!canServeSource || !nextSourceId || !plugin) {
+    if (!canServeSource || !plugin) {
+      return;
+    }
+
+    if (nextOverrideId) {
+      const sourceManifest = buildSourceManifestFromPlugin(plugin, nextOverrideId);
+      registerOfficialSourceOverride(
+        nextOverrideId,
+        sourceManifest,
+        async () => this.createWorkerMusicSourceAdapter(plugin.id, sourceManifest),
+      );
+      this.officialOverrideIds.set(plugin.id, nextOverrideId);
+      return;
+    }
+
+    if (!nextSourceId) {
       return;
     }
 
@@ -455,6 +498,10 @@ export class PluginRuntimeHost {
 
   async disposeAll(): Promise<void> {
     await this.runtime.disposeAll();
+    for (const overrideId of this.officialOverrideIds.values()) {
+      clearOfficialSourceOverride(overrideId);
+    }
+    this.officialOverrideIds.clear();
     for (const sourceId of this.registeredSourceIds.values()) {
       unregisterDynamicSource(sourceId);
     }

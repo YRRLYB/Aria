@@ -13,12 +13,18 @@ vi.mock("../store", () => ({
 }));
 
 import { SourceError, type MusicSource, type SourceManifest } from "./contract";
+import { bilibiliManifest } from "./bilibili/manifest";
 import {
+  clearOfficialSourceOverride,
   getSource,
+  getSourceManifest,
+  isOfficialSourceOverridden,
+  isPureCoreMode,
   listSourceManifests,
   listSourceStates,
   readSourceEnabledMap,
   registerDynamicSource,
+  registerOfficialSourceOverride,
   resetSourceCircuit,
   setSourceEnabled,
   unregisterDynamicSource,
@@ -189,6 +195,42 @@ describe("source registry switches", () => {
       expect(openUntil).not.toBeNull();
       expect(openUntil!).toBeGreaterThan(Date.now());
       await expect(getSource(pluginId)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    });
+  });
+
+  describe("ARIA_PURE_CORE mode and official hot-overrides", () => {
+    const prevPureCore = process.env.ARIA_PURE_CORE;
+
+    afterEach(() => {
+      clearOfficialSourceOverride("bilibili");
+      if (prevPureCore === undefined) delete process.env.ARIA_PURE_CORE;
+      else process.env.ARIA_PURE_CORE = prevPureCore;
+    });
+
+    it("hides commercial built-ins in ARIA_PURE_CORE mode and restores individual sources via official override", async () => {
+      process.env.ARIA_PURE_CORE = "1";
+      expect(isPureCoreMode()).toBe(true);
+      expect(listSourceManifests().map((m) => m.id)).toEqual(["subsonic", "webdav"]);
+      await expect(getSource("netease")).rejects.toMatchObject({ code: "UNAVAILABLE" });
+
+      const overrideManifest: SourceManifest = { ...bilibiliManifest, version: "1.9.9" };
+      const overrideSource: MusicSource = {
+        manifest: overrideManifest,
+        search: vi.fn(async () => ({ tracks: [], artists: [], playlists: [] })),
+        resolveStreamMeta: vi.fn(async () => ({ url: "https://example.com/bili.m4a", egress: "direct" })),
+      };
+
+      registerOfficialSourceOverride("bilibili", overrideManifest, async () => overrideSource);
+      expect(isOfficialSourceOverridden("bilibili")).toBe(true);
+      expect(getSourceManifest("bilibili")?.version).toBe("1.9.9");
+      expect(listSourceManifests().map((m) => m.id)).toEqual(["bilibili", "subsonic", "webdav"]);
+
+      const loaded = await getSource("bilibili");
+      expect(loaded.manifest.version).toBe("1.9.9");
+
+      expect(clearOfficialSourceOverride("bilibili")).toBe(true);
+      expect(isOfficialSourceOverridden("bilibili")).toBe(false);
+      expect(listSourceManifests().map((m) => m.id)).toEqual(["subsonic", "webdav"]);
     });
   });
 });

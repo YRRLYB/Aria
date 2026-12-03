@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.source.bilibili",
+  "name": "哔哩哔哩",
+  "version": "1.0.0",
+  "description": "Aria 官方 Bilibili 音源插件（支持匿名搜播、CC 字幕与 DASH 高音质/MV 流）",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "source",
+    "lyrics"
+  ],
+  "entry": "dist/index.mjs",
+  "sourceMeta": {
+    "sourceId": "bilibili",
+    "shortLabel": "B站",
+    "accentColor": "#00aeec"
+  },
+  "traits": [
+    "source.core",
+    "source.video",
+    "auth.qr",
+    "auth.cookie",
+    "collection.liked",
+    "collection.playlists",
+    "media.lyrics"
+  ],
+  "permissions": {
+    "network": [
+      "api.bilibili.com",
+      "passport.bilibili.com",
+      "*.bilibili.com",
+      "*.hdslb.com",
+      "*.bilivideo.com"
+    ],
+    "secrets": true,
+    "storageQuotaMb": 16,
+    "playbackEvents": false,
+    "webviewLogin": false
+  }
+}
