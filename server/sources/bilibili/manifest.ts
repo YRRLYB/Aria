@@ -6,6 +6,15 @@ export const bilibiliManifest: SourceManifest = {
   shortName: "B站",
   version: "1.0.0",
   artworkHosts: ["hdslb.com", "bilivideo.com", "bilibili.com"],
+  traits: [
+    "source.core",
+    "source.video",
+    "auth.qr",
+    "auth.cookie",
+    "collection.liked",
+    "collection.playlists",
+    "media.lyrics",
+  ],
   capabilities: {
     searchModes: ["tracks"],
     playback: true,

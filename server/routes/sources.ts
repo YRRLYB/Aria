@@ -154,11 +154,13 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
       const source = await getSource(req.params.sourceId);
       const level = parseLevelQuery(req.query.level);
       const meta = await source.resolveStreamMeta(req.params.trackId, { level });
-      // Upstream headers may contain cookies and the fetcher is an in-process
-      // callback; both are proxy-only secrets and never reach the renderer.
-      const { headers, fetcher, ...publicMeta } = meta;
+      // Upstream headers may contain cookies and egress policies are resolved
+      // server-side in `streamProxy.ts`; never expose them to the renderer.
+      const { headers, egress, allowInsecureTls, stripAuthOnRedirect, ...publicMeta } = meta;
       void headers;
-      void fetcher;
+      void egress;
+      void allowInsecureTls;
+      void stripAuthOnRedirect;
       res.json(publicMeta);
     } catch (error) {
       next(error);
@@ -190,10 +192,12 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
       const level = parseLevelQuery(req.query.level);
       const qn = parseQnQuery(req.query.qn);
       const meta = await source.resolveVideoMeta(req.params.trackId, { level, qn });
-      const { headers, audioUrl, fetcher, ...publicMeta } = meta;
+      const { headers, audioUrl, egress, allowInsecureTls, stripAuthOnRedirect, ...publicMeta } = meta;
       void headers;
       void audioUrl;
-      void fetcher;
+      void egress;
+      void allowInsecureTls;
+      void stripAuthOnRedirect;
       res.json({ ...publicMeta, hasSeparateAudio: Boolean(meta.audioUrl) });
     } catch (error) {
       next(error);
@@ -424,6 +428,22 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
         throw new SourceError("UNSUPPORTED", `${source.manifest.name}暂不支持探索发现`, { source: source.manifest.id });
       }
       res.json({ sourceId: req.params.sourceId, ...(await source.getDiscovery()) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:sourceId/extension/:action", async (req, res, next) => {
+    try {
+      const source = await getSource(req.params.sourceId);
+      if (!source.invokeExtension) {
+        throw new SourceError("UNSUPPORTED", `${source.manifest.name}暂不支持扩展能力`, {
+          source: source.manifest.id,
+        });
+      }
+      const action = z.string().trim().min(1).max(64).parse(req.params.action);
+      const result = await source.invokeExtension(action, req.body);
+      res.json(result ?? { ok: true });
     } catch (error) {
       next(error);
     }

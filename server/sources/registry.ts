@@ -1,5 +1,5 @@
 import type { MusicSource, SourceId, SourceManifest } from "./contract";
-import { SourceError } from "./contract";
+import { isBuiltinSourceId, isCircuitBreakerErrorCode, isPluginSourceId, SourceError } from "./contract";
 import { neteaseManifest } from "./netease/manifest";
 import { qqManifest } from "./qq/manifest";
 import { bilibiliManifest } from "./bilibili/manifest";
@@ -142,7 +142,6 @@ export function resetSourceCircuit(id?: string) {
  * not a broken source.
  */
 function withCircuitBreaker(sourceId: SourceId, source: MusicSource): MusicSource {
-  const breakerCodes = new Set(["UPSTREAM_FAILED", "TIMEOUT", "RATE_LIMITED"]);
   const wrap = (value: unknown) => {
     if (typeof value !== "function") return value;
     const original = value as (...args: unknown[]) => Promise<unknown>;
@@ -153,7 +152,7 @@ function withCircuitBreaker(sourceId: SourceId, source: MusicSource): MusicSourc
         return result;
       } catch (error) {
         if (error instanceof SourceError) {
-          if (breakerCodes.has(error.code)) recordFailure(sourceId);
+          if (isCircuitBreakerErrorCode(error.code)) recordFailure(sourceId);
         } else {
           recordFailure(sourceId);
         }
@@ -190,5 +189,42 @@ function recordFailure(sourceId: SourceId) {
 }
 
 function isRegisteredSource(id: string): id is SourceId {
-  return id in loaders;
+  return Object.prototype.hasOwnProperty.call(loaders, id);
+}
+
+/**
+ * Registers a runtime-loaded plugin source (`plugin:<shortId>`). Built-in
+ * sources cannot be replaced or unregistered through this API.
+ */
+export function registerDynamicSource(
+  manifest: SourceManifest,
+  loader: () => Promise<MusicSource>,
+  options: { replace?: boolean } = {},
+): void {
+  if (!isPluginSourceId(manifest.id) || isBuiltinSourceId(manifest.id)) {
+    throw new SourceError("INVALID_CONFIG", `非法动态插件播放源 ID: ${manifest.id}`);
+  }
+  if (Object.prototype.hasOwnProperty.call(loaders, manifest.id) && !options.replace) {
+    throw new SourceError("INVALID_CONFIG", `动态插件播放源已存在: ${manifest.id}`);
+  }
+  manifests[manifest.id] = manifest;
+  loaders[manifest.id] = loader;
+  instances.delete(manifest.id);
+  circuits.delete(manifest.id);
+  enabledCache = null;
+}
+
+/**
+ * Unregisters a previously registered dynamic plugin source (`plugin:<shortId>`).
+ */
+export function unregisterDynamicSource(id: string): boolean {
+  if (!isPluginSourceId(id)) return false;
+  if (!Object.prototype.hasOwnProperty.call(loaders, id)) return false;
+  const sourceId = id as SourceId;
+  delete manifests[sourceId];
+  delete loaders[sourceId];
+  instances.delete(sourceId);
+  circuits.delete(sourceId);
+  enabledCache = null;
+  return true;
 }

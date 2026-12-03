@@ -740,7 +740,18 @@ describe("YouTube Music client", () => {
     expect(meta720.qualityId).toBe(720);
     expect(meta720.mode).toBe("dash");
     expect(meta720.availableQualities?.map((item) => item.id)).toEqual([1080, 720]);
-    expect(typeof meta720.fetcher).toBe("function");
+    expect(meta720.egress).toBe("direct");
+  });
+
+  it("emits JSON-serializable proxy egress metadata when youtubeProxy is configured", async () => {
+    storeMocks.readStore.mockResolvedValue({ youtubeProxy: "http://127.0.0.1:7890" });
+    undiciMocks.fetch.mockResolvedValue(playerResponse("OK", [AAC_140, OPUS_251]));
+
+    const meta = await resolveYoutubeStreamMeta("dQw4w9WgXcQ", { level: "exhigh" });
+    expect(meta.egress).toEqual({ proxyUrl: "http://127.0.0.1:7890/" });
+    const roundTripped = JSON.parse(JSON.stringify(meta));
+    expect(roundTripped.egress).toEqual({ proxyUrl: "http://127.0.0.1:7890/" });
+    expect(typeof (meta as Record<string, unknown>).fetcher).toBe("undefined");
   });
 
   it("upgrades to adaptive Opus/1080p DASH when readable and falls back to itag 18 when 403-gated", async () => {

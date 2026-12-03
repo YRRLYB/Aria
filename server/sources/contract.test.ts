@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  isCircuitBreakerErrorCode,
+  isPluginSourceId,
+  isSourceId,
+  toPluginErrorCode,
+} from "./contract";
+import {
   SourceError,
   formatTrackKey,
   isAriaLevel,
@@ -62,5 +68,50 @@ describe("source error mapping", () => {
       expect(http.code).toBe(`SOURCE_${code}`);
       expect(http.message).toBe(`boom-${code}`);
     }
+  });
+
+  it("maps legacy and PluginErrorCode errors and separates circuit breaker failures", () => {
+    const vipErr = new SourceError("VIP_ONLY", "VIP required", { source: "plugin:demo" });
+    expect(vipErr.pluginCode).toBe("VIP_ONLY");
+    expect(vipErr.toHttpError().status).toBe(403);
+    expect(vipErr.toHttpError().code).toBe("SOURCE_VIP_ONLY");
+
+    expect(toPluginErrorCode("AUTH_REQUIRED")).toBe("NEED_LOGIN");
+    expect(toPluginErrorCode("UNAVAILABLE")).toBe("TRACK_GONE");
+    expect(toPluginErrorCode("UNSUPPORTED")).toBe("INVALID_CONFIG");
+    expect(toPluginErrorCode("UPSTREAM_FAILED")).toBe("UPSTREAM_ERROR");
+
+    expect(isCircuitBreakerErrorCode("VIP_ONLY")).toBe(false);
+    expect(isCircuitBreakerErrorCode("REGION_BLOCKED")).toBe(false);
+    expect(isCircuitBreakerErrorCode("NEED_LOGIN")).toBe(false);
+    expect(isCircuitBreakerErrorCode("AUTH_REQUIRED")).toBe(false);
+    expect(isCircuitBreakerErrorCode("TRACK_GONE")).toBe(false);
+    expect(isCircuitBreakerErrorCode("UNAVAILABLE")).toBe(false);
+    expect(isCircuitBreakerErrorCode("INVALID_CONFIG")).toBe(false);
+    expect(isCircuitBreakerErrorCode("UNSUPPORTED")).toBe(false);
+
+    expect(isCircuitBreakerErrorCode("RATE_LIMITED")).toBe(true);
+    expect(isCircuitBreakerErrorCode("UPSTREAM_ERROR")).toBe(true);
+    expect(isCircuitBreakerErrorCode("UPSTREAM_FAILED")).toBe(true);
+    expect(isCircuitBreakerErrorCode("TIMEOUT")).toBe(true);
+  });
+});
+
+describe("plugin track keys and source ids", () => {
+  it("parses valid 3-segment plugin track keys and preserves invalid/unknown rejections", () => {
+    expect(isPluginSourceId("plugin:lx-demo")).toBe(true);
+    expect(isSourceId("plugin:lx-demo")).toBe(true);
+    expect(parseTrackKey("plugin:lx-demo:song:123")).toEqual({
+      source: "plugin:lx-demo",
+      externalId: "song:123",
+    });
+
+    expect(isPluginSourceId("plugin:BAD")).toBe(false);
+    expect(isPluginSourceId("plugin:a/b")).toBe(false);
+    expect(parseTrackKey("plugin:BAD:1")).toBeNull();
+    expect(parseTrackKey("plugin:a/b:1")).toBeNull();
+    expect(parseTrackKey("plugin::1")).toBeNull();
+    expect(parseTrackKey("plugin:a:")).toBeNull();
+    expect(parseTrackKey("spotify:123")).toBeNull();
   });
 });

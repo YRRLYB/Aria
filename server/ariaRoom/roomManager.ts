@@ -7,6 +7,8 @@ import type { Request, Response } from "express";
 import { getNeteaseAccountSummary, peekNeteaseAccountSummary } from "../services/neteaseService";
 import { peekBilibiliCapability, resolveBilibiliCapability } from "../sources/bilibili/client";
 import { getSourceManifest, readSourceEnabledMap } from "../sources/registry";
+import type { StreamEgress } from "../sources/contract";
+import { resolveEgressFetch } from "../sources/egressPool";
 import { readStore, updateStore } from "../store";
 import type { AriaRoomStoredConfig } from "../types";
 import { HttpError } from "../utils/httpError";
@@ -517,7 +519,9 @@ export class AriaRoomManager {
       bitrate?: number | null;
       sampleRate?: number | null;
       currentLevel?: string | null;
-      fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+      egress?: StreamEgress;
+      allowInsecureTls?: boolean;
+      stripAuthOnRedirect?: boolean;
       expiresAt: number;
     }
   >();
@@ -2144,7 +2148,9 @@ export class AriaRoomManager {
       bitrate?: number | null;
       sampleRate?: number | null;
       currentLevel?: string | null;
-      fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+      egress?: StreamEgress;
+      allowInsecureTls?: boolean;
+      stripAuthOnRedirect?: boolean;
     },
   ): Promise<"piped" | "fallback"> {
     const controller = new AbortController();
@@ -2160,7 +2166,11 @@ export class AriaRoomManager {
     }, 6_000);
 
     try {
-      const upstreamFetch = target.fetcher ?? fetch;
+      const upstreamFetch = resolveEgressFetch({
+        egress: target.egress,
+        allowInsecureTls: target.allowInsecureTls,
+        stripAuthOnRedirect: target.stripAuthOnRedirect,
+      });
       const upstream = await upstreamFetch(target.url, {
         method: req.method === "HEAD" ? "HEAD" : "GET",
         headers: {
@@ -2288,7 +2298,9 @@ export class AriaRoomManager {
             bitrate: fresh.bitrate ?? track.bitrate ?? null,
             sampleRate: fresh.sampleRate ?? track.sampleRate ?? null,
             currentLevel: fresh.currentLevel ?? track.currentLevel ?? null,
-            fetcher: fresh.fetcher,
+            egress: fresh.egress,
+            allowInsecureTls: fresh.allowInsecureTls,
+            stripAuthOnRedirect: fresh.stripAuthOnRedirect,
             expiresAt: Date.now() + 15 * 60_000,
           };
           this.guestResolvedUpstreamMap.set(track.nonce, resolved);
@@ -2298,7 +2310,9 @@ export class AriaRoomManager {
           bitrate: resolved.bitrate,
           sampleRate: resolved.sampleRate,
           currentLevel: resolved.currentLevel,
-          fetcher: resolved.fetcher,
+          egress: resolved.egress,
+          allowInsecureTls: resolved.allowInsecureTls,
+          stripAuthOnRedirect: resolved.stripAuthOnRedirect,
           sanitizeHeaders: false,
         });
       }
@@ -2367,7 +2381,9 @@ export class AriaRoomManager {
               bitrate: fresh.bitrate ?? track.bitrate ?? null,
               sampleRate: fresh.sampleRate ?? track.sampleRate ?? null,
               currentLevel: fresh.currentLevel ?? track.currentLevel ?? null,
-              fetcher: fresh.fetcher,
+              egress: fresh.egress,
+              allowInsecureTls: fresh.allowInsecureTls,
+              stripAuthOnRedirect: fresh.stripAuthOnRedirect,
               expiresAt: Date.now() + 15 * 60_000,
             };
             this.guestResolvedUpstreamMap.set(nonce, cachedUpstream);
@@ -2381,7 +2397,9 @@ export class AriaRoomManager {
             bitrate: cachedUpstream.bitrate,
             sampleRate: cachedUpstream.sampleRate,
             currentLevel: cachedUpstream.currentLevel,
-            fetcher: cachedUpstream.fetcher,
+            egress: cachedUpstream.egress,
+            allowInsecureTls: cachedUpstream.allowInsecureTls,
+            stripAuthOnRedirect: cachedUpstream.stripAuthOnRedirect,
           });
           if (outcome === "piped") return;
           this.guestResolvedUpstreamMap.delete(nonce);

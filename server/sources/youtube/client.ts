@@ -3,7 +3,15 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 import type { Dispatcher } from "undici";
 import type { ProviderPlaylist, ProviderTrack } from "../../providers/musicProvider";
 import type { StoredYoutubeOauth } from "../../types";
-import type { AriaLevel, SourceDiscoveryBundle, SourceDiscoveryMood, SourceStreamMeta, SourceVideoMeta, SourceVideoQuality } from "../contract";
+import type {
+  AriaLevel,
+  SourceDiscoveryBundle,
+  SourceDiscoveryMood,
+  SourceStreamMeta,
+  SourceVideoMeta,
+  SourceVideoQuality,
+  StreamEgress,
+} from "../contract";
 import { SourceError, levelsUpTo } from "../contract";
 import { readStore, updateStore } from "../../store";
 
@@ -213,6 +221,10 @@ async function currentProxyDispatcher(): Promise<Dispatcher | null> {
     videoMetaCache.clear();
   }
   return proxyState.agent;
+}
+
+function currentYoutubeEgress(): StreamEgress {
+  return proxyState.effectiveUri ? { proxyUrl: proxyState.effectiveUri } : "direct";
 }
 
 function buildSapisidAuthorization(cookie: string, origin: string): string | null {
@@ -1972,7 +1984,7 @@ function buildProgressiveStreamMeta(
     currentLevel: "standard",
     availableLevels: ["standard"],
     expiresAt,
-    fetcher: youtubeStreamFetcher,
+    egress: currentYoutubeEgress(),
   };
 }
 
@@ -2019,7 +2031,7 @@ export async function resolveYoutubeStreamMeta(
         currentLevel: chosen.level,
         availableLevels: available,
         expiresAt,
-        fetcher: youtubeStreamFetcher,
+        egress: currentYoutubeEgress(),
       };
       cacheResolvedStreamMeta(trackId, options.level, meta);
       return meta;
@@ -2085,7 +2097,7 @@ function buildProgressiveVideoMeta(
     width: chosen.width ?? null,
     height: chosen.height ?? height,
     expiresAt,
-    fetcher: youtubeStreamFetcher,
+    egress: currentYoutubeEgress(),
   };
 }
 
@@ -2186,7 +2198,7 @@ export async function resolveYoutubeVideoMeta(
           width: chosenVideo.width ?? null,
           height: chosenVideo.height ?? chosenHeight,
           expiresAt,
-          fetcher: youtubeStreamFetcher,
+          egress: currentYoutubeEgress(),
         };
         writeBoundedMediaCache(videoMetaCache, cacheKey, { at: Date.now(), meta });
         return meta;

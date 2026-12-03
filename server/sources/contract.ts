@@ -5,18 +5,39 @@ import { HttpError } from "../utils/httpError";
 /**
  * Identifiers for built-in sources, including Private Cloud (OpenSubsonic & WebDAV).
  */
-export type SourceId = "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+export const BUILTIN_SOURCE_IDS = ["netease", "qq", "bilibili", "youtube", "subsonic", "webdav"] as const;
 
-export const SOURCE_IDS: readonly SourceId[] = ["netease", "qq", "bilibili", "youtube", "subsonic", "webdav"];
+export type BuiltinSourceId = (typeof BUILTIN_SOURCE_IDS)[number];
+
+/**
+ * Dynamic plugin-backed source id (`plugin:<shortId>`).
+ */
+export type PluginSourceId = `plugin:${string}`;
+
+export type SourceId = BuiltinSourceId | PluginSourceId;
+
+export const SOURCE_IDS: readonly BuiltinSourceId[] = BUILTIN_SOURCE_IDS;
+
+const PLUGIN_SHORT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export function isBuiltinSourceId(value: string): value is BuiltinSourceId {
+  return (BUILTIN_SOURCE_IDS as readonly string[]).includes(value);
+}
+
+export function isPluginSourceId(value: string): value is PluginSourceId {
+  if (!value.startsWith("plugin:")) return false;
+  const shortId = value.slice("plugin:".length);
+  return PLUGIN_SHORT_ID_RE.test(shortId);
+}
 
 export function isSourceId(value: string): value is SourceId {
-  return (SOURCE_IDS as readonly string[]).includes(value);
+  return isBuiltinSourceId(value) || isPluginSourceId(value);
 }
 
 /**
- * A track identity is `<source>:<externalId>`. The contract only owns the
- * prefix split; each source defines its own `externalId` syntax, including
- * composite ids such as `bilibili:BV1xx:cid`.
+ * A track identity is `<source>:<externalId>`. Built-in sources split on the
+ * first colon, while dynamic plugin sources use `<plugin:<shortId>>:<externalId>`
+ * and split on the second colon.
  */
 export type TrackKey = `${SourceId}:${string}`;
 
@@ -28,13 +49,46 @@ export function formatTrackKey(source: SourceId, externalId: string): TrackKey {
 
 /** Returns null for malformed keys instead of throwing; callers decide fallbacks. */
 export function parseTrackKey(key: string): ParsedTrackKey | null {
+  if (key.startsWith("plugin:")) {
+    const secondSeparator = key.indexOf(":", "plugin:".length);
+    if (secondSeparator <= "plugin:".length) return null;
+    const source = key.slice(0, secondSeparator);
+    const externalId = key.slice(secondSeparator + 1);
+    if (!isPluginSourceId(source) || !externalId) return null;
+    return { source, externalId };
+  }
+
   const separator = key.indexOf(":");
   if (separator <= 0) return null;
   const source = key.slice(0, separator);
   const externalId = key.slice(separator + 1);
-  if (!isSourceId(source) || !externalId) return null;
+  if (!isBuiltinSourceId(source) || !externalId) return null;
   return { source, externalId };
 }
+
+/**
+ * JSON-serializable egress policy for upstream CDN streaming so workers never
+ * pass non-serializable fetch callbacks across thread/process boundaries.
+ */
+export type StreamEgress =
+  | "direct"
+  | "system"
+  | { proxyUrl: string };
+
+export type SourceTrait =
+  | "source.core"
+  | "source.video"
+  | "auth.qr"
+  | "auth.cookie"
+  | "auth.credentials"
+  | "collection.liked"
+  | "collection.playlists"
+  | "discovery.daily"
+  | "discovery.explore"
+  | "discovery.radar"
+  | "storage.cloudDrive"
+  | "media.lyrics"
+  | "extension.neteaseListenTogether";
 
 export type AriaLevel = "standard" | "higher" | "exhigh" | "lossless" | "hires" | "jymaster";
 
@@ -145,11 +199,20 @@ export type SourceStreamMeta = {
   /** Unix ms after which the URL is assumed stale; proxies re-resolve past it. */
   expiresAt?: number | null;
   /**
-   * Optional per-source upstream fetcher (in-process only; never serialized to
-   * the renderer). Sources whose CDN must be reached through the same egress
-   * that resolved the URL (YouTube via user proxy) provide their own.
+   * JSON-serializable egress declaration so worker-hosted plugins can pass
+   * stream metadata across thread/process boundaries without callbacks.
    */
-  fetcher?: (url: string, init?: RequestInit) => Promise<Response>;
+  egress?: StreamEgress;
+  /**
+   * Opt-in TLS bypass strictly for user-configured self-hosted servers
+   * (e.g. Subsonic / WebDAV NAS with self-signed certificates).
+   */
+  allowInsecureTls?: boolean;
+  /**
+   * Strips `Authorization` across HTTP 3xx redirect hops (used by WebDAV /
+   * Alist / OpenList when redirecting to external cloud CDNs).
+   */
+  stripAuthOnRedirect?: boolean;
 };
 
 export type SourceVideoQuality = {
@@ -185,11 +248,20 @@ export type SourceVideoMeta = {
   height?: number | null;
   expiresAt?: number | null;
   /**
-   * Optional per-source upstream fetcher (in-process only; never serialized to
-   * the renderer). Sources whose CDN must be reached through the same egress
-   * that resolved the URL (YouTube via user proxy) provide their own.
+   * JSON-serializable egress declaration so worker-hosted plugins can pass
+   * stream metadata across thread/process boundaries without callbacks.
    */
-  fetcher?: (url: string, init?: RequestInit) => Promise<Response>;
+  egress?: StreamEgress;
+  /**
+   * Opt-in TLS bypass strictly for user-configured self-hosted servers
+   * (e.g. Subsonic / WebDAV NAS with self-signed certificates).
+   */
+  allowInsecureTls?: boolean;
+  /**
+   * Strips `Authorization` across HTTP 3xx redirect hops (used by WebDAV /
+   * Alist / OpenList when redirecting to external cloud CDNs).
+   */
+  stripAuthOnRedirect?: boolean;
 };
 
 export type SourceManifest = {
@@ -200,7 +272,23 @@ export type SourceManifest = {
   /** Hosts the source is allowed to proxy artwork from (suffix match). */
   artworkHosts: string[];
   capabilities: SourceCapabilities;
+  /** Declarative capability traits used by Core UI slots and plugin adapters. */
+  traits?: SourceTrait[];
 };
+
+/**
+ * Canonical RFC-001 v1.3 plugin error taxonomy driving circuit breaking and
+ * cross-source fallback UX.
+ */
+export type PluginErrorCode =
+  | "NEED_LOGIN"
+  | "VIP_ONLY"
+  | "REGION_BLOCKED"
+  | "TRACK_GONE"
+  | "INVALID_CONFIG"
+  | "RATE_LIMITED"
+  | "UPSTREAM_ERROR"
+  | "TIMEOUT";
 
 export type SourceErrorCode =
   | "AUTH_REQUIRED"
@@ -208,29 +296,67 @@ export type SourceErrorCode =
   | "UNAVAILABLE"
   | "UNSUPPORTED"
   | "TIMEOUT"
-  | "UPSTREAM_FAILED";
+  | "UPSTREAM_FAILED"
+  | PluginErrorCode;
 
 const SOURCE_ERROR_STATUS: Record<SourceErrorCode, number> = {
   AUTH_REQUIRED: 401,
+  NEED_LOGIN: 401,
+  VIP_ONLY: 403,
+  REGION_BLOCKED: 403,
   RATE_LIMITED: 429,
   UNAVAILABLE: 404,
+  TRACK_GONE: 404,
   UNSUPPORTED: 400,
+  INVALID_CONFIG: 400,
   TIMEOUT: 504,
   UPSTREAM_FAILED: 502,
+  UPSTREAM_ERROR: 502,
 };
+
+const SOURCE_TO_PLUGIN_ERROR: Record<SourceErrorCode, PluginErrorCode> = {
+  AUTH_REQUIRED: "NEED_LOGIN",
+  NEED_LOGIN: "NEED_LOGIN",
+  VIP_ONLY: "VIP_ONLY",
+  REGION_BLOCKED: "REGION_BLOCKED",
+  RATE_LIMITED: "RATE_LIMITED",
+  UNAVAILABLE: "TRACK_GONE",
+  TRACK_GONE: "TRACK_GONE",
+  UNSUPPORTED: "INVALID_CONFIG",
+  INVALID_CONFIG: "INVALID_CONFIG",
+  TIMEOUT: "TIMEOUT",
+  UPSTREAM_FAILED: "UPSTREAM_ERROR",
+  UPSTREAM_ERROR: "UPSTREAM_ERROR",
+};
+
+const CIRCUIT_BREAKER_PLUGIN_CODES = new Set<PluginErrorCode>([
+  "RATE_LIMITED",
+  "UPSTREAM_ERROR",
+  "TIMEOUT",
+]);
+
+export function toPluginErrorCode(code: SourceErrorCode): PluginErrorCode {
+  return SOURCE_TO_PLUGIN_ERROR[code];
+}
+
+export function isCircuitBreakerErrorCode(code: SourceErrorCode): boolean {
+  return CIRCUIT_BREAKER_PLUGIN_CODES.has(toPluginErrorCode(code));
+}
 
 export class SourceError extends Error {
   readonly source?: SourceId;
   readonly retryAfterMs?: number;
+  readonly pluginCode: PluginErrorCode;
 
   constructor(
     readonly code: SourceErrorCode,
     message: string,
-    options: { source?: SourceId; retryAfterMs?: number } = {},
+    options: { source?: SourceId; retryAfterMs?: number; pluginCode?: PluginErrorCode } = {},
   ) {
     super(message);
     this.source = options.source;
     this.retryAfterMs = options.retryAfterMs;
+    this.pluginCode = options.pluginCode ?? toPluginErrorCode(code);
   }
 
   toHttpError(): HttpError {
@@ -301,6 +427,11 @@ export type MusicSource = {
   clearCookie?(): Promise<SourceAccount>;
   startQrLogin?(): Promise<SourceQrLoginStart>;
   checkQrLogin?(key: string): Promise<SourceQrLoginCheck>;
+  /**
+   * Source-specific extension RPC (e.g. `extension.neteaseListenTogether`).
+   * Routed through `POST /api/sources/:sourceId/extension/:action`.
+   */
+  invokeExtension?(action: string, payload?: unknown): Promise<unknown>;
 };
 
 export const SEARCH_TIMEOUT_MS = 8_000;

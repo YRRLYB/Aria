@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   store: { sources: {} } as Record<string, unknown>,
@@ -12,13 +12,16 @@ vi.mock("../store", () => ({
   },
 }));
 
+import { SourceError, type MusicSource, type SourceManifest } from "./contract";
 import {
   getSource,
   listSourceManifests,
   listSourceStates,
   readSourceEnabledMap,
+  registerDynamicSource,
   resetSourceCircuit,
   setSourceEnabled,
+  unregisterDynamicSource,
 } from "./registry";
 
 describe("source registry switches", () => {
@@ -84,5 +87,108 @@ describe("source registry switches", () => {
   it("reports no circuit when nothing failed", async () => {
     const states = await listSourceStates();
     expect(states.map((state) => state.unavailableUntil)).toEqual([null, null, null, null, null, null]);
+  });
+
+  describe("dynamic plugin sources & circuit breaker classification", () => {
+    const pluginId = "plugin:test-demo" as const;
+    const baseManifest: SourceManifest = {
+      id: pluginId,
+      name: "Test Demo Plugin",
+      shortName: "Demo",
+      version: "1.0.0",
+      artworkHosts: [],
+      traits: ["source.core"],
+      capabilities: {
+        searchModes: ["tracks"],
+        playback: true,
+        lyrics: false,
+        wordLyrics: false,
+        account: false,
+        liked: false,
+        playlistsRead: false,
+        playlistsWrite: false,
+        recommendations: false,
+        artistDetail: false,
+        albumDetail: false,
+        qualitySelection: false,
+        videoPlayback: false,
+        directShareable: false,
+      },
+    };
+
+    afterEach(() => {
+      unregisterDynamicSource(pluginId);
+    });
+
+    it("registers and unregisters dynamic plugin sources while protecting built-ins", async () => {
+      const mockSource: MusicSource = {
+        manifest: baseManifest,
+        search: vi.fn(async () => ({ tracks: [], artists: [], playlists: [] })),
+        resolveStreamMeta: vi.fn(async () => ({ url: "https://example.com/a.mp3", egress: "direct" })),
+      };
+
+      expect(() =>
+        registerDynamicSource({ ...baseManifest, id: "netease" }, async () => mockSource),
+      ).toThrowError(SourceError);
+
+      registerDynamicSource(baseManifest, async () => mockSource);
+      expect(listSourceManifests().some((m) => m.id === pluginId)).toBe(true);
+      const loaded = await getSource(pluginId);
+      expect(loaded.manifest.id).toBe(pluginId);
+
+      expect(() => registerDynamicSource(baseManifest, async () => mockSource)).toThrowError(SourceError);
+      registerDynamicSource({ ...baseManifest, version: "1.0.1" }, async () => mockSource, { replace: true });
+      expect(listSourceManifests().find((m) => m.id === pluginId)?.version).toBe("1.0.1");
+
+      expect(unregisterDynamicSource("netease")).toBe(false);
+      expect(unregisterDynamicSource(pluginId)).toBe(true);
+      expect(listSourceManifests().some((m) => m.id === pluginId)).toBe(false);
+    });
+
+    it("does not trip circuit breaker on VIP_ONLY/NEED_LOGIN but trips after 3 UPSTREAM_ERRORs", async () => {
+      const failingSource: MusicSource = {
+        manifest: baseManifest,
+        search: vi.fn(async () => ({ tracks: [], artists: [], playlists: [] })),
+        resolveStreamMeta: vi.fn(async (trackId: string) => {
+          if (trackId === "vip") {
+            throw new SourceError("VIP_ONLY", "VIP only", { source: pluginId });
+          }
+          if (trackId === "login") {
+            throw new SourceError("NEED_LOGIN", "Need login", { source: pluginId });
+          }
+          throw new SourceError("UPSTREAM_ERROR", "Upstream 502", { source: pluginId });
+        }),
+      };
+
+      registerDynamicSource(baseManifest, async () => failingSource);
+      const source = await getSource(pluginId);
+
+      for (let i = 0; i < 5; i += 1) {
+        await expect(source.resolveStreamMeta("vip", {})).rejects.toMatchObject({
+          code: "VIP_ONLY",
+          pluginCode: "VIP_ONLY",
+        });
+        await expect(source.resolveStreamMeta("login", {})).rejects.toMatchObject({
+          code: "NEED_LOGIN",
+          pluginCode: "NEED_LOGIN",
+        });
+      }
+
+      let states = await listSourceStates();
+      expect(states.find((s) => s.manifest.id === pluginId)?.unavailableUntil).toBeNull();
+
+      for (let i = 0; i < 3; i += 1) {
+        await expect(source.resolveStreamMeta("boom", {})).rejects.toMatchObject({
+          code: "UPSTREAM_ERROR",
+          pluginCode: "UPSTREAM_ERROR",
+        });
+      }
+
+      states = await listSourceStates();
+      const openUntil = states.find((s) => s.manifest.id === pluginId)?.unavailableUntil;
+      expect(openUntil).not.toBeNull();
+      expect(openUntil!).toBeGreaterThan(Date.now());
+      await expect(getSource(pluginId)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    });
   });
 });
