@@ -1068,8 +1068,14 @@ class MpvAudioEngine {
     const desiredPaused = Boolean(paused);
     const fadeMs = Number(options?.fadeMs) || 0;
     this.pendingPause = desiredPaused;
-    await this.ensureProcess(this.launchExclusive ?? false);
+    if (this.ensurePromise) {
+      await this.ensurePromise.catch(() => undefined);
+    }
     if (token !== this.pauseToken) return this.snapshot({ kind: "superseded" });
+    if (!this.process || !this.socket || this.socket.destroyed || !this.state.active) {
+      this.state.paused = desiredPaused;
+      return this.snapshot();
+    }
     const child = this.process;
     const canFade =
       fadeMs > 0 &&

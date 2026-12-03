@@ -561,7 +561,15 @@ export function useAudioEngine(options: {
     };
 
     const nextSrc = new URL(audioElementStreamUrl, window.location.href).href;
-    if (audio.src !== nextSrc) {
+    const brokenAudioElement =
+      enginePlaying &&
+      (Boolean(audio.error) ||
+        audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE ||
+        audio.networkState === HTMLMediaElement.NETWORK_EMPTY);
+    if (!enginePlaying && !audio.getAttribute("src") && !nativePlaybackEnabled) {
+      return;
+    }
+    if (audio.src !== nextSrc || brokenAudioElement) {
       audio.pause();
       if (audio.src) {
         audio.removeAttribute("src");
@@ -842,10 +850,17 @@ export function useAudioEngine(options: {
 
   useEffect(() => {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
-    if (!nativePlaybackEnabled || !nativeAudio?.supported || (!enginePlaying && !nativeAudioState?.active)) return;
+    if (
+      !nativePlaybackEnabled ||
+      !nativeAudio?.supported ||
+      !nativeAudioState?.active ||
+      nativeAudioState.trackId !== options.activeTrack.id
+    ) {
+      return;
+    }
     const fadeMs = options.microFadeEnabled !== false && !options.exclusiveMode ? 105 : 0;
     nativeAudio.setPaused?.(!enginePlaying, fadeMs > 0 ? { fadeMs } : undefined).catch(() => undefined);
-  }, [nativeAudioState?.active, nativePlaybackEnabled, enginePlaying, options.microFadeEnabled, options.exclusiveMode]);
+  }, [nativeAudioState?.active, nativeAudioState?.trackId, options.activeTrack.id, nativePlaybackEnabled, enginePlaying, options.microFadeEnabled, options.exclusiveMode]);
   useEffect(() => {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
     if (!nativePlaybackEnabled || !nativeAudio?.supported) return;
@@ -1153,7 +1168,13 @@ export function useAudioEngine(options: {
         void context.suspend().catch(() => undefined);
       }
     } else if (context.state !== "running") {
-      void context.resume().catch(() => undefined);
+      void context.resume()
+        .then(() => {
+          if (!nativePlaybackEnabled && latestPlaybackRef.current.playing && audio.paused && audio.src) {
+            void audio.play().catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
     }
     const analyser = analyserRef.current;
     if (!analyser) return;

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { Track } from "@/data/music";
 import {
   analyzePcmLosslessSpectrum,
+  auditTrackLossless,
   classifyNormalizedSpectrum,
   fftInPlace,
 } from "./losslessAudit";
@@ -133,5 +135,54 @@ describe("losslessAudit FFT spectral analysis", () => {
     });
     expect(result.sampleRate).toBe(44_100);
     expect(result.verdict).toBe("true-cd-lossless");
+  });
+
+  it("produces deterministic lossless results across repeated runs even with silent sections", () => {
+    const sampleRate = 44_100;
+    const silentLead = new Float32Array(Math.floor(sampleRate * 0.4));
+    const activeBody = synthesizeMultiTonePcm(sampleRate, 0.8, 21_500, 0.15);
+    const silentTail = new Float32Array(Math.floor(sampleRate * 0.4));
+    const full = new Float32Array(silentLead.length + activeBody.length + silentTail.length);
+    full.set(activeBody, silentLead.length);
+
+    const first = analyzePcmLosslessSpectrum(full, sampleRate, { quality: "FLAC", sampleRate });
+    const second = analyzePcmLosslessSpectrum(full, sampleRate, { quality: "FLAC", sampleRate });
+
+    expect(first.verdict).toBe("true-cd-lossless");
+    expect(second.verdict).toBe(first.verdict);
+    expect(second.effectiveCutoffHz).toBe(first.effectiveCutoffHz);
+    expect(second.shelfDropDb).toBe(first.shelfDropDb);
+    expect(second.profileDb).toEqual(first.profileDb);
+  });
+
+  it("refuses live-analyser fallback when allowLiveAnalyserFallback is false (WASAPI/CoreAudio proxy guard)", async () => {
+    const fakeTrack: Track = {
+      id: "netease:12345",
+      title: "Hi-Res Test",
+      artist: "Tester",
+      album: "Album",
+      duration: "03:00",
+      quality: "Hi-Res",
+      source: "netease",
+      cover: "",
+      accent: "#9a80df",
+      waveform: [],
+      lyrics: [],
+      lyricStatus: "searchable",
+    };
+    const mockAnalyser = {
+      frequencyBinCount: 512,
+      context: { sampleRate: 44_100 },
+      getFloatFrequencyData: () => undefined,
+    } as unknown as AnalyserNode;
+
+    await expect(
+      auditTrackLossless({
+        track: fakeTrack,
+        streamUrl: null,
+        analyser: mockAnalyser,
+        allowLiveAnalyserFallback: false,
+      }),
+    ).rejects.toThrow(/当前无法解码该音频流/);
   });
 });

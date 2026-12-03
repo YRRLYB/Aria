@@ -28,7 +28,7 @@ export type LosslessAuditResult = {
 const FFT_SIZE = 4096;
 const HOP_SIZE = 2048;
 const PROFILE_BINS = 64;
-const MAX_FETCH_BYTES = 52 * 1024 * 1024;
+const MAX_FETCH_BYTES = 160 * 1024 * 1024;
 const AUDIT_CACHE_LIMIT = 64;
 
 const auditCache = new Map<string, LosslessAuditResult>();
@@ -373,13 +373,18 @@ export function analyzePcmLosslessSpectrum(
   const real = new Float32Array(FFT_SIZE);
   const imag = new Float32Array(FFT_SIZE);
 
-  // Sample 3 active regions across the track (25%, 50%, 70%) so quiet intros/outros don't skew FFT
-  const anchors = samples.length > FFT_SIZE * 10 ? [0.22, 0.48, 0.72] : [0];
-  let framesUsed = 0;
+  // Sample 10 evenly spaced active regions across the track so quiet intros/interludes
+  // never skew cutoff detection and repeated runs stay 100% deterministic.
+  const anchors =
+    samples.length > FFT_SIZE * 10
+      ? [0.1, 0.18, 0.27, 0.36, 0.45, 0.54, 0.63, 0.72, 0.81, 0.88]
+      : [0];
+  const candidateStarts: Array<{ start: number; rms: number }> = [];
+  let peakRms = 0;
 
   for (const ratio of anchors) {
     const startOffset = Math.max(0, Math.min(samples.length - FFT_SIZE, Math.floor(samples.length * ratio)));
-    for (let step = 0; step < 6; step += 1) {
+    for (let step = 0; step < 4; step += 1) {
       const frameStart = startOffset + step * HOP_SIZE;
       if (frameStart + FFT_SIZE > samples.length) break;
 
@@ -387,20 +392,32 @@ export function analyzePcmLosslessSpectrum(
       for (let i = 0; i < FFT_SIZE; i += 1) {
         const s = samples[frameStart + i];
         energySum += s * s;
-        real[i] = s * hannWindow[i];
-        imag[i] = 0;
       }
       const rms = Math.sqrt(energySum / FFT_SIZE);
-      if (rms < 0.0025) continue;
-
-      fftInPlace(real, imag);
-      for (let bin = 0; bin < halfBins; bin += 1) {
-        const r = real[bin];
-        const im = imag[bin];
-        powerAccum[bin] += r * r + im * im;
+      if (rms >= 0.0025) {
+        candidateStarts.push({ start: frameStart, rms });
+        if (rms > peakRms) peakRms = rms;
       }
-      framesUsed += 1;
     }
+  }
+
+  const rmsFloor = Math.max(0.0025, peakRms * 0.22);
+  let selectedFrames = candidateStarts.filter((frame) => frame.rms >= rmsFloor);
+  if (selectedFrames.length === 0) selectedFrames = candidateStarts;
+
+  let framesUsed = 0;
+  for (const frame of selectedFrames) {
+    for (let i = 0; i < FFT_SIZE; i += 1) {
+      real[i] = samples[frame.start + i] * hannWindow[i];
+      imag[i] = 0;
+    }
+    fftInPlace(real, imag);
+    for (let bin = 0; bin < halfBins; bin += 1) {
+      const r = real[bin];
+      const im = imag[bin];
+      powerAccum[bin] += r * r + im * im;
+    }
+    framesUsed += 1;
   }
 
   // Fallback if entire snippet was quiet
@@ -450,17 +467,27 @@ export function analyzePcmLosslessSpectrum(
   return classifyNormalizedSpectrum(dbBins, safeRate, declaredMeta, analyzedSeconds, "offline-pcm");
 }
 
-function createDecodeAudioContext(preferredSampleRate?: number | null): AudioContext {
-  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) throw new Error("当前环境不支持 Web Audio 解码");
-  if (preferredSampleRate && Number.isFinite(preferredSampleRate) && preferredSampleRate >= 44_100) {
+function createDecodeAudioContext(preferredSampleRate?: number | null, isHiRes = false): BaseAudioContext {
+  const targetRate = isHiRes
+    ? Math.min(96_000, Math.max(48_000, Math.round(preferredSampleRate && preferredSampleRate > 48_000 ? preferredSampleRate : 96_000)))
+    : Math.min(96_000, Math.max(44_100, Math.round(preferredSampleRate && preferredSampleRate >= 44_100 ? preferredSampleRate : 48_000)));
+  const OfflineCtor =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  if (OfflineCtor) {
     try {
-      return new Ctor({ sampleRate: Math.min(96_000, Math.max(44_100, Math.round(preferredSampleRate))) });
+      return new OfflineCtor(1, 1, targetRate);
     } catch {
-      return new Ctor();
+      return new OfflineCtor(1, 1, 48_000);
     }
   }
-  return new Ctor();
+  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) throw new Error("当前环境不支持 Web Audio 解码");
+  try {
+    return new Ctor({ sampleRate: targetRate });
+  } catch {
+    return new Ctor();
+  }
 }
 
 function mixDownToMono(buffer: AudioBuffer): Float32Array {
@@ -483,8 +510,9 @@ async function captureLiveAnalyserAudit(
   signal?: AbortSignal,
 ): Promise<LosslessAuditResult> {
   const binCount = analyser.frequencyBinCount;
-  const frameCount = 18;
+  const frameCount = 45;
   const accumLinear = new Float64Array(binCount);
+  const peakLinear = new Float64Array(binCount);
   const scratch = new Float32Array(binCount);
   let captured = 0;
 
@@ -494,10 +522,17 @@ async function captureLiveAnalyserAudit(
     let hasSignal = false;
     for (let i = 1; i < binCount; i += 1) {
       const db = Number.isFinite(scratch[i]) ? scratch[i] : -120;
-      if (db > -90) hasSignal = true;
-      accumLinear[i] += Math.pow(10, db / 10);
+      if (db > -86) hasSignal = true;
     }
-    if (hasSignal) captured += 1;
+    if (hasSignal) {
+      captured += 1;
+      for (let i = 1; i < binCount; i += 1) {
+        const db = Number.isFinite(scratch[i]) ? scratch[i] : -120;
+        const lin = Math.pow(10, db / 10);
+        accumLinear[i] += lin;
+        if (lin > peakLinear[i]) peakLinear[i] = lin;
+      }
+    }
     await new Promise((resolve) => setTimeout(resolve, 65));
   }
 
@@ -508,7 +543,9 @@ async function captureLiveAnalyserAudit(
   const dbBins = new Float32Array(binCount);
   let maxDb = -160;
   for (let i = 0; i < binCount; i += 1) {
-    const db = 10 * Math.log10(Math.max(1e-18, accumLinear[i] / frameCount));
+    const avgLin = accumLinear[i] / captured;
+    const blended = avgLin * 0.65 + peakLinear[i] * 0.35;
+    const db = 10 * Math.log10(Math.max(1e-18, blended));
     dbBins[i] = db;
     if (i >= 2 && db > maxDb) maxDb = db;
   }
@@ -516,11 +553,28 @@ async function captureLiveAnalyserAudit(
     dbBins[i] = Math.max(-96, Math.min(0, dbBins[i] - maxDb));
   }
 
+  const analyserSampleRate = analyser.context.sampleRate || 44100;
+  const declaredHiRes = isDeclaredHiRes(declaredMeta.quality, declaredMeta.sampleRate);
+  if (!declaredHiRes && analyserSampleRate > 48_000) {
+    const targetRate =
+      declaredMeta.sampleRate && declaredMeta.sampleRate >= 44_100 && declaredMeta.sampleRate <= 48_000
+        ? declaredMeta.sampleRate
+        : 44_100;
+    const croppedBinsLength = Math.max(64, Math.min(binCount, Math.round(binCount * (targetRate / analyserSampleRate))));
+    return classifyNormalizedSpectrum(
+      dbBins.subarray(0, croppedBinsLength),
+      targetRate,
+      declaredMeta,
+      3.0,
+      "live-analyser",
+    );
+  }
+
   return classifyNormalizedSpectrum(
     dbBins,
-    analyser.context.sampleRate || 44100,
+    analyserSampleRate,
     declaredMeta,
-    1.2,
+    3.0,
     "live-analyser",
   );
 }
@@ -534,56 +588,80 @@ export async function auditTrackLossless(params: {
   track: Track;
   streamUrl?: string | null;
   analyser?: AnalyserNode | null;
+  allowLiveAnalyserFallback?: boolean;
   forceRefresh?: boolean;
   signal?: AbortSignal;
 }): Promise<LosslessAuditResult> {
-  const { track, streamUrl, analyser, forceRefresh = false, signal } = params;
+  const { track, streamUrl, analyser, allowLiveAnalyserFallback = true, forceRefresh = false, signal } = params;
   const cacheKey = `${track.id}|${streamUrl ?? ""}`;
   if (!forceRefresh && streamUrl) {
     const cached = auditCache.get(cacheKey);
     if (cached) return cached;
   }
 
-  const declaredMeta = {
-    quality: track.quality,
-    sampleRate: track.sampleRate,
-    bitrate: track.bitrate,
-  };
+  let effectiveSampleRate = track.sampleRate ?? null;
+  let offlineFailureReason: string | null = null;
 
   if (streamUrl) {
     try {
       const response = await fetch(streamUrl, { signal });
-      if (response.ok) {
+      if (!response.ok) {
+        offlineFailureReason = `音频流请求失败（HTTP ${response.status}）`;
+      } else {
+        const headerSampleRate = Number(response.headers.get("x-aria-sample-rate") || "0");
+        if ((!effectiveSampleRate || effectiveSampleRate < 8000) && Number.isFinite(headerSampleRate) && headerSampleRate >= 8000) {
+          effectiveSampleRate = headerSampleRate;
+        }
+        const declaredMeta = {
+          quality: track.quality,
+          sampleRate: effectiveSampleRate,
+          bitrate: track.bitrate,
+        };
         const contentLen = Number(response.headers.get("content-length") || "0");
         if (contentLen > MAX_FETCH_BYTES) {
-          throw new Error("FILE_TOO_LARGE_FOR_BROWSER_DECODE");
-        }
-        const arrayBuffer = await response.arrayBuffer();
-        if (arrayBuffer.byteLength > MAX_FETCH_BYTES) {
-          throw new Error("FILE_TOO_LARGE_FOR_BROWSER_DECODE");
-        }
-        const ctx = createDecodeAudioContext(track.sampleRate);
-        try {
-          const decoded = await ctx.decodeAudioData(arrayBuffer);
-          const mono = mixDownToMono(decoded);
-          const result = analyzePcmLosslessSpectrum(mono, decoded.sampleRate, declaredMeta);
-          if (auditCache.size >= AUDIT_CACHE_LIMIT) {
-            const firstKey = auditCache.keys().next().value;
-            if (firstKey) auditCache.delete(firstKey);
+          offlineFailureReason = "音频文件超过 160 MB 解码上限";
+        } else {
+          const arrayBuffer = await response.arrayBuffer();
+          if (arrayBuffer.byteLength > MAX_FETCH_BYTES) {
+            offlineFailureReason = "音频文件超过 160 MB 解码上限";
+          } else {
+            const ctx = createDecodeAudioContext(
+              effectiveSampleRate,
+              isDeclaredHiRes(declaredMeta.quality, declaredMeta.sampleRate),
+            );
+            try {
+              const decoded = await ctx.decodeAudioData(arrayBuffer);
+              const mono = mixDownToMono(decoded);
+              const result = analyzePcmLosslessSpectrum(mono, decoded.sampleRate, declaredMeta);
+              if (auditCache.size >= AUDIT_CACHE_LIMIT) {
+                const firstKey = auditCache.keys().next().value;
+                if (firstKey) auditCache.delete(firstKey);
+              }
+              auditCache.set(cacheKey, result);
+              return result;
+            } finally {
+              if ("close" in ctx && typeof (ctx as AudioContext).close === "function") {
+                await (ctx as AudioContext).close().catch(() => undefined);
+              }
+            }
           }
-          auditCache.set(cacheKey, result);
-          return result;
-        } finally {
-          await ctx.close().catch(() => undefined);
         }
       }
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") throw err;
-      // Fall through to live analyser if offline PCM decode fails (e.g. >52MB DSD/APE or CORS)
+      offlineFailureReason =
+        err instanceof Error && err.message
+          ? `离线 PCM 解码失败（${err.message}）`
+          : "浏览器暂不支持离线解码该无损封装格式";
     }
   }
 
-  if (analyser) {
+  if (allowLiveAnalyserFallback && analyser) {
+    const declaredMeta = {
+      quality: track.quality,
+      sampleRate: effectiveSampleRate,
+      bitrate: track.bitrate,
+    };
     const liveResult = await captureLiveAnalyserAudit(analyser, declaredMeta, signal);
     if (streamUrl) {
       if (auditCache.size >= AUDIT_CACHE_LIMIT) {
@@ -595,5 +673,9 @@ export async function auditTrackLossless(params: {
     return liveResult;
   }
 
-  throw new Error("当前无法解码该音频流，请先开始播放或确认音频格式受支持");
+  if (!allowLiveAnalyserFallback && offlineFailureReason) {
+    throw new Error(`${offlineFailureReason}；原生输出模式下已禁用低码率旁路估算以避免误判`);
+  }
+
+  throw new Error(offlineFailureReason ?? "当前无法解码该音频流，请先开始播放或确认音频格式受支持");
 }

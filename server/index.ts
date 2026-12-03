@@ -81,7 +81,12 @@ void pruneRemoteCoverCache();
 const remoteCoverPruneTimer = setInterval(pruneRemoteCoverCache, 15 * 60_000);
 remoteCoverPruneTimer.unref?.();
 
-app.use(cors({ origin: true }));
+app.use(
+  cors({
+    origin: true,
+    exposedHeaders: ["x-aria-bitrate", "x-aria-sample-rate", "x-aria-level", "content-length"],
+  }),
+);
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => {

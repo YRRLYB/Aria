@@ -376,7 +376,17 @@ function normalizeTrackSnapshot(value: unknown): Track | undefined {
       track.quality === "臻品" || track.quality === "Hi-Res" || track.quality === "FLAC" || track.quality === "Lossless" || track.quality === "320K" || track.quality === "128K" || track.quality === "AAC"
         ? track.quality
         : "320K",
-    source: track.source === "netease" || track.source === "cloud" || track.source === "qq" || track.source === "bilibili" || track.source === "youtube" || track.source === "local" ? track.source : "local",
+    source:
+      track.source === "netease" ||
+      track.source === "cloud" ||
+      track.source === "qq" ||
+      track.source === "bilibili" ||
+      track.source === "youtube" ||
+      track.source === "subsonic" ||
+      track.source === "webdav" ||
+      track.source === "local"
+        ? track.source
+        : "local",
     streamUrl: typeof track.streamUrl === "string" ? track.streamUrl : undefined,
     videoUrl: typeof track.videoUrl === "string" ? track.videoUrl : undefined,
     hasVideo: track.hasVideo === true,

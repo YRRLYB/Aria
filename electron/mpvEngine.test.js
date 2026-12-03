@@ -118,6 +118,9 @@ describe("native mpv output", () => {
     const events = [];
     const engine = new MpvAudioEngine({ app: { isPackaged: false }, writeLog: vi.fn(), sendEvent: (event) => events.push(event) });
     engine.ensureProcess = vi.fn().mockResolvedValue(undefined);
+    engine.process = { killed: false };
+    engine.socket = { destroyed: false };
+    engine.state.active = true;
     const acknowledgements = [];
     engine.command = () => new Promise((resolve) => acknowledgements.push(resolve));
     const paused = engine.setPaused(true);
@@ -354,5 +357,31 @@ describe("native mpv output", () => {
     const fallbackEvent = events.find((evt) => evt.kind === "exclusive-fallback");
     expect(fallbackEvent).toBeTruthy();
     expect(typeof fallbackEvent.reason).toBe("string");
+  });
+
+  it("does not spawn a conflicting non-exclusive mpv process when setPaused races a cold exclusive load", async () => {
+    const engine = new MpvAudioEngine({ app: { isPackaged: false }, writeLog: vi.fn(), sendEvent: vi.fn() });
+    const ensureSpy = vi.fn().mockResolvedValue(undefined);
+    engine.ensureProcess = ensureSpy;
+    engine.command = vi.fn().mockResolvedValue(null);
+
+    // Cold idle engine: setPaused(false) must update state without spawning shared mpv.
+    const idleSnapshot = await engine.setPaused(false);
+    expect(idleSnapshot.paused).toBe(false);
+    expect(engine.pendingPause).toBe(false);
+    expect(ensureSpy).not.toHaveBeenCalled();
+
+    // While ensurePromise is in flight for an exclusive load, setPaused(false) awaits it
+    // instead of calling ensureProcess(false) and tearing down the exclusive session.
+    let resolveEnsure;
+    engine.ensurePromise = new Promise((resolve) => {
+      resolveEnsure = resolve;
+    });
+    engine.launchExclusive = true;
+    const racingPaused = engine.setPaused(false);
+    resolveEnsure();
+    const settled = await racingPaused;
+    expect(settled.paused).toBe(false);
+    expect(ensureSpy).not.toHaveBeenCalled();
   });
 });

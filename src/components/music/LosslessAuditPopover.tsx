@@ -85,6 +85,7 @@ export function LosslessAuditPopover({
         track,
         streamUrl,
         analyser: analyserRef.current,
+        allowLiveAnalyserFallback: outputMode === "system",
         forceRefresh,
         signal: controller.signal,
       });
@@ -234,7 +235,7 @@ export function LosslessAuditPopover({
 
               <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 tabular-nums">
                 <span>{(result.sampleRate / 1000).toFixed(1)} kHz · 高频陡降 {result.shelfDropDb} dB</span>
-                <span>{result.method === "offline-pcm" ? "PCM 整轨解码" : "实时输出采样"}</span>
+                <span>{result.method === "offline-pcm" ? "PCM 整轨确定性鉴伪" : "实时播放估算（仅作参考）"}</span>
               </div>
             </div>
           )}
