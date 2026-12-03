@@ -35,7 +35,6 @@ import {
 } from "@/lib/keyboardShortcuts";
 import { cn } from "@/lib/utils";
 import { ArtworkImage } from "./ArtworkImage";
-import { PluginCenterPanel } from "./PluginCenterPanel";
 
 function UpdateCard() {
   const [state, setState] = useState<UpdateState | null>(null);
@@ -144,13 +143,12 @@ function UpdateCard() {
   );
 }
 
-type SettingsSection = "all" | "audio" | "sources" | "plugins" | "shortcuts" | "system";
+type SettingsSection = "all" | "audio" | "sources" | "shortcuts" | "system";
 
 const settingsSections: Array<{ id: SettingsSection; label: string }> = [
   { id: "all", label: "全部" },
   { id: "audio", label: "音频与音质" },
   { id: "sources", label: "播放源与账号" },
-  { id: "plugins", label: "插件中心" },
   { id: "shortcuts", label: "快捷键与曲库" },
   { id: "system", label: "系统与外观" },
 ];
@@ -689,12 +687,12 @@ export function SettingsPanel({
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
                       <p className="mt-0.5 text-xs text-neutral-500">
-                        纯核心模式下不内置商业在线音源。前往插件商城安装网易云、QQ 音乐、B站或 YouTube 插件后即可登录并同步账号。
+                        纯核心模式下不内置商业在线音源。前往右上角「插件中心」安装网易云、QQ 音乐、B站、YouTube 或第三方插件后即可管理与使用。
                       </p>
                     </div>
                     {onOpenPluginMarketplace && (
                       <Button size="sm" onClick={onOpenPluginMarketplace}>
-                        前往插件商城安装音源
+                        前往插件中心安装音源
                       </Button>
                     )}
                   </div>
@@ -719,12 +717,6 @@ export function SettingsPanel({
                   )}
                 </div>
               </div>
-            </section>
-          )}
-
-          {showSection("plugins") && (
-            <section className="settings-section pb-7">
-              <PluginCenterPanel onOpenMarketplace={onOpenPluginMarketplace} />
             </section>
           )}
 
@@ -1072,11 +1064,11 @@ export function AccountPanel({
         <div className="py-3">
           <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
           <p className="mt-1 text-xs leading-5 text-neutral-500">
-            在插件商城获取网易云、QQ 音乐、B站或 YouTube 插件后即可登录同步账号。
+            在插件中心获取网易云、QQ 音乐、B站或 YouTube 插件后即可登录同步账号。
           </p>
           {onOpenMarketplace && (
             <Button className="mt-3 w-full" size="sm" onClick={onOpenMarketplace}>
-              前往插件商城
+              前往插件中心
             </Button>
           )}
         </div>
@@ -1430,7 +1422,7 @@ export function OnboardingDialog({
               <p className="mt-4 text-sm leading-6 text-neutral-500">
                 {hasAnyOnlineSource
                   ? "Aria 把本地无损音乐、已安装的在线音源插件以及高音质播放集中在一个安静的工作台里。"
-                  : "Aria 采用纯核心扩展架构，先把本地无损音乐和高音质播放集中在安静的工作台里；需要在线音源时可随时前往插件商城按需安装。"}
+                  : "Aria 采用纯核心扩展架构，先把本地无损音乐和高音质播放集中在安静的工作台里；需要在线音源时可随时前往右上角插件中心按需安装。"}
               </p>
             </div>
             <div className="rounded-[1.25rem] bg-neutral-950 p-5 text-white shadow-lg">
@@ -1487,7 +1479,7 @@ export function OnboardingDialog({
               <div className="mt-4 rounded-[1.1rem] border border-neutral-200/80 bg-white/75 p-5">
                 <p className="text-sm font-medium text-neutral-900">当前未安装在线音源插件</p>
                 <p className="mt-1.5 text-xs leading-6 text-neutral-500">
-                  纯核心模式下默认只启用本地无损与私有云。需要网易云、QQ 音乐、B站或 YouTube 时，可随时前往右上角「插件商城」安装对应插件后再回来登录。
+                  纯核心模式下默认只启用本地无损与私有云。需要网易云、QQ 音乐、B站、YouTube 或第三方扩展时，可随时前往右上角「插件中心」安装对应插件后再回来登录。
                 </p>
                 {onOpenMarketplace && (
                   <Button
@@ -1498,7 +1490,7 @@ export function OnboardingDialog({
                       onOpenMarketplace();
                     }}
                   >
-                    前往插件商城安装音源
+                    前往插件中心安装音源
                   </Button>
                 )}
               </div>
@@ -1583,7 +1575,7 @@ export function OnboardingDialog({
                 <p className="text-sm text-neutral-500">
                   {hasAnyOnlineSource
                     ? "还没有登录在线音源，随时可以在右上角或设置里连接。"
-                    : "可在插件商城按需安装在线音源插件，并随时在右上角或设置里登录。"}
+                    : "可在插件中心按需安装在线音源插件，并随时在右上角或设置里登录。"}
                 </p>
               )}
             </div>

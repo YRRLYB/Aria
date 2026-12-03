@@ -5,7 +5,7 @@ import path from "node:path";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPluginsRouter } from "../routes/plugins";
-import { isSourceAvailable } from "../sources/registry";
+import { getSource, isSourceAvailable } from "../sources/registry";
 import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 import { generateEd25519KeyPairForTests } from "./security";
@@ -51,7 +51,7 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
     const lrclib = await buildOfficialPluginZip("lrclib", {
       privateKeyPem: keys.privateKeyPem,
       versionOverride: "1.0.2",
-      outPath: path.join(bundledDir, "aria.lyrics.lrclib.ariaplugin"),
+      outPath: path.join(bundledDir, "aria.lyrics.lrclib.aria"),
     });
     await writeFile(
       path.join(bundledDir, "catalog.json"),
@@ -63,7 +63,7 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
           {
             id: lrclib.manifest.id,
             version: lrclib.manifest.version,
-            filename: "aria.lyrics.lrclib.ariaplugin",
+            filename: "aria.lyrics.lrclib.aria",
             sha256: lrclib.zipSha256,
             sizeBytes: lrclib.zipBytes,
             signed: true,
@@ -261,7 +261,7 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
 
       const qqBuilt = await buildOfficialPluginZip("qq", {
         versionOverride: "1.0.5",
-        outPath: path.join(bundledDir, "aria.source.qq.ariaplugin"),
+        outPath: path.join(bundledDir, "aria.source.qq.aria"),
       });
       await writeFile(
         path.join(bundledDir, "catalog.json"),
@@ -273,7 +273,7 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
             {
               id: qqBuilt.manifest.id,
               version: qqBuilt.manifest.version,
-              filename: "aria.source.qq.ariaplugin",
+              filename: "aria.source.qq.aria",
               sha256: qqBuilt.zipSha256,
               sizeBytes: qqBuilt.zipBytes,
               signed: false,
@@ -328,5 +328,122 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
         process.env.ARIA_PURE_CORE = prevPureCore;
       }
     }
+  });
+
+  it("lists community showcase examples, installs itunes-preview, and executes live MusicFree search & playback inside QuickJS-WASM", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-showcase-data-"));
+    dirsToClean.push(dataDir);
+
+    const mockHttpFetcher: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith("https://itunes.apple.com/search")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                trackId: 987654321,
+                trackName: "Aria Showcase Song",
+                artistName: "Aria Community",
+                collectionName: "Showcase EP",
+                artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg",
+                trackTimeMillis: 185000,
+                previewUrl: "https://audio-ssl.itunes.apple.com/preview.m4a",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.startsWith("https://itunes.apple.com/lookup")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                trackId: 987654321,
+                previewUrl: "https://audio-ssl.itunes.apple.com/preview.m4a",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const manager = new PluginManager({
+      dataDir,
+      ariaVersion: "0.9.2",
+    });
+    const host = new PluginRuntimeHost(manager, {
+      reapIntervalMs: 0,
+      httpFetcher: mockHttpFetcher,
+      catalogOptions: { remoteCatalogUrl: null },
+    });
+    hosts.push(host);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/plugins", createPluginsRouter(host));
+    const apiServer = await startMockServer(app);
+    servers.push(apiServer.server);
+
+    const listRes = await fetch(`${apiServer.baseUrl}/api/plugins/community-showcase`);
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      plugins: Array<{ id: string; installed: boolean; detectedHosts: string[]; protocol: string }>;
+    };
+    const itunes = listJson.plugins.find((p) => p.id === "itunes-preview");
+    expect(itunes).toMatchObject({
+      id: "itunes-preview",
+      installed: false,
+      protocol: "musicfree",
+      detectedHosts: ["itunes.apple.com"],
+    });
+
+    const installRes = await fetch(
+      `${apiServer.baseUrl}/api/plugins/community-showcase/itunes-preview/install`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ allowedHosts: ["itunes.apple.com"] }),
+      },
+    );
+    expect(installRes.status).toBe(201);
+    const installJson = (await installRes.json()) as {
+      script: { id: string; sourceId: string; origin: string; enabled: boolean };
+    };
+    expect(installJson.script).toMatchObject({
+      origin: "example",
+      enabled: true,
+    });
+    expect(installJson.script.sourceId).toMatch(/^plugin:mf-/);
+
+    const listAfterRes = await fetch(`${apiServer.baseUrl}/api/plugins/community-showcase`);
+    const listAfterJson = (await listAfterRes.json()) as {
+      plugins: Array<{ id: string; installed: boolean }>;
+    };
+    expect(listAfterJson.plugins.find((p) => p.id === "itunes-preview")?.installed).toBe(true);
+
+    const source = await getSource(installJson.script.sourceId);
+    const searchResult = await source.search({
+      query: "Showcase",
+      mode: "tracks",
+      limit: 10,
+      offset: 0,
+    });
+    expect(searchResult.tracks).toHaveLength(1);
+    expect(searchResult.tracks[0]).toMatchObject({
+      id: "987654321",
+      title: "Aria Showcase Song",
+      artist: "Aria Community",
+      duration: 185,
+      coverUrl: "https://is1-ssl.mzstatic.com/image/thumb/600x600bb.jpg",
+    });
+
+    const meta = await source.resolveStreamMeta("987654321", { level: "exhigh" });
+    expect(meta).toMatchObject({
+      url: "https://audio-ssl.itunes.apple.com/preview.m4a",
+      mimeType: "audio/mp4",
+    });
   });
 });

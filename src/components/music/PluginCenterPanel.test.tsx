@@ -91,7 +91,7 @@ describe("PluginCenterPanel, ConfigSchema form helpers & pluginsApi", () => {
         initialExpandedConfigId={samplePlugin.id}
         initialPendingExpansion={{
           file: new Blob(["zip"]),
-          fileName: "aria.source.demo-1.2.0.ariaplugin",
+          fileName: "aria.source.demo-1.2.0.aria",
           message: "插件请求新增网络域名与密钥权限",
           addedPermissions: ["network:cdn2.demo.test", "playbackEvents"],
         }}
@@ -102,11 +102,13 @@ describe("PluginCenterPanel, ConfigSchema form helpers & pluginsApi", () => {
     expect(markup).toContain("安全吊销表 rev.4");
     expect(markup).toContain("Demo 官方音源");
     expect(markup).toContain("v1.1.0");
+    expect(markup).toContain("官方源");
     expect(markup).toContain("官方 Worker");
     expect(markup).toContain("source.core");
     expect(markup).toContain("回滚至 v1.0.0");
     expect(markup).toContain("网络白名单：api.demo.test, *.cdn.demo.test");
     expect(markup).toContain("配额 32 MB · 密钥隔离");
+    expect(markup).toContain("<svg");
 
     // Auto-generated ConfigSchema form
     expect(markup).toContain("插件参数配置");
@@ -117,7 +119,7 @@ describe("PluginCenterPanel, ConfigSchema form helpers & pluginsApi", () => {
     expect(markup).toContain("保存配置");
 
     // Permission expansion confirmation prompt
-    expect(markup).toContain("aria.source.demo-1.2.0.ariaplugin 请求新增权限");
+    expect(markup).toContain("aria.source.demo-1.2.0.aria 请求新增权限");
     expect(markup).toContain("network:cdn2.demo.test");
     expect(markup).toContain("playbackEvents");
     expect(markup).toContain("确认授权并升级");
@@ -251,12 +253,13 @@ describe("PluginCenterPanel, ConfigSchema form helpers & pluginsApi", () => {
       />,
     );
 
-    expect(markup).toContain("社区脚本（QuickJS-WASM 零信任沙箱）");
-    expect(markup).toContain("Aria 不内置、不推荐任何第三方源");
+    expect(markup).toContain("官方源插件");
+    expect(markup).toContain("第三方源插件");
+    expect(markup).toContain("QuickJS-WASM 零信任沙箱");
     expect(markup).toContain("社区 LX 解析");
-    expect(markup).toContain("LX 换源解析");
+    expect(markup).toContain("第三方源 · LX 换源解析");
     expect(markup).toContain("MF 独立音源");
-    expect(markup).toContain("MusicFree 独立音源");
+    expect(markup).toContain("第三方源 · MusicFree 独立音源");
     expect(markup).toContain("plugin:mf-demo");
     expect(markup).toContain("api.lx.test");
   });

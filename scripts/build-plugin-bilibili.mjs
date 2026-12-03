@@ -150,7 +150,7 @@ export async function buildBilibiliPluginZip(options = {}) {
 async function runCli() {
   const argv = process.argv.slice(2);
   let keyPath = null;
-  let outPath = path.join(REPO_ROOT, "dist-plugins", "aria.source.bilibili.ariaplugin");
+  let outPath = path.join(REPO_ROOT, "dist-plugins", "aria.source.bilibili.aria");
   let versionOverride = null;
 
   for (let i = 0; i < argv.length; i += 1) {

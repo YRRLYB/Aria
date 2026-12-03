@@ -54,7 +54,7 @@ function findEocdOffset(zipBuffer: Buffer): number {
 }
 
 /**
- * Extracts a standard ZIP (or `.ariaplugin`) archive safely to `destDir`,
+ * Extracts a standard ZIP (or `.aria` / legacy `.ariaplugin`) archive safely to `destDir`,
  * rejecting symlinks, path traversal, CRC mismatches, and `.node` binaries.
  */
 export async function extractZipSafe(

@@ -7,6 +7,7 @@ import {
   PluginPermissionExpansionError,
 } from "../plugins/manager";
 import { getDefaultPluginRuntimeHost, PluginRuntimeHost } from "../plugins/runtimeHost";
+import { getCommunityShowcaseById, listCommunityShowcase } from "../plugins/communityShowcase";
 import { proxyAudioStream, type UpstreamStream } from "../sources/streamProxy";
 import type { StreamEgress } from "../sources/contract";
 
@@ -413,6 +414,43 @@ export function createPluginsRouter(
         code: fetched.code,
         allowedHosts: body.allowedHosts ?? fetched.preview.detectedHosts,
         protocol: body.protocol ?? fetched.preview.protocol,
+        origin: "subscription",
+      });
+      res.status(201).json({ script });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/community-showcase", async (_req, res, next) => {
+    try {
+      const scripts = runtimeHost ? await runtimeHost.community.listScripts() : [];
+      res.json({ plugins: listCommunityShowcase(scripts) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/community-showcase/:exampleId/install", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "社区脚本运行时未挂载", "COMMUNITY_RUNTIME_UNAVAILABLE");
+      }
+      const item = getCommunityShowcaseById(req.params.exampleId);
+      if (!item) {
+        throw new HttpError(404, `未找到第三方示例插件: ${req.params.exampleId}`, "SHOWCASE_NOT_FOUND");
+      }
+      const body = z
+        .object({
+          allowedHosts: z.array(z.string().trim().min(1).max(255)).optional(),
+        })
+        .parse(req.body ?? {});
+      const script = await runtimeHost.community.installScript({
+        filename: item.filename,
+        code: item.code,
+        allowedHosts: body.allowedHosts ?? item.detectedHosts,
+        protocol: item.protocol,
+        origin: "example",
       });
       res.status(201).json({ script });
     } catch (error) {
@@ -439,7 +477,7 @@ export function createPluginsRouter(
         if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
           throw new HttpError(
             400,
-            "请以 application/zip 或 application/octet-stream 上传 .ariaplugin 安装包",
+            "请以 application/zip 或 application/octet-stream 上传 .aria 插件包",
             "PLUGIN_ZIP_REQUIRED",
           );
         }

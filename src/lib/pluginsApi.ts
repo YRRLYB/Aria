@@ -101,6 +101,8 @@ export type PluginInstallResult =
       addedPermissions: string[];
     };
 
+export type UiCommunityScriptOrigin = "local" | "subscription" | "example";
+
 export type UiCommunityScript = {
   id: string;
   name: string;
@@ -108,6 +110,7 @@ export type UiCommunityScript = {
   description: string;
   author: string;
   protocol: "lx" | "musicfree";
+  origin?: UiCommunityScriptOrigin;
   sourceId: string | null;
   enabled: boolean;
   allowedHosts: string[];
@@ -148,7 +151,28 @@ export type UiCatalogIconKey =
   | "youtube"
   | "lrclib"
   | "lastfm"
+  | "itunes"
+  | "radio"
+  | "lx"
   | "generic";
+
+export type UiCommunityShowcasePlugin = {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  protocol: "lx" | "musicfree";
+  tagline: string;
+  description: string;
+  iconKey: "itunes" | "radio" | "lx" | "community";
+  tags: string[];
+  detectedHosts: string[];
+  filename: string;
+  code: string;
+  installed: boolean;
+  installedScriptId: string | null;
+  installedEnabled: boolean;
+};
 
 export type UiCatalogCategory = "source" | "lyrics" | "integration";
 
@@ -420,6 +444,20 @@ export const pluginsApi = {
 
   listCommunityScripts(): Promise<{ scripts: UiCommunityScript[] }> {
     return jsonRequest("/api/plugins/community");
+  },
+
+  listCommunityShowcase(): Promise<{ plugins: UiCommunityShowcasePlugin[] }> {
+    return jsonRequest("/api/plugins/community-showcase");
+  },
+
+  installCommunityShowcase(
+    exampleId: string,
+    payload: { allowedHosts?: string[] } = {},
+  ): Promise<{ script: UiCommunityScript }> {
+    return jsonRequest(`/api/plugins/community-showcase/${encodeURIComponent(exampleId)}/install`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   installCommunityScript(payload: {

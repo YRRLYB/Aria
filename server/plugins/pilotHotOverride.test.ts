@@ -7,7 +7,7 @@ import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 import { generateEd25519KeyPairForTests } from "./security";
 
-describe("Pilot official .ariaplugin hot-override (packages/plugin-bilibili)", () => {
+describe("Pilot official .aria hot-override (packages/plugin-bilibili)", () => {
   const hosts: PluginRuntimeHost[] = [];
   const dirsToClean: string[] = [];
 
@@ -20,7 +20,7 @@ describe("Pilot official .ariaplugin hot-override (packages/plugin-bilibili)", (
     }
   });
 
-  it("bundles real packages/plugin-bilibili to signed .ariaplugin, hot-overrides registry, executes in worker, and cleanly restores built-in on uninstall", async () => {
+  it("bundles real packages/plugin-bilibili to signed .aria, hot-overrides registry, executes in worker, and cleanly restores built-in on uninstall", async () => {
     const keys = generateEd25519KeyPairForTests();
     const { buildBilibiliPluginZip } = await import("../../scripts/build-plugin-bilibili.mjs");
     const built = await buildBilibiliPluginZip({

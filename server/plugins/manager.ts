@@ -97,7 +97,7 @@ async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void
 }
 
 /**
- * Manages `.ariaplugin` lifecycle: safe ZIP staging, Ed25519 verification,
+ * Manages `.aria` (standard ZIP) plugin lifecycle: safe ZIP staging, Ed25519 verification,
  * monotonic version anti-downgrade, dual-version atomic rollback, boot-crash
  * watchdog, signed Kill Switch enforcement, and per-plugin isolated storage/secrets.
  */

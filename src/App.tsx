@@ -977,6 +977,7 @@ export default function App() {
   const [qqSearchTracks, setQqSearchTracks] = useState<Track[]>([]);
   const [bilibiliSearchTracks, setBilibiliSearchTracks] = useState<Track[]>([]);
   const [youtubeSearchTracks, setYoutubeSearchTracks] = useState<Track[]>([]);
+  const [pluginSearchTracks, setPluginSearchTracks] = useState<Track[]>([]);
   const [libraryWatchState, setLibraryWatchState] = useState<ApiLibraryWatchState | null>(null);
 
   const {
@@ -1363,6 +1364,13 @@ export default function App() {
   const effectiveYoutubeLikedTracks = useMemo(() => (hasYoutube ? youtubeData.likedTracks : []), [hasYoutube, youtubeData.likedTracks]);
   const effectiveYoutubePlaylistTracks = useMemo(() => (hasYoutube ? youtubeData.playlistTracks : []), [hasYoutube, youtubeData.playlistTracks]);
   const effectiveYoutubeSearchTracks = useMemo(() => (hasYoutube ? youtubeSearchTracks : []), [hasYoutube, youtubeSearchTracks]);
+  const effectivePluginSearchTracks = useMemo(
+    () =>
+      enabledOnlineSources
+        ? pluginSearchTracks.filter((track) => enabledOnlineSources.has(track.source))
+        : [],
+    [enabledOnlineSources, pluginSearchTracks],
+  );
 
   const qqLibraryTracks = useMemo(
     () =>
@@ -1387,6 +1395,7 @@ export default function App() {
         ...effectiveQqSearchTracks,
         ...effectiveBilibiliSearchTracks,
         ...effectiveYoutubeSearchTracks,
+        ...effectivePluginSearchTracks,
         ...privateCloudTracks,
         ...privateCloudSearchTracks,
         ...qqLibraryTracks,
@@ -1419,6 +1428,7 @@ export default function App() {
       effectiveBilibiliPlaylistTracks,
       effectiveYoutubeLikedTracks,
       effectiveYoutubePlaylistTracks,
+      effectivePluginSearchTracks,
       hasYoutube,
       youtubeData.dailyTracks,
       youtubeData.roamTracks,
@@ -1900,6 +1910,7 @@ export default function App() {
     onMergeBilibiliTracks: setBilibiliSearchTracks,
     onMergeYoutubeTracks: setYoutubeSearchTracks,
     onMergePrivateCloudTracks: setPrivateCloudSearchTracks,
+    onMergePluginTracks: setPluginSearchTracks,
   });
 
   const {
@@ -3418,6 +3429,7 @@ export default function App() {
     setQqSearchTracks(applyTo);
     setBilibiliSearchTracks(applyTo);
     setYoutubeSearchTracks(applyTo);
+    setPluginSearchTracks(applyTo);
     setDailyTracks(applyTo);
     setRoamTracks(applyTo);
     setNeteaseLikedTracks(applyTo);
@@ -4450,7 +4462,7 @@ export default function App() {
     if (ariaRoom.isGuest && activeTrack.id.startsWith("aria-room:")) return;
     if (!hasNetease) {
       if (playing) {
-        setPlaybackError("请先在插件商城安装网易云音乐插件后再播放该曲目。");
+        setPlaybackError("请先在插件中心安装网易云音乐插件后再播放该曲目。");
       }
       return;
     }
@@ -4929,8 +4941,8 @@ export default function App() {
               <Button
                 variant="glass"
                 size="icon"
-                aria-label="插件商城"
-                title={pluginUpdateCount > 0 ? `插件商城（${pluginUpdateCount} 项可更新）` : "插件商城"}
+                aria-label="插件中心"
+                title={pluginUpdateCount > 0 ? `插件中心（${pluginUpdateCount} 项可更新）` : "插件中心"}
                 className={cn(
                   "aria-plugin-header-btn",
                   activeView === "plugins" && "is-viewing",
@@ -5340,6 +5352,7 @@ export default function App() {
                   bilibiliTracks={effectiveBilibiliSearchTracks}
                   youtubeTracks={effectiveYoutubeSearchTracks}
                   privateCloudTracks={searchBundle.privateCloudTracks}
+                  pluginTracks={searchBundle.pluginTracks}
                   qqError={hasQq ? searchQqError : null}
                   bilibiliError={hasBilibili ? searchBilibiliError : null}
                   youtubeError={hasYoutube ? searchYoutubeError : null}

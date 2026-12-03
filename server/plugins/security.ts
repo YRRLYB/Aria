@@ -136,7 +136,7 @@ export async function verifyPluginDirectorySignature(
 
 /**
  * Computes the canonical SHA-256 file manifest digest over in-memory files,
- * embeds `SIGNATURE.ed25519`, and returns a valid `.ariaplugin` ZIP buffer.
+ * embeds `SIGNATURE.ed25519`, and returns a valid `.aria` ZIP buffer.
  */
 export function packSignedPluginZip(
   files: Record<string, Buffer | string>,

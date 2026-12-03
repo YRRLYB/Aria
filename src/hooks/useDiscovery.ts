@@ -29,6 +29,7 @@ export type SearchBundle = {
   bilibiliTracks: Track[];
   youtubeTracks: Track[];
   privateCloudTracks: Track[];
+  pluginTracks: Track[];
   artists: ArtistSummary[];
   playlists: ProviderPlaylist[];
   users: ProviderUser[];
@@ -44,6 +45,7 @@ const emptySearchBundle: SearchBundle = {
   bilibiliTracks: [],
   youtubeTracks: [],
   privateCloudTracks: [],
+  pluginTracks: [],
   artists: [],
   playlists: [],
   users: [],
@@ -66,6 +68,7 @@ export function useDiscovery(options: {
   onMergeBilibiliTracks?: (updater: (current: Track[]) => Track[]) => void;
   onMergeYoutubeTracks?: (updater: (current: Track[]) => Track[]) => void;
   onMergePrivateCloudTracks?: (updater: (current: Track[]) => Track[]) => void;
+  onMergePluginTracks?: (updater: (current: Track[]) => Track[]) => void;
 }) {
   const [searchBundle, setSearchBundle] =
     useState<SearchBundle>(emptySearchBundle);
@@ -128,6 +131,13 @@ export function useDiscovery(options: {
   // receive requests, so fused search skips it instead of surfacing errors.
   const [sourceSwitches, setSourceSwitches] = useState<Record<string, boolean>>({});
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const pluginSourceIds = useMemo(
+    () =>
+      Object.entries(sourceSwitches)
+        .filter(([id, enabled]) => enabled && id.startsWith("plugin:"))
+        .map(([id]) => id),
+    [sourceSwitches],
+  );
   useEffect(() => {
     let alive = true;
     const loadSources = () => {
@@ -390,7 +400,31 @@ export function useDiscovery(options: {
               }));
             })
           : Promise.resolve();
-      Promise.allSettled([neteaseSearch, qqSearch, bilibiliSearch, youtubeSearch, privateCloudSearch]).finally(() => {
+      const pluginSearch =
+        searchMode === "tracks" && sourcesLoaded && pluginSourceIds.length > 0
+          ? Promise.allSettled(
+              pluginSourceIds.map((pluginSourceId) =>
+                api.searchSource(pluginSourceId, text, "tracks", searchPageSize),
+              ),
+            ).then((results) => {
+              if (requestId !== searchRequestRef.current) return;
+              const combined: Track[] = [];
+              for (const res of results) {
+                if (res.status === "fulfilled" && res.value) {
+                  combined.push(
+                    ...res.value.tracks.map((track, idx) => providerTrackToUiTrack(track, idx)),
+                  );
+                }
+              }
+              if (!combined.length) return;
+              options.onMergePluginTracks?.((current) => trimTrackCache([...current, ...combined]));
+              setSearchBundle((current) => ({
+                ...current,
+                pluginTracks: combined,
+              }));
+            })
+          : Promise.resolve();
+      Promise.allSettled([neteaseSearch, qqSearch, bilibiliSearch, youtubeSearch, privateCloudSearch, pluginSearch]).finally(() => {
         if (requestId === searchRequestRef.current) {
           setSearchLoading(false);
           searchLoadingRef.current = false;
@@ -401,7 +435,7 @@ export function useDiscovery(options: {
       window.clearTimeout(timer);
       searchRequestRef.current += 1;
     };
-  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, searchMode, searchRevision, sourcesLoaded, sourceSwitches]);
+  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, pluginSourceIds, searchMode, searchRevision, sourcesLoaded, sourceSwitches]);
 
   const activeSuggestionQuery = options.suggestionQuery ?? options.query;
   useEffect(() => {

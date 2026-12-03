@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  Globe,
   Package,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -26,6 +29,7 @@ import {
   type UiPluginSummary,
 } from "@/lib/pluginsApi";
 import { cn } from "@/lib/utils";
+import { PluginDomainGlyph, resolveInstalledPluginIconKey } from "./PluginStoreIcon";
 
 export type PendingPermissionExpansion = {
   file: Blob;
@@ -267,6 +271,10 @@ export function PluginCenterPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedConfigId, setExpandedConfigId] = useState<string | null>(initialExpandedConfigId);
+  const [expandedDetailId, setExpandedDetailId] = useState<string | null>(null);
+  const [expandedHostScriptId, setExpandedHostScriptId] = useState<string | null>(null);
+  const [originFilter, setOriginFilter] = useState<"all" | "official" | "thirdparty" | "enabled">("all");
+  const [filterQuery, setFilterQuery] = useState("");
   const [healthMap, setHealthMap] = useState<Record<string, UiPluginHealth>>({});
   const [pendingExpansion, setPendingExpansion] = useState<PendingPermissionExpansion | null>(
     initialPendingExpansion,
@@ -368,9 +376,506 @@ export function PluginCenterPanel({
     }
   }
 
+  const officialPlugins = useMemo(
+    () => plugins.filter((plugin) => plugin.id.startsWith("aria.") && !plugin.unsignedDev),
+    [plugins],
+  );
+  const thirdPartyAriaPlugins = useMemo(
+    () => plugins.filter((plugin) => !plugin.id.startsWith("aria.") || Boolean(plugin.unsignedDev)),
+    [plugins],
+  );
+  const filteredOfficialPlugins = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    return officialPlugins.filter((plugin) => {
+      if (originFilter === "thirdparty") return false;
+      if (originFilter === "enabled" && !plugin.enabled) return false;
+      if (!q) return true;
+      return `${plugin.manifest.name} ${plugin.id} ${plugin.manifest.description ?? ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [filterQuery, officialPlugins, originFilter]);
+  const filteredThirdPartyAriaPlugins = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    return thirdPartyAriaPlugins.filter((plugin) => {
+      if (originFilter === "official") return false;
+      if (originFilter === "enabled" && !plugin.enabled) return false;
+      if (!q) return true;
+      return `${plugin.manifest.name} ${plugin.id} ${plugin.manifest.description ?? ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [filterQuery, originFilter, thirdPartyAriaPlugins]);
+  const filteredCommunityScripts = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    return communityScripts.filter((script) => {
+      if (originFilter === "official") return false;
+      if (originFilter === "enabled" && !script.enabled) return false;
+      if (!q) return true;
+      return `${script.name} ${script.id} ${script.description} ${script.sourceId ?? ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [communityScripts, filterQuery, originFilter]);
+
+  function renderPackagePluginCard(plugin: UiPluginSummary, isOfficial: boolean) {
+    const badge = statusBadgeProps(plugin);
+    const busy = busyPluginId === plugin.id;
+    const health = healthMap[plugin.id];
+    const configOpen = expandedConfigId === plugin.id;
+    const detailOpen = expandedDetailId === plugin.id;
+    const hasConfig = Boolean(plugin.manifest.configSchema?.length);
+    const iconKey = resolveInstalledPluginIconKey(plugin.id, {
+      sourceId: plugin.manifest.sourceMeta?.sourceId,
+    });
+
+    return (
+      <div
+        key={plugin.id}
+        className="aria-plugin-card flex flex-col justify-between rounded-2xl p-4"
+      >
+        <div>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <PluginDomainGlyph iconKey={iconKey} className="size-10 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                    {plugin.manifest.name}
+                  </p>
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-80">
+                    v{plugin.currentVersion}
+                  </span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-medium",
+                      isOfficial
+                        ? "bg-[var(--aria-accent)]/12 text-[var(--aria-accent)]"
+                        : "bg-violet-500/12 text-violet-700 dark:text-violet-300",
+                    )}
+                  >
+                    {isOfficial ? "官方源" : "第三方 .aria"}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                  {plugin.id}
+                  {plugin.manifest.sourceMeta?.sourceId
+                    ? ` → plugin:${plugin.manifest.sourceMeta.sourceId}`
+                    : ""}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={plugin.enabled}
+              aria-label={`切换启用 ${plugin.manifest.name}`}
+              disabled={busy || plugin.state === "revoked"}
+              onClick={() =>
+                void runPluginAction(plugin.id, async () => {
+                  const res = await pluginsApi.setEnabled(plugin.id, !plugin.enabled);
+                  setPlugins((prev) =>
+                    prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                  );
+                })
+              }
+              className={cn(
+                "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:cursor-not-allowed disabled:opacity-45",
+                plugin.enabled ? "bg-neutral-950 dark:bg-white" : "bg-neutral-200 dark:bg-white/15",
+              )}
+            >
+              <span
+                className={cn(
+                  "size-5 rounded-full bg-white shadow-sm transition dark:bg-neutral-900",
+                  plugin.enabled && "translate-x-5",
+                )}
+              />
+            </button>
+          </div>
+
+          {plugin.manifest.description && (
+            <p className="mt-2.5 line-clamp-2 text-xs leading-5 text-[var(--text-secondary)]">
+              {plugin.manifest.description}
+            </p>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span
+              className={cn(
+                "rounded-full border px-2 py-0.5 font-medium",
+                badge.className,
+              )}
+            >
+              {badge.label}
+            </span>
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[var(--text-secondary)] dark:bg-white/[0.08]">
+              {plugin.manifest.runtime === "official-worker" ? "官方 Worker" : "社区沙箱"}
+            </span>
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[var(--text-secondary)] dark:bg-white/[0.08]">
+              <Globe className="mr-1 inline size-2.5" />
+              {plugin.manifest.permissions.network.length} 域名
+            </span>
+          </div>
+
+          {plugin.lastError && (
+            <p className="mt-2.5 flex items-center gap-1.5 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              {plugin.lastError}
+            </p>
+          )}
+
+          {health && (
+            <p
+              className={cn(
+                "mt-2 text-xs",
+                health.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-300",
+              )}
+            >
+              健康检测：{health.ok ? "正常" : "异常"} · {health.latencyMs}ms · Worker{" "}
+              {health.workerActive ? "运行中" : "已休眠"}
+              {health.reason ? ` (${health.reason})` : ""}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3 space-y-2.5 border-t border-black/[0.055] pt-2.5 dark:border-white/[0.08]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {hasConfig && (
+                <Button
+                  size="sm"
+                  variant={configOpen ? "default" : "subtle"}
+                  disabled={busy}
+                  onClick={() =>
+                    setExpandedConfigId((cur) => (cur === plugin.id ? null : plugin.id))
+                  }
+                >
+                  <Settings2 className="size-3.5" />
+                  配置
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={busy}
+                onClick={() =>
+                  setExpandedDetailId((cur) => (cur === plugin.id ? null : plugin.id))
+                }
+              >
+                <ChevronDown className={cn("size-3.5 transition-transform", detailOpen && "rotate-180")} />
+                详情
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={busy}
+                onClick={() =>
+                  void runPluginAction(plugin.id, async () => {
+                    const res = await pluginsApi.healthCheck(plugin.id);
+                    setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
+                  })
+                }
+              >
+                <Activity className="size-3.5" />
+                检测
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={busy}
+                onClick={() =>
+                  void runPluginAction(plugin.id, async () => {
+                    const res = await pluginsApi.reload(plugin.id);
+                    setPlugins((prev) =>
+                      prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                    );
+                    setNotice(`${plugin.manifest.name} 已热重载`);
+                  })
+                }
+              >
+                <RefreshCw className="size-3.5" />
+                重载
+              </Button>
+              {plugin.canRollback && plugin.previousVersion && (
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  disabled={busy}
+                  onClick={() =>
+                    void runPluginAction(plugin.id, async () => {
+                      const res = await pluginsApi.rollback(plugin.id, "用户在插件中心回滚");
+                      setPlugins((prev) =>
+                        prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                      );
+                      setNotice(
+                        `${plugin.manifest.name} 已回滚至 v${res.plugin.currentVersion}`,
+                      );
+                    })
+                  }
+                >
+                  <RotateCcw className="size-3.5" />
+                  回滚至 v{plugin.previousVersion}
+                </Button>
+              )}
+            </div>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
+              onClick={() =>
+                void runPluginAction(plugin.id, async () => {
+                  const ok = await confirm({
+                    title: `卸载插件「${plugin.manifest.name}」？`,
+                    description: "卸载后将删除插件文件、私有数据与加密凭据，老歌单曲目将保留元数据快照。",
+                    confirmLabel: "确认卸载",
+                    tone: "danger",
+                  });
+                  if (!ok) return;
+                  await pluginsApi.uninstall(plugin.id);
+                  setPlugins((prev) => prev.filter((item) => item.id !== plugin.id));
+                  setNotice(`已卸载 ${plugin.manifest.name}`);
+                })
+              }
+            >
+              <Trash2 className="size-3.5" />
+              卸载
+            </Button>
+          </div>
+
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            网络白名单：
+            {plugin.manifest.permissions.network.length
+              ? plugin.manifest.permissions.network.join(", ")
+              : "无"}
+            {" · "}配额 {plugin.manifest.permissions.storageQuotaMb} MB
+            {plugin.manifest.permissions.secrets ? " · 密钥隔离" : ""}
+          </p>
+
+          {(detailOpen || configOpen) && plugin.manifest.traits && plugin.manifest.traits.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {plugin.manifest.traits.map((trait) => (
+                <span
+                  key={trait}
+                  className="rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] dark:bg-white/[0.08]"
+                >
+                  {trait}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {configOpen && hasConfig && (
+            <PluginConfigForm
+              plugin={plugin}
+              busy={busy}
+              onSave={async (patch) => {
+                await runPluginAction(plugin.id, async () => {
+                  const res = await pluginsApi.updateConfig(plugin.id, patch);
+                  setPlugins((prev) =>
+                    prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                  );
+                });
+              }}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderCommunityScriptCard(script: UiCommunityScript) {
+    const hostInputValue = hostDrafts[script.id] ?? script.allowedHosts.join(", ");
+    const busy = busyPluginId === script.id;
+    const hostEditorOpen =
+      expandedHostScriptId === script.id ||
+      (script.allowedHosts.length === 0 && script.detectedHosts.length > 0);
+    const iconKey = resolveInstalledPluginIconKey(script.name, {
+      sourceId: script.sourceId,
+      protocol: script.protocol,
+    });
+    const originText =
+      script.origin === "example"
+        ? "第三方示例"
+        : script.origin === "subscription"
+          ? "订阅源脚本"
+          : "本地导入";
+
+    return (
+      <div
+        key={script.id}
+        className="aria-plugin-card flex flex-col justify-between rounded-2xl p-4"
+      >
+        <div>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <PluginDomainGlyph iconKey={iconKey} className="size-10 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                    {script.name}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-80">
+                    v{script.version}
+                  </span>
+                  <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                    第三方源 · {script.protocol === "lx" ? "LX 换源解析" : "MusicFree 独立音源"}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                  {script.id}
+                  {script.sourceId ? ` → ${script.sourceId}` : ""}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={script.enabled}
+              aria-label={`切换启用社区脚本 ${script.name}`}
+              disabled={busy}
+              onClick={() =>
+                void runPluginAction(script.id, async () => {
+                  const res = await pluginsApi.setCommunityScriptEnabled(
+                    script.id,
+                    !script.enabled,
+                  );
+                  setCommunityScripts((prev) =>
+                    prev.map((item) => (item.id === script.id ? res.script : item)),
+                  );
+                })
+              }
+              className={cn(
+                "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:opacity-45",
+                script.enabled ? "bg-neutral-950 dark:bg-white" : "bg-neutral-200 dark:bg-white/15",
+              )}
+            >
+              <span
+                className={cn(
+                  "size-5 rounded-full bg-white shadow-sm transition dark:bg-neutral-900",
+                  script.enabled && "translate-x-5",
+                )}
+              />
+            </button>
+          </div>
+
+          {script.description && (
+            <p className="mt-2.5 line-clamp-2 text-xs leading-5 text-[var(--text-secondary)]">
+              {script.description}
+            </p>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[var(--text-secondary)] dark:bg-white/[0.08]">
+              {originText}
+            </span>
+            <span className="rounded-full bg-black/[0.045] px-2 py-0.5 text-[var(--text-secondary)] dark:bg-white/[0.08]">
+              QuickJS 沙箱
+            </span>
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5",
+                script.allowedHosts.length > 0
+                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                  : "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+              )}
+            >
+              {script.allowedHosts.length > 0
+                ? `已授权 ${script.allowedHosts.length} 个域名`
+                : "待授权外网域名"}
+            </span>
+          </div>
+
+          {script.detectedHosts.length > 0 && (
+            <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
+              脚本声明域名：{script.detectedHosts.join(", ")}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3 space-y-2.5 border-t border-black/[0.055] pt-2.5 dark:border-white/[0.08]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={busy}
+              onClick={() =>
+                setExpandedHostScriptId((cur) => (cur === script.id ? null : script.id))
+              }
+            >
+              <Globe className="size-3.5" />
+              域名白名单
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              className="text-rose-600 hover:bg-rose-500/10"
+              onClick={() =>
+                void runPluginAction(script.id, async () => {
+                  await pluginsApi.removeCommunityScript(script.id);
+                  setCommunityScripts((prev) =>
+                    prev.filter((item) => item.id !== script.id),
+                  );
+                })
+              }
+            >
+              <Trash2 className="size-3.5" />
+              删除
+            </Button>
+          </div>
+
+          {hostEditorOpen && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="text"
+                aria-label={`${script.name} 授权域名白名单`}
+                placeholder="授权外网域名，逗号分隔（例如 itunes.apple.com）"
+                value={hostInputValue}
+                onChange={(e) =>
+                  setHostDrafts((prev) => ({
+                    ...prev,
+                    [script.id]: e.target.value,
+                  }))
+                }
+                className="min-w-[12rem] flex-1"
+              />
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={busy}
+                onClick={() =>
+                  void runPluginAction(script.id, async () => {
+                    const hosts = hostInputValue
+                      .split(/[,\s]+/)
+                      .map((h) => h.trim())
+                      .filter(Boolean);
+                    const res = await pluginsApi.updateCommunityScriptHosts(
+                      script.id,
+                      hosts,
+                    );
+                    setCommunityScripts((prev) =>
+                      prev.map((item) => (item.id === script.id ? res.script : item)),
+                    );
+                    setNotice(`已更新 ${script.name} 的外网白名单`);
+                  })
+                }
+              >
+                保存白名单
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="space-y-4"
+      className="space-y-5"
       onDragOver={(e) => {
         e.preventDefault();
         setDragActive(true);
@@ -387,7 +892,9 @@ export function PluginCenterPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold tracking-tight text-neutral-950">插件中心</h2>
+              <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                插件中心
+              </h2>
               {killSwitch && (
                 <Badge className="h-6 px-2.5 text-[11px] font-normal">
                   <ShieldCheck className="mr-1 size-3 text-emerald-600" />
@@ -395,8 +902,8 @@ export function PluginCenterPanel({
                 </Badge>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-neutral-500">
-              安装经 Ed25519 签名的 `.ariaplugin` 扩展包；支持双版本热更新、10 秒启动崩坏自动回滚与按源参数自动表单。
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              统一管理官方源与第三方扩展（`.aria` 包 / `.js` 社区脚本）；支持热切换与安全隔离。
             </p>
           </div>
 
@@ -404,8 +911,8 @@ export function PluginCenterPanel({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".ariaplugin,.zip"
-              aria-label="选择 .ariaplugin 插件包"
+              accept=".aria,.ariaplugin,.zip"
+              aria-label="选择 .aria 插件包"
               className="hidden"
               onChange={(e) => {
                 const selected = e.target.files?.[0];
@@ -419,7 +926,7 @@ export function PluginCenterPanel({
                 variant="glass"
                 onClick={onOpenMarketplace}
               >
-                打开插件商城
+                打开插件中心
               </Button>
             )}
             <Button
@@ -437,15 +944,56 @@ export function PluginCenterPanel({
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="size-3.5" />
-              {installing ? "安装中…" : "安装 .ariaplugin"}
+              {installing ? "安装中…" : "安装 .aria"}
             </Button>
+          </div>
+        </div>
+      )}
+
+      {section === "all" && (plugins.length > 0 || communityScripts.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                ["all", `全部 (${officialPlugins.length + thirdPartyAriaPlugins.length + communityScripts.length})`],
+                ["official", `官方源 (${officialPlugins.length})`],
+                ["thirdparty", `第三方源 (${thirdPartyAriaPlugins.length + communityScripts.length})`],
+                ["enabled", "仅已启用"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setOriginFilter(value)}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition",
+                  originFilter === value
+                    ? "bg-[var(--text-primary)] text-[var(--page)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--canvas-wash)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-56">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
+            <Input
+              type="search"
+              aria-label="筛选已安装插件"
+              placeholder="筛选已安装…"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              className="h-8 rounded-full border-transparent bg-[var(--canvas-wash)] pl-8 text-xs"
+            />
           </div>
         </div>
       )}
 
       {dragActive && (
         <div className="rounded-xl border-2 border-dashed border-sky-500/50 bg-sky-500/10 px-4 py-3 text-center text-xs font-medium text-sky-700">
-          松开鼠标以校验并安装 `.ariaplugin` 插件包
+          松开鼠标以校验并安装 `.aria` 插件包
         </div>
       )}
 
@@ -513,409 +1061,107 @@ export function PluginCenterPanel({
         </p>
       )}
 
-      {section !== "community" && (plugins.length === 0 ? (
-        <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
-          <Package className="size-7 text-neutral-400" />
-          <p className="text-sm font-medium text-neutral-800">
-            {loading ? "正在读取已安装插件…" : "尚未安装外部插件"}
-          </p>
-          <p className="max-w-md text-xs leading-5 text-neutral-500">
-            可将官方或经签名的 `.ariaplugin` 包拖拽到此处，或点击右上角「安装 .ariaplugin」。安装后即在独立 Worker 中运行。
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {plugins.map((plugin) => {
-            const badge = statusBadgeProps(plugin);
-            const busy = busyPluginId === plugin.id;
-            const health = healthMap[plugin.id];
-            const configOpen = expandedConfigId === plugin.id;
-            const hasConfig = Boolean(plugin.manifest.configSchema?.length);
-
-            return (
-              <div
-                key={plugin.id}
-                className="settings-inline-well rounded-2xl p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-neutral-950">
-                        {plugin.manifest.name}
-                      </p>
-                      <span className="font-mono text-xs text-neutral-500">
-                        v{plugin.currentVersion}
-                      </span>
-                      <span
-                        className={cn(
-                          "rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                          badge.className,
-                        )}
-                      >
-                        {badge.label}
-                      </span>
-                      <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] text-neutral-600">
-                        {plugin.manifest.runtime === "official-worker" ? "官方 Worker" : "社区沙箱"}
-                      </span>
-                    </div>
-                    <p className="font-mono text-[11px] text-neutral-500">
-                      {plugin.id}
-                      {plugin.manifest.sourceMeta?.sourceId
-                        ? ` → plugin:${plugin.manifest.sourceMeta.sourceId}`
-                        : ""}
-                    </p>
-                    {plugin.manifest.description && (
-                      <p className="text-xs text-neutral-600">{plugin.manifest.description}</p>
-                    )}
-                    {plugin.manifest.traits && plugin.manifest.traits.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {plugin.manifest.traits.map((trait) => (
-                          <span
-                            key={trait}
-                            className="rounded-md bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600"
-                          >
-                            {trait}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={plugin.enabled}
-                      aria-label={`切换启用 ${plugin.manifest.name}`}
-                      disabled={busy || plugin.state === "revoked"}
-                      onClick={() =>
-                        void runPluginAction(plugin.id, async () => {
-                          const res = await pluginsApi.setEnabled(plugin.id, !plugin.enabled);
-                          setPlugins((prev) =>
-                            prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
-                          );
-                        })
-                      }
-                      className={cn(
-                        "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:cursor-not-allowed disabled:opacity-45",
-                        plugin.enabled ? "bg-neutral-950" : "bg-neutral-200",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "size-5 rounded-full bg-white shadow-sm transition",
-                          plugin.enabled && "translate-x-5",
-                        )}
-                      />
-                    </button>
-                  </div>
+      {section !== "community" && (
+        <div className="space-y-6">
+          {filteredOfficialPlugins.length > 0 && (
+            <section className="space-y-3" aria-label="官方源插件列表">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                    官方源插件
+                  </h3>
+                  <span className="rounded-full bg-[var(--aria-accent)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--aria-accent)]">
+                    {filteredOfficialPlugins.length}
+                  </span>
                 </div>
-
-                {plugin.lastError && (
-                  <p className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800">
-                    <AlertTriangle className="size-3.5 shrink-0" />
-                    {plugin.lastError}
-                  </p>
-                )}
-
-                {health && (
-                  <p
-                    className={cn(
-                      "mt-2 text-xs",
-                      health.ok ? "text-emerald-700" : "text-rose-600",
-                    )}
-                  >
-                    健康检测：{health.ok ? "正常" : "异常"} · {health.latencyMs}ms · Worker{" "}
-                    {health.workerActive ? "运行中" : "已休眠"}
-                    {health.reason ? ` (${health.reason})` : ""}
-                  </p>
-                )}
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2.5">
-                  <p className="text-[11px] text-neutral-500">
-                    网络白名单：
-                    {plugin.manifest.permissions.network.length
-                      ? plugin.manifest.permissions.network.join(", ")
-                      : "无"}
-                    {" · "}配额 {plugin.manifest.permissions.storageQuotaMb} MB
-                    {plugin.manifest.permissions.secrets ? " · 密钥隔离" : ""}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="subtle"
-                      disabled={busy}
-                      onClick={() =>
-                        void runPluginAction(plugin.id, async () => {
-                          const res = await pluginsApi.healthCheck(plugin.id);
-                          setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
-                        })
-                      }
-                    >
-                      <Activity className="size-3.5" />
-                      健康检测
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="subtle"
-                      disabled={busy}
-                      onClick={() =>
-                        void runPluginAction(plugin.id, async () => {
-                          const res = await pluginsApi.reload(plugin.id);
-                          setPlugins((prev) =>
-                            prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
-                          );
-                          setNotice(`${plugin.manifest.name} 已热重载`);
-                        })
-                      }
-                    >
-                      <RefreshCw className="size-3.5" />
-                      热重载
-                    </Button>
-                    {plugin.canRollback && plugin.previousVersion && (
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        disabled={busy}
-                        onClick={() =>
-                          void runPluginAction(plugin.id, async () => {
-                            const res = await pluginsApi.rollback(plugin.id, "用户在插件中心回滚");
-                            setPlugins((prev) =>
-                              prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
-                            );
-                            setNotice(
-                              `${plugin.manifest.name} 已回滚至 v${res.plugin.currentVersion}`,
-                            );
-                          })
-                        }
-                      >
-                        <RotateCcw className="size-3.5" />
-                        回滚至 v{plugin.previousVersion}
-                      </Button>
-                    )}
-                    {hasConfig && (
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        disabled={busy}
-                        onClick={() =>
-                          setExpandedConfigId((cur) => (cur === plugin.id ? null : plugin.id))
-                        }
-                      >
-                        <Settings2 className="size-3.5" />
-                        配置
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
-                      onClick={() =>
-                        void runPluginAction(plugin.id, async () => {
-                          const ok = await confirm({
-                            title: `卸载插件「${plugin.manifest.name}」？`,
-                            description: "卸载后将删除插件文件、私有数据与加密凭据，老歌单曲目将保留元数据快照。",
-                            confirmLabel: "确认卸载",
-                            tone: "danger",
-                          });
-                          if (!ok) return;
-                          await pluginsApi.uninstall(plugin.id);
-                          setPlugins((prev) => prev.filter((item) => item.id !== plugin.id));
-                          setNotice(`已卸载 ${plugin.manifest.name}`);
-                        })
-                      }
-                    >
-                      <Trash2 className="size-3.5" />
-                      卸载
-                    </Button>
-                  </div>
-                </div>
-
-                {configOpen && hasConfig && (
-                  <PluginConfigForm
-                    plugin={plugin}
-                    busy={busy}
-                    onSave={async (patch) => {
-                      await runPluginAction(plugin.id, async () => {
-                        const res = await pluginsApi.updateConfig(plugin.id, patch);
-                        setPlugins((prev) =>
-                          prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
-                        );
-                      });
-                    }}
-                  />
-                )}
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  独立 Worker 线程 · Ed25519 / SHA-256 校验
+                </span>
               </div>
-            );
-          })}
-        </div>
-      ))}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {filteredOfficialPlugins.map((plugin) => renderPackagePluginCard(plugin, true))}
+              </div>
+            </section>
+          )}
 
-      {section !== "official" && (
-        <div className={cn(section === "all" && "settings-row-divider border-t pt-5")}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-neutral-950">
-              社区脚本（QuickJS-WASM 零信任沙箱）
-            </h3>
-            <p className="mt-0.5 text-xs text-neutral-500">
-              兼容单文件 `.js`（洛雪 LX 换源解析 / MusicFree 独立音源）。Aria 不内置、不推荐任何第三方源；沙箱零磁盘权限、拦截内网 SSRF，仅放行下方显式授权的域名。
+          {section === "official" && filteredOfficialPlugins.length === 0 && filteredThirdPartyAriaPlugins.length === 0 && (
+            <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
+              <Package className="size-7 text-neutral-400" />
+              <p className="text-sm font-medium text-neutral-800">
+                {loading ? "正在读取已安装插件…" : "尚未安装 .aria 插件包"}
+              </p>
+              <p className="max-w-md text-xs leading-5 text-neutral-500">
+                可将官方或第三方 `.aria` 包拖拽到此处，或点击右上角「安装 .aria」。安装后即在独立 Worker 中运行。
+              </p>
+            </div>
+          )}
+
+          {section === "all" &&
+            filteredOfficialPlugins.length === 0 &&
+            filteredThirdPartyAriaPlugins.length === 0 &&
+            filteredCommunityScripts.length === 0 && (
+              <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
+                <Package className="size-7 text-neutral-400" />
+                <p className="text-sm font-medium text-neutral-800">
+                  {loading ? "正在读取已安装插件…" : "尚未安装任何插件"}
+                </p>
+                <p className="max-w-md text-xs leading-5 text-neutral-500">
+                  前往「官方商城」或「第三方插件」获取音源与歌词插件，或拖入本地 `.aria` 插件包。
+                </p>
+              </div>
+            )}
+        </div>
+      )}
+
+      {section !== "official" && (filteredThirdPartyAriaPlugins.length > 0 || filteredCommunityScripts.length > 0 || section === "community") && (
+        <div className={cn(section === "all" && "space-y-3 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]")}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 px-1">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                第三方源插件
+              </h3>
+              <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                {filteredThirdPartyAriaPlugins.length + filteredCommunityScripts.length}
+              </span>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                QuickJS-WASM 零信任沙箱 / 第三方 .aria
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={scriptInputRef}
+                type="file"
+                accept=".js"
+                aria-label="选择社区 .js 脚本"
+                className="hidden"
+                onChange={(e) => {
+                  const selected = e.target.files?.[0];
+                  e.target.value = "";
+                  if (selected) void handleInstallCommunityScriptFile(selected);
+                }}
+              />
+              <Button
+                size="sm"
+                variant="subtle"
+                disabled={installing}
+                onClick={() => scriptInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" />
+                导入 .js 脚本
+              </Button>
+            </div>
+          </div>
+
+          {filteredThirdPartyAriaPlugins.length === 0 && filteredCommunityScripts.length === 0 ? (
+            <p className="settings-inline-well mt-2 rounded-xl px-3.5 py-3 text-xs text-neutral-500">
+              尚未安装第三方脚本。可在上方安装第三方示例、添加社区订阅源或导入本地 `.js` 脚本。
             </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              ref={scriptInputRef}
-              type="file"
-              accept=".js"
-              aria-label="选择社区 .js 脚本"
-              className="hidden"
-              onChange={(e) => {
-                const selected = e.target.files?.[0];
-                e.target.value = "";
-                if (selected) void handleInstallCommunityScriptFile(selected);
-              }}
-            />
-            <Button
-              size="sm"
-              variant="subtle"
-              disabled={installing}
-              onClick={() => scriptInputRef.current?.click()}
-            >
-              <Upload className="size-3.5" />
-              导入 .js 脚本
-            </Button>
-          </div>
-        </div>
-
-        {communityScripts.length === 0 ? (
-          <p className="settings-inline-well mt-3 rounded-xl px-3.5 py-3 text-xs text-neutral-500">
-            尚未导入社区脚本。点击「导入 .js 脚本」即可在隔离的 QuickJS-WASM 沙箱中加载（MusicFree 音源默认在「一起听」限流 320kbps）。
-          </p>
-        ) : (
-          <div className="mt-3 space-y-2.5">
-            {communityScripts.map((script) => {
-              const hostInputValue =
-                hostDrafts[script.id] ?? script.allowedHosts.join(", ");
-              const busy = busyPluginId === script.id;
-              return (
-                <div key={script.id} className="settings-inline-well rounded-2xl p-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-neutral-950">
-                          {script.name}
-                        </span>
-                        <span className="font-mono text-xs text-neutral-500">
-                          v{script.version}
-                        </span>
-                        <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700">
-                          {script.protocol === "lx" ? "LX 换源解析" : "MusicFree 独立音源"}
-                        </span>
-                      </div>
-                      <p className="font-mono text-[11px] text-neutral-500">
-                        {script.id}
-                        {script.sourceId ? ` → ${script.sourceId}` : ""}
-                      </p>
-                      {script.detectedHosts.length > 0 && (
-                        <p className="text-[11px] text-neutral-500">
-                          脚本内检测域名（需手动授权才会放行）：{script.detectedHosts.join(", ")}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={script.enabled}
-                      aria-label={`切换启用社区脚本 ${script.name}`}
-                      disabled={busy}
-                      onClick={() =>
-                        void runPluginAction(script.id, async () => {
-                          const res = await pluginsApi.setCommunityScriptEnabled(
-                            script.id,
-                            !script.enabled,
-                          );
-                          setCommunityScripts((prev) =>
-                            prev.map((item) => (item.id === script.id ? res.script : item)),
-                          );
-                        })
-                      }
-                      className={cn(
-                        "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:opacity-45",
-                        script.enabled ? "bg-neutral-950" : "bg-neutral-200",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "size-5 rounded-full bg-white shadow-sm transition",
-                          script.enabled && "translate-x-5",
-                        )}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <Input
-                      type="text"
-                      aria-label={`${script.name} 授权域名白名单`}
-                      placeholder="授权外网域名，逗号分隔（例如 api.example.com）"
-                      value={hostInputValue}
-                      onChange={(e) =>
-                        setHostDrafts((prev) => ({
-                          ...prev,
-                          [script.id]: e.target.value,
-                        }))
-                      }
-                      className="min-w-[14rem] flex-1"
-                    />
-                    <Button
-                      size="sm"
-                      variant="subtle"
-                      disabled={busy}
-                      onClick={() =>
-                        void runPluginAction(script.id, async () => {
-                          const hosts = hostInputValue
-                            .split(/[,\s]+/)
-                            .map((h) => h.trim())
-                            .filter(Boolean);
-                          const res = await pluginsApi.updateCommunityScriptHosts(
-                            script.id,
-                            hosts,
-                          );
-                          setCommunityScripts((prev) =>
-                            prev.map((item) => (item.id === script.id ? res.script : item)),
-                          );
-                          setNotice(`已更新 ${script.name} 的外网白名单`);
-                        })
-                      }
-                    >
-                      保存白名单
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      className="text-rose-600 hover:bg-rose-500/10"
-                      onClick={() =>
-                        void runPluginAction(script.id, async () => {
-                          await pluginsApi.removeCommunityScript(script.id);
-                          setCommunityScripts((prev) =>
-                            prev.filter((item) => item.id !== script.id),
-                          );
-                        })
-                      }
-                    >
-                      <Trash2 className="size-3.5" />
-                      删除
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {filteredThirdPartyAriaPlugins.map((plugin) => renderPackagePluginCard(plugin, false))}
+              {filteredCommunityScripts.map((script) => renderCommunityScriptCard(script))}
+            </div>
+          )}
         </div>
       )}
     </div>

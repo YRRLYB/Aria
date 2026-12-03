@@ -238,6 +238,29 @@ html.dark .aria-plugin-header-btn.is-viewing {
   background: var(--canvas-wash-hover);
 }
 
+.aria-plugin-card {
+  background: color-mix(in srgb, var(--canvas-surface-card) 82%, transparent);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.aria-plugin-card:hover {
+  background: var(--canvas-surface-card);
+  border-color: rgba(15, 23, 42, 0.11);
+}
+
+html.dark .aria-plugin-card,
+.dark .aria-plugin-card {
+  background: color-mix(in srgb, rgba(255, 255, 255, 0.045) 90%, transparent);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .aria-plugin-card:hover,
+.dark .aria-plugin-card:hover {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
 .aria-plugin-row-expandable:active {
   transform: scale(0.996);
 }

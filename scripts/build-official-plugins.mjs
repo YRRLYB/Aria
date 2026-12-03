@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -218,6 +218,13 @@ async function runCli() {
     buildAll || !pluginName ? Object.keys(OFFICIAL_PLUGIN_PACKAGES) : [pluginName];
 
   const privateKeyPem = keyPath ? await readFile(path.resolve(keyPath), "utf8") : undefined;
+  await mkdir(outDir, { recursive: true });
+  const existingEntries = await readdir(outDir).catch(() => []);
+  for (const existing of existingEntries) {
+    if (existing.endsWith(".ariaplugin")) {
+      await rm(path.join(outDir, existing), { force: true }).catch(() => undefined);
+    }
+  }
   const catalogEntries = [];
   for (const key of keys) {
     const entry = OFFICIAL_PLUGIN_PACKAGES[key];
@@ -229,7 +236,7 @@ async function runCli() {
     const manifest = JSON.parse(
       await readFile(path.join(REPO_ROOT, "packages", entry.dir, "aria-plugin.json"), "utf8"),
     );
-    const filename = `${manifest.id}.ariaplugin`;
+    const filename = `${manifest.id}.aria`;
     const outPath = path.join(outDir, filename);
     const result = await buildOfficialPluginZip(key, {
       privateKeyPem,

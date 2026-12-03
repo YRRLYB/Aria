@@ -51,6 +51,7 @@ export function SearchSurface({
   bilibiliTracks = [],
   youtubeTracks = [],
   privateCloudTracks = [],
+  pluginTracks = [],
   qqError = null,
   bilibiliError = null,
   youtubeError = null,
@@ -84,6 +85,7 @@ export function SearchSurface({
   bilibiliTracks?: Track[];
   youtubeTracks?: Track[];
   privateCloudTracks?: Track[];
+  pluginTracks?: Track[];
   qqError?: string | null;
   bilibiliError?: string | null;
   youtubeError?: string | null;
@@ -111,11 +113,26 @@ export function SearchSurface({
   onPickAlbum?: (album: ProviderAlbum) => void;
 }) {
   const tracks = useMemo(
-    () => mergeTracks([...localTracks, ...neteaseTracks, ...qqTracks, ...bilibiliTracks, ...youtubeTracks, ...privateCloudTracks]),
-    [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, privateCloudTracks],
+    () =>
+      mergeTracks([
+        ...localTracks,
+        ...neteaseTracks,
+        ...qqTracks,
+        ...bilibiliTracks,
+        ...youtubeTracks,
+        ...privateCloudTracks,
+        ...pluginTracks,
+      ]),
+    [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, privateCloudTracks, pluginTracks],
   );
   // 融合但不同时铺开：来源芯片切到单一源时，只显示该源的结果。
-  const [sourceFilter, setSourceFilter] = useState<"all" | SourceToggleOption | "bilibili" | "privateCloud">("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | SourceToggleOption | "bilibili" | "privateCloud" | "plugin">("all");
+  const hasPluginSources = useMemo(
+    () =>
+      pluginTracks.length > 0 ||
+      Boolean(availableSources && [...availableSources].some((id) => id.startsWith("plugin:"))),
+    [availableSources, pluginTracks.length],
+  );
   const filteredSourceChips = useMemo(
     () =>
       (
@@ -126,6 +143,7 @@ export function SearchSurface({
           ["bilibili", "B站", "bilibili"],
           ["youtube", "YouTube", "youtube"],
           ["privateCloud", "私有云", "subsonic"],
+          ["plugin", "第三方插件", "plugin:community"],
           ["local", "本地", "local"],
         ] as const
       ).filter(([value]) => {
@@ -133,9 +151,12 @@ export function SearchSurface({
         if (value === "privateCloud") {
           return availableSources.has("subsonic") || availableSources.has("webdav");
         }
+        if (value === "plugin") {
+          return hasPluginSources;
+        }
         return availableSources.has(value);
       }),
-    [availableSources],
+    [availableSources, hasPluginSources],
   );
   useEffect(() => {
     if (!filteredSourceChips.some(([value]) => value === sourceFilter)) {
@@ -148,7 +169,9 @@ export function SearchSurface({
         ? tracks
         : sourceFilter === "privateCloud"
           ? tracks.filter((track) => track.source === "subsonic" || track.source === "webdav")
-          : tracks.filter((track) => track.source === sourceFilter),
+          : sourceFilter === "plugin"
+            ? tracks.filter((track) => track.source.startsWith("plugin:"))
+            : tracks.filter((track) => track.source === sourceFilter),
     [tracks, sourceFilter],
   );
   // 本地没有分页；QQ 没有 total，只能按“是否满页”判断。切到“全部”时
@@ -189,6 +212,10 @@ export function SearchSurface({
   );
   const privateCloudQueue = useMemo(
     () => tracks.filter((track) => track.source === "subsonic" || track.source === "webdav"),
+    [tracks],
+  );
+  const pluginQueue = useMemo(
+    () => tracks.filter((track) => track.source.startsWith("plugin:")),
     [tracks],
   );
   const count =
@@ -311,7 +338,9 @@ export function SearchSurface({
                           ? youtubeQueue
                           : track.source === "subsonic" || track.source === "webdav"
                             ? privateCloudQueue
-                            : neteaseQueue
+                            : track.source.startsWith("plugin:")
+                              ? pluginQueue
+                              : neteaseQueue
                 }
                 onPickTrack={onPickTrack}
                 showMatchedLyric={mode === "lyrics"}

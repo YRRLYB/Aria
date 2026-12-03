@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { UiCatalogPlugin, UiCommunitySubscription } from "@/lib/pluginsApi";
-import { AccountPanel } from "./SettingsPanels";
+import type {
+  UiCatalogPlugin,
+  UiCommunityShowcasePlugin,
+  UiCommunitySubscription,
+} from "@/lib/pluginsApi";
+import { defaultKeyboardShortcuts } from "@/lib/keyboardShortcuts";
+import { AccountPanel, SettingsPanel } from "./SettingsPanels";
 import { LikedSurface } from "./CollectionSurfaces";
 import { PluginDomainGlyph, PluginStoreIcon } from "./PluginStoreIcon";
 import { PluginMarketplaceView } from "./PluginMarketplaceView";
@@ -111,34 +116,59 @@ const sampleSubs: UiCommunitySubscription[] = [
   },
 ];
 
+const sampleShowcase: UiCommunityShowcasePlugin[] = [
+  {
+    id: "itunes-preview",
+    name: "iTunes 全球试听",
+    version: "1.0.0",
+    author: "Aria Community",
+    protocol: "musicfree",
+    tagline: "Apple iTunes 公开曲库搜索 + 高清试听直连示例",
+    description: "基于 MusicFree 协议的 QuickJS 沙箱示例音源",
+    iconKey: "itunes",
+    tags: ["MusicFree 音源", "免登录即搜"],
+    detectedHosts: ["itunes.apple.com"],
+    filename: "itunes-preview.js",
+    code: "module.exports = { platform: 'iTunes 全球试听' };",
+    installed: false,
+    installedScriptId: null,
+    installedEnabled: false,
+  },
+];
+
 describe("PluginStoreIcon & PluginMarketplaceView", () => {
-  it("renders crisp modular store SVG and reuses official SourceLogos SVGs", () => {
+  it("renders crisp modular store SVG and reuses official SourceLogos SVGs + community icons", () => {
     const storeSvg = renderToStaticMarkup(<PluginStoreIcon className="size-4" />);
     expect(storeSvg).toContain("<svg");
     expect(storeSvg).toContain("<rect");
 
-    // Official brand marks from SourceLogos
+    // Official brand marks from SourceLogos + community icons
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="netease" />)).toContain("#E60026");
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="qq" />)).toContain("#0DAF52");
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="bilibili" />)).toContain("#00AEEC");
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="youtube" />)).toContain("#FF0033");
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="lrclib" />)).toContain("#5B5CE6");
     expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="lastfm" />)).toContain("#D51007");
+    expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="itunes" />)).toContain("#FA233B");
+    expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="radio" />)).toContain("#0EA5E9");
+    expect(renderToStaticMarkup(<PluginDomainGlyph iconKey="lx" />)).toContain("#7C3AED");
   });
 
-  it("renders borderless marketplace UI (no aria-page-shell box) with accurate status pills", () => {
+  it("renders unified Plugin Center UI with discover, third-party showcase, installed, and docs tabs", () => {
     const discoverHtml = renderToStaticMarkup(
       <PluginMarketplaceView
         initialCatalog={sampleCatalog}
         initialSubscriptions={sampleSubs}
+        initialShowcase={sampleShowcase}
         initialPureCoreMode={false}
       />,
     );
     expect(discoverHtml).not.toContain("aria-page-shell");
-    expect(discoverHtml).toContain("插件商城");
-    expect(discoverHtml).toContain("发现");
+    expect(discoverHtml).toContain("插件中心");
+    expect(discoverHtml).toContain("官方商城");
+    expect(discoverHtml).toContain("第三方插件 (1)");
     expect(discoverHtml).toContain("已安装 (1)");
-    expect(discoverHtml).toContain("订阅源 (1)");
+    expect(discoverHtml).toContain("开发文档");
     expect(discoverHtml).toContain("1 项可更新");
     expect(discoverHtml).toContain(">更新<");
     expect(discoverHtml).toContain("已内置");
@@ -150,6 +180,7 @@ describe("PluginStoreIcon & PluginMarketplaceView", () => {
       <PluginMarketplaceView
         initialCatalog={sampleCatalog}
         initialSubscriptions={sampleSubs}
+        initialShowcase={sampleShowcase}
         initialPureCoreMode={true}
       />,
     );
@@ -160,18 +191,34 @@ describe("PluginStoreIcon & PluginMarketplaceView", () => {
         initialTab="community"
         initialCatalog={sampleCatalog}
         initialSubscriptions={sampleSubs}
+        initialShowcase={sampleShowcase}
       />,
     );
+    expect(communityHtml).toContain("第三方示例扩展");
+    expect(communityHtml).toContain("iTunes 全球试听");
+    expect(communityHtml).toContain("itunes.apple.com");
+    expect(communityHtml).toContain("查看源码");
     expect(communityHtml).toContain("第三方社区订阅源");
     expect(communityHtml).toContain("公开订阅清单 (2)");
+
+    const docsHtml = renderToStaticMarkup(
+      <PluginMarketplaceView
+        initialTab="docs"
+        initialCatalog={sampleCatalog}
+        initialSubscriptions={sampleSubs}
+        initialShowcase={sampleShowcase}
+      />,
+    );
+    expect(docsHtml).toContain("Aria 插件生态与适配规范");
+    expect(docsHtml).toContain("node scripts/pack-plugin.mjs");
   });
 
-  it("gates AccountPanel empty state and LikedSurface tabs by installed plugins", () => {
+  it("gates AccountPanel, LikedSurface, and decouples plugins tab from SettingsPanel", () => {
     const accountHtml = renderToStaticMarkup(
       <AccountPanel sourceAccounts={[]} onClose={() => {}} onOpenMarketplace={() => {}} />,
     );
     expect(accountHtml).toContain("尚未安装在线音源插件");
-    expect(accountHtml).toContain("前往插件商城");
+    expect(accountHtml).toContain("前往插件中心");
 
     const likedHtml = renderToStaticMarkup(
       <LikedSurface
@@ -192,5 +239,50 @@ describe("PluginStoreIcon & PluginMarketplaceView", () => {
     expect(likedHtml).not.toContain("我喜欢来源");
     expect(likedHtml).not.toContain("网易云我喜欢");
     expect(likedHtml).not.toContain("QQ 音乐");
+
+    const settingsHtml = renderToStaticMarkup(
+      <SettingsPanel
+        backgroundEnabled={false}
+        onBackgroundEnabledChange={() => {}}
+        neteaseAccount={null}
+        libraryMeta={{ roots: [], updatedAt: null }}
+        libraryAutoScanEnabled={true}
+        libraryWatchState={null}
+        onAddLibraryFolder={() => {}}
+        onRemoveLibraryRoot={() => {}}
+        onToggleLibraryAutoScan={() => {}}
+        trackCount={0}
+        likedCount={0}
+        lyricProgress={0}
+        volume={80}
+        onVolumeChange={() => {}}
+        audioOutputDevices={[]}
+        selectedSinkId="default"
+        onSelectedSinkIdChange={() => {}}
+        hifiEnabled={true}
+        onHifiEnabledChange={() => {}}
+        masterQualityEnabled={false}
+        onMasterQualityEnabledChange={() => {}}
+        gaplessEnabled={true}
+        onGaplessEnabledChange={() => {}}
+        normalizationEnabled={false}
+        onNormalizationEnabledChange={() => {}}
+        normalizationError={null}
+        nativeAudioSupported={false}
+        nativeAudioState={null}
+        audioOutputMode="system"
+        onAudioOutputModeChange={() => {}}
+        exclusiveMode={false}
+        keyboardShortcuts={defaultKeyboardShortcuts}
+        onKeyboardShortcutsChange={() => {}}
+        theme="light"
+        onThemeChange={() => {}}
+        installedSources={new Set()}
+        onClose={() => {}}
+      />,
+    );
+    expect(settingsHtml).toContain("播放源与账号");
+    expect(settingsHtml).not.toContain("safe-plugin-center-embedded");
+    expect(settingsHtml).not.toContain(">插件中心<");
   });
 });

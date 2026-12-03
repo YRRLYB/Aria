@@ -230,7 +230,7 @@ function isRegisteredSource(id: string): id is SourceId {
 
 /**
  * Replaces a built-in source implementation with an Ed25519-verified official
- * `.ariaplugin` worker at runtime (also enables that source in Pure Core mode).
+ * `.aria` worker at runtime (also enables that source in Pure Core mode).
  */
 export function registerOfficialSourceOverride(
   sourceId: BuiltinSourceId,

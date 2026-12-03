@@ -7,7 +7,7 @@
 
 > **v1.3 核心设计原则**：
 > 1. **算清真实账本**：核心价值严格锚定在**平台接口风控分钟级热修**与**纯净版剥离灰色平台依赖**，不盲目追求“大而全生态”或“大幅缩小安装包（大头在 Electron 与 mpv）”。
-> 2. **不造私有格式**：官方插件采用标准 ZIP（`.ariaplugin` 仅作后缀标识与防误解压），社区脚本直接兼容单文件 `.js`（清晰区分 **LX 换源取流** 与 **MusicFree 独立音源**）。
+> 2. **不造私有格式**：插件包采用标准 ZIP（已将标准后缀由早期 `.ariaplugin` 精简为 `.aria`，详细适配指南见 [plugin-ecosystem-guide.md](plugin-ecosystem-guide.md)），社区脚本直接兼容单文件 `.js`（清晰区分 **LX 换源取流** 与 **MusicFree 独立音源**）。
 > 3. **双轨轻量化隔离与诚实安全边界**：官方可信源走 **`worker_threads` + Ed25519 强验签**，第三方社区脚本走真正零权限的 **`QuickJS-WASM` 能力沙箱**。
 > 4. **先验证再开工**：通过 Phase 0 极简 POC 提前验证 `NeteaseCloudMusicApi` 打包、Worker 冷启动耗时与 QuickJS 垫片后再进入正式开发。
 

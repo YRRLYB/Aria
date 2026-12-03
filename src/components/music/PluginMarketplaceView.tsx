@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Code2,
+  Copy,
+  Globe,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,6 +23,7 @@ import {
   type UiCatalogCategory,
   type UiCatalogPlugin,
   type UiCommunityScriptPreview,
+  type UiCommunityShowcasePlugin,
   type UiCommunitySubscription,
   type UiSubscriptionPluginItem,
 } from "@/lib/pluginsApi";
@@ -24,7 +31,7 @@ import { cn } from "@/lib/utils";
 import { PluginCenterPanel } from "./PluginCenterPanel";
 import { PluginDomainGlyph } from "./PluginStoreIcon";
 
-export type MarketplaceTab = "discover" | "installed" | "community";
+export type MarketplaceTab = "discover" | "installed" | "community" | "docs";
 
 export type PluginMarketplaceViewProps = {
   onBack?: () => void;
@@ -32,6 +39,7 @@ export type PluginMarketplaceViewProps = {
   initialTab?: MarketplaceTab;
   initialCatalog?: UiCatalogPlugin[];
   initialSubscriptions?: UiCommunitySubscription[];
+  initialShowcase?: UiCommunityShowcasePlugin[];
   initialPureCoreMode?: boolean;
 };
 
@@ -55,6 +63,7 @@ export function PluginMarketplaceView({
   initialTab = "discover",
   initialCatalog,
   initialSubscriptions,
+  initialShowcase,
   initialPureCoreMode = false,
 }: PluginMarketplaceViewProps) {
   const [activeTab, setActiveTab] = useState<MarketplaceTab>(initialTab);
@@ -75,6 +84,18 @@ export function PluginMarketplaceView({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [communityCount, setCommunityCount] = useState(0);
+
+  // Third-party showcase & subscriptions state
+  const [showcase, setShowcase] = useState<UiCommunityShowcasePlugin[]>(initialShowcase ?? []);
+  const [loadingShowcase, setLoadingShowcase] = useState(false);
+  const [expandedShowcaseSourceId, setExpandedShowcaseSourceId] = useState<string | null>(null);
+  const [pendingShowcaseConfirm, setPendingShowcaseConfirm] = useState<{
+    item: UiCommunityShowcasePlugin;
+    hostsInput: string;
+  } | null>(null);
+  const [docSection, setDocSection] = useState<"native" | "musicfree" | "lx" | "feed">("native");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Community subscription state
   const [subscriptions, setSubscriptions] = useState<UiCommunitySubscription[]>(
@@ -138,6 +159,22 @@ export function PluginMarketplaceView({
     }
   }, []);
 
+  const loadShowcase = useCallback(async () => {
+    setLoadingShowcase(true);
+    try {
+      const [showcaseRes, scriptsRes] = await Promise.all([
+        pluginsApi.listCommunityShowcase(),
+        pluginsApi.listCommunityScripts().catch(() => ({ scripts: [] })),
+      ]);
+      setShowcase(showcaseRes.plugins);
+      setCommunityCount(scriptsRes.scripts.length);
+    } catch {
+      // Non-fatal if showcase fails transiently.
+    } finally {
+      setLoadingShowcase(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (initialCatalog === undefined) {
       void loadCatalog(false);
@@ -151,14 +188,20 @@ export function PluginMarketplaceView({
   }, [initialSubscriptions, loadSubscriptions]);
 
   useEffect(() => {
+    if (initialShowcase === undefined) {
+      void loadShowcase();
+    }
+  }, [initialShowcase, loadShowcase, refreshTick]);
+
+  useEffect(() => {
     if (selectedSubId && activeTab === "community") {
       void loadSubscriptionPlugins(selectedSubId, false);
     }
   }, [selectedSubId, activeTab, loadSubscriptionPlugins]);
 
   const installedCount = useMemo(
-    () => catalog.filter((p) => Boolean(p.installedVersion)).length,
-    [catalog],
+    () => catalog.filter((p) => Boolean(p.installedVersion)).length + communityCount,
+    [catalog, communityCount],
   );
   const updateCount = useMemo(
     () => catalog.filter((p) => p.hasUpdate).length,
@@ -301,9 +344,44 @@ export function PluginMarketplaceView({
     }
   }
 
+  async function handleConfirmShowcaseInstall() {
+    if (!pendingShowcaseConfirm) return;
+    const { item, hostsInput } = pendingShowcaseConfirm;
+    setInstallingId(item.id);
+    setBannerError(null);
+    setBannerNotice(null);
+    try {
+      const allowedHosts = hostsInput
+        .split(/[,\s]+/)
+        .map((h) => h.trim())
+        .filter(Boolean);
+      const res = await pluginsApi.installCommunityShowcase(item.id, { allowedHosts });
+      setPendingShowcaseConfirm(null);
+      setBannerNotice(`已安装第三方示例「${res.script.name}」，可前往搜索试听并在「已安装」管理`);
+      setRefreshTick((t) => t + 1);
+      await loadShowcase();
+      window.dispatchEvent(new Event("aria-sources-changed"));
+      onPluginsChanged?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : `安装「${item.name}」失败`);
+    } finally {
+      setInstallingId(null);
+    }
+  }
+
+  function handleCopySnippet(key: string, text: string) {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+      });
+    }
+  }
+
   function handleSubPluginsChanged() {
     setRefreshTick((t) => t + 1);
     void loadCatalog(false);
+    void loadShowcase();
     window.dispatchEvent(new Event("aria-sources-changed"));
     onPluginsChanged?.();
   }
@@ -449,7 +527,7 @@ export function PluginMarketplaceView({
           <div>
             <div className="flex items-baseline gap-2.5">
               <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                插件商城
+                插件中心
               </h1>
               {updateCount > 0 ? (
                 <span className="text-xs font-medium text-[var(--aria-accent)]">
@@ -467,8 +545,8 @@ export function PluginMarketplaceView({
         <div className="flex items-center gap-2">
           <div
             role="tablist"
-            aria-label="插件商城分区"
-            className="settings-segment inline-flex items-center gap-0.5 rounded-full p-1"
+            aria-label="插件中心分区"
+            className="settings-segment inline-flex flex-wrap items-center gap-0.5 rounded-full p-1"
           >
             <button
               type="button"
@@ -482,7 +560,21 @@ export function PluginMarketplaceView({
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
             >
-              发现
+              官方商城
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "community"}
+              onClick={() => setActiveTab("community")}
+              className={cn(
+                "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
+                activeTab === "community"
+                  ? "is-active"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              第三方插件{showcase.length > 0 ? ` (${showcase.length})` : ""}
             </button>
             <button
               type="button"
@@ -501,34 +593,35 @@ export function PluginMarketplaceView({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === "community"}
-              onClick={() => setActiveTab("community")}
+              aria-selected={activeTab === "docs"}
+              onClick={() => setActiveTab("docs")}
               className={cn(
                 "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
-                activeTab === "community"
+                activeTab === "docs"
                   ? "is-active"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
             >
-              订阅源{subscriptions.length > 0 ? ` (${subscriptions.length})` : ""}
+              开发文档
             </button>
           </div>
 
           <Button
             variant="ghost"
             size="icon"
-            aria-label="刷新插件商城"
-            title="刷新插件商城"
-            disabled={loadingCatalog}
+            aria-label="刷新插件中心"
+            title="刷新插件中心"
+            disabled={loadingCatalog || loadingShowcase}
             onClick={() => {
               void loadCatalog(true);
+              void loadShowcase();
               setRefreshTick((t) => t + 1);
               if (selectedSubId && activeTab === "community") {
                 void loadSubscriptionPlugins(selectedSubId, true);
               }
             }}
           >
-            <RefreshCw className={cn("size-4", loadingCatalog && "animate-spin")} />
+            <RefreshCw className={cn("size-4", (loadingCatalog || loadingShowcase) && "animate-spin")} />
           </Button>
         </div>
       </header>
@@ -634,8 +727,8 @@ export function PluginMarketplaceView({
               <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
               <Input
                 type="search"
-                aria-label="搜索插件商城"
-                placeholder="搜索扩展…"
+                aria-label="搜索插件中心"
+                placeholder="搜索官方扩展…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-8 rounded-full border-transparent bg-[var(--canvas-wash)] pl-8 text-xs"
@@ -674,23 +767,221 @@ export function PluginMarketplaceView({
       {activeTab === "installed" && (
         <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
           <PluginCenterPanel
-            section="official"
+            section="all"
             refreshTrigger={refreshTick}
             onPluginsChanged={handleSubPluginsChanged}
           />
         </div>
       )}
 
-      {/* TAB 3: SUBSCRIPTIONS */}
+      {/* TAB 3: THIRD-PARTY PLUGINS & SUBSCRIPTIONS */}
       {activeTab === "community" && (
         <div className="space-y-6 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
-          <div className="space-y-4">
+          {/* Section A: Working Third-Party Example Showcase */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  第三方示例扩展（零信任沙箱即点体验）
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  官方维护的可运行开源示例脚本，可直接一键安装并在顶部搜索框搜歌试听，或展开查看源码作为适配参考。
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="subtle"
+                onClick={() => setActiveTab("docs")}
+              >
+                <BookOpen className="size-3.5" />
+                开发与适配指南
+              </Button>
+            </div>
+
+            {pendingShowcaseConfirm && (
+              <div
+                role="alertdialog"
+                aria-label="第三方示例域名授权确认"
+                className="rounded-2xl bg-[var(--canvas-wash-strong)] p-4 text-xs"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
+                      授权并安装第三方扩展：{pendingShowcaseConfirm.item.name}
+                    </p>
+                    <p className="mt-0.5 text-[var(--text-secondary)]">
+                      协议：{pendingShowcaseConfirm.item.protocol === "lx" ? "LX 换源解析" : "MusicFree 独立音源"} · v{pendingShowcaseConfirm.item.version} · QuickJS-WASM 沙箱隔离
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPendingShowcaseConfirm(null)}
+                  >
+                    取消
+                  </Button>
+                </div>
+                <div className="mt-3 space-y-2">
+                  <label className="block text-[11px] text-[var(--text-secondary)]">
+                    仅放行以下外网域名（自动阻断内网/本机 SSRF）：
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      type="text"
+                      aria-label="确认授权示例域名"
+                      value={pendingShowcaseConfirm.hostsInput}
+                      onChange={(e) =>
+                        setPendingShowcaseConfirm((prev) =>
+                          prev ? { ...prev, hostsInput: e.target.value } : null,
+                        )
+                      }
+                      className="min-w-[16rem] flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      disabled={installingId === pendingShowcaseConfirm.item.id}
+                      onClick={() => void handleConfirmShowcaseInstall()}
+                    >
+                      确认授权并安装
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {showcase.map((item) => {
+                const isBusy = installingId === item.id;
+                const sourceOpen = expandedShowcaseSourceId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="aria-plugin-card flex flex-col justify-between rounded-2xl p-4"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <PluginDomainGlyph iconKey={item.iconKey} className="size-10 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                                {item.name}
+                              </span>
+                              <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                                v{item.version}
+                              </span>
+                              <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                                第三方源 · {item.protocol === "lx" ? "LX 换源" : "MusicFree 音源"}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
+                              {item.tagline}
+                            </p>
+                          </div>
+                        </div>
+
+                        {item.installed ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("installed")}
+                            className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
+                          >
+                            已安装
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setPendingShowcaseConfirm({
+                                item,
+                                hostsInput: item.detectedHosts.join(", "),
+                              })
+                            }
+                            className="h-8 shrink-0 rounded-full bg-black/[0.07] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-black/[0.12] active:scale-[0.97] dark:bg-white/[0.11] dark:hover:bg-white/[0.18]"
+                          >
+                            {isBusy ? "安装中…" : "获取"}
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="mt-2.5 line-clamp-2 text-xs leading-5 text-[var(--text-secondary)]">
+                        {item.description}
+                      </p>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {item.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-md bg-black/[0.045] px-2 py-0.5 text-[var(--text-secondary)] dark:bg-white/[0.08]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                        {item.detectedHosts.map((host) => (
+                          <span
+                            key={host}
+                            className="rounded-md bg-black/[0.045] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] dark:bg-white/[0.08]"
+                          >
+                            <Globe className="mr-1 inline size-2.5" />
+                            {host}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 border-t border-black/[0.055] pt-2.5 dark:border-white/[0.08]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                          {item.filename} · by {item.author}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setExpandedShowcaseSourceId((prev) => (prev === item.id ? null : item.id))
+                          }
+                        >
+                          <Code2 className="size-3.5" />
+                          {sourceOpen ? "收起源码" : "查看源码"}
+                        </Button>
+                      </div>
+                      {sourceOpen && (
+                        <div className="mt-2.5 space-y-2">
+                          <div className="flex justify-end">
+                            <Button
+                              size="sm"
+                              variant="subtle"
+                              onClick={() => handleCopySnippet(item.id, item.code)}
+                            >
+                              {copiedKey === item.id ? (
+                                <Check className="size-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="size-3.5" />
+                              )}
+                              {copiedKey === item.id ? "已复制" : "复制代码"}
+                            </Button>
+                          </div>
+                          <pre className="max-h-64 overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">
+                            {item.code}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section B: Subscriptions */}
+          <div className="space-y-4 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                 第三方社区订阅源
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Aria 默认不内置、不推荐任何第三方源；支持添加标准 JSON 订阅链接（兼容 MusicFree / Aria 清单），脚本将运行于隔离沙箱并拦截内网 SSRF。
+                支持添加标准 JSON 订阅链接（兼容 MusicFree / Aria 清单），脚本将运行于 QuickJS-WASM 隔离沙箱并拦截内网 SSRF。
               </p>
             </div>
 
@@ -875,6 +1166,244 @@ export function PluginMarketplaceView({
               onPluginsChanged={handleSubPluginsChanged}
             />
           </div>
+        </div>
+      )}
+      {/* TAB 4: ECOSYSTEM & ADAPTER DOCS */}
+      {activeTab === "docs" && (
+        <div className="space-y-5 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                Aria 插件生态与适配规范
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+                支持原生 `.aria` 独立包（独立 Worker 线程）、MusicFree 独立音源（`.js`）与 LX 换源解析（`.js`），完整文档见仓库 `docs/plugin-ecosystem-guide.md`。
+              </p>
+            </div>
+            <div className="settings-segment inline-flex flex-wrap items-center gap-0.5 rounded-full p-1">
+              {(
+                [
+                  ["native", "Aria 原生 .aria"],
+                  ["musicfree", "MusicFree 音源"],
+                  ["lx", "LX 换源解析"],
+                  ["feed", "订阅源 JSON"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setDocSection(id)}
+                  className={cn(
+                    "settings-segment-item rounded-full px-3 py-1 text-xs font-medium transition",
+                    docSection === id
+                      ? "is-active"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {docSection === "native" && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="aria-plugin-card space-y-2.5 rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    1. `aria-plugin.json` 清单规范
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() =>
+                      handleCopySnippet(
+                        "doc-manifest",
+                        `{
+  "schemaVersion": 1,
+  "id": "community.source.demo",
+  "name": "示例第三方音源",
+  "version": "1.0.0",
+  "engines": { "aria": ">=0.9.2 <2.0.0" },
+  "runtime": "official-worker",
+  "domains": ["source", "lyrics"],
+  "entry": "dist/index.mjs",
+  "sourceMeta": { "sourceId": "demo", "shortLabel": "Demo" },
+  "traits": ["source.core", "media.lyrics"],
+  "permissions": {
+    "network": ["api.example.com"],
+    "secrets": false,
+    "storageQuotaMb": 16,
+    "playbackEvents": false,
+    "webviewLogin": false
+  }
+}`,
+                      )
+                    }
+                  >
+                    {copiedKey === "doc-manifest" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedKey === "doc-manifest" ? "已复制" : "复制"}
+                  </Button>
+                </div>
+                <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                  `.aria` 是标准 ZIP 包，根目录包含 `aria-plugin.json` 与编译后的 ES Module `dist/index.mjs`；非 `aria.*` ID 将自动标识为第三方插件包，支持 `configSchema` 动态设置表单与 `SIGNATURE.ed25519` 校验。
+                </p>
+                <pre className="overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">{`{
+  "schemaVersion": 1,
+  "id": "community.source.demo",
+  "name": "示例第三方音源",
+  "version": "1.0.0",
+  "engines": { "aria": ">=0.9.2 <2.0.0" },
+  "runtime": "official-worker",
+  "domains": ["source", "lyrics"],
+  "entry": "dist/index.mjs",
+  "sourceMeta": { "sourceId": "demo", "shortLabel": "Demo" },
+  "permissions": { "network": ["api.example.com"] }
+}`}</pre>
+              </div>
+
+              <div className="aria-plugin-card space-y-2.5 rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    2. 插件入口与打包命令
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() =>
+                      handleCopySnippet(
+                        "doc-pack",
+                        `import { defineAriaPlugin } from "./packages/plugin-sdk";
+
+export default defineAriaPlugin(async (ctx) => ({
+  lyricsProvider: {
+    async search(meta) { return []; },
+    async fetch(id) { return []; },
+  },
+}));
+
+// 打包成 .aria 安装包（支持拖入「插件中心」或分发）
+// node scripts/pack-plugin.mjs ./my-plugin --out ./my-plugin.aria`,
+                      )
+                    }
+                  >
+                    {copiedKey === "doc-pack" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedKey === "doc-pack" ? "已复制" : "复制"}
+                  </Button>
+                </div>
+                <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                  SDK 导出 `defineAriaPlugin(ctx)`，注入受网络白名单约束的 `ctx.http.fetch`、AES-256 加密 `ctx.secrets`、`ctx.storage` 及 `onPlaybackEvent` 总线；禁止 `.node` 原生二进制。
+                </p>
+                <div className="rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">
+                  <p className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                    <Terminal className="size-3.5" /> 打包与签名 CLI
+                  </p>
+                  <p className="mt-1">node scripts/pack-plugin.mjs ./my-plugin --out ./demo.aria</p>
+                  <p className="mt-1">node scripts/pack-plugin.mjs ./my-plugin --key ./dev.key.pem</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {docSection === "musicfree" && (
+            <div className="aria-plugin-card space-y-3 rounded-2xl p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  MusicFree 独立音源适配规范（`.js`）
+                </span>
+                <span className="rounded-full bg-violet-500/12 px-2.5 py-0.5 text-[11px] text-violet-700 dark:text-violet-300">
+                  QuickJS-WASM 32MB / 10s 隔离沙箱
+                </span>
+              </div>
+              <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                导出 CommonJS `module.exports = &#123; platform, version, search, getMediaSource, getLyric &#125;`，自动挂载为独立音源（`plugin:mf-...`），用户搜索时实时并行参与检索并在「第三方插件」筛选芯片下展示。沙箱内置 `axios`、`crypto`/`crypto-js`、`Buffer`、`atob`/`btoa`，禁用磁盘和 Node/系统模块，且仅放行用户显式批准的外网域名。
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 text-xs md:grid-cols-3">
+                <div className="rounded-xl bg-black/[0.04] p-3 dark:bg-white/[0.05]">
+                  <p className="font-semibold text-[var(--text-primary)]">search(query, page, "music")</p>
+                  <p className="mt-1 text-[var(--text-secondary)]">返回 `&#123; isEnd, data: [&#123; id, title, artist, album, artwork, duration &#125;] &#125;`（秒）。</p>
+                </div>
+                <div className="rounded-xl bg-black/[0.04] p-3 dark:bg-white/[0.05]">
+                  <p className="font-semibold text-[var(--text-primary)]">getMediaSource(item, quality)</p>
+                  <p className="mt-1 text-[var(--text-secondary)]">`quality` 为 `"low" | "high" | "super"`，返回 `&#123; url, headers?, mimeType? &#125;`。</p>
+                </div>
+                <div className="rounded-xl bg-black/[0.04] p-3 dark:bg-white/[0.05]">
+                  <p className="font-semibold text-[var(--text-primary)]">getLyric(item) [可选]</p>
+                  <p className="mt-1 text-[var(--text-secondary)]">返回 `&#123; rawLrc: "[00:12.30]..." &#125;`，自动解析为 Aria 时间轴歌词。</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {docSection === "lx" && (
+            <div className="aria-plugin-card space-y-3 rounded-2xl p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  LX Music（洛雪）换源解析规范（`.js`）
+                </span>
+                <span className="rounded-full bg-amber-500/12 px-2.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  换源取流 · 客户端不暴露真实上游 URL
+                </span>
+              </div>
+              <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                兼容洛雪脚本头注释（`@name` / `@description` / `@version` / `@author`）与 `globalThis.lx.on(lx.EVENT_NAMES.request, handler)`。Aria 仅提取服务端签名播放流并通过短效一次性代理 Token（`/api/plugins/resolved-stream/:token`）中转音频字节，避免上游密钥和隐私头泄漏给渲染层或一起听房间。
+              </p>
+              <pre className="overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">{`lx.on(lx.EVENT_NAMES.request, async ({ source, action, info }) => {
+  // action === "musicUrl", info.type ∈ ["128k", "320k", "flac", "flac24bit"]
+  // info.musicInfo 包含 name / singer / albumName / songmid
+  return "https://cdn.example.com/audio.flac";
+});`}</pre>
+            </div>
+          )}
+
+          {docSection === "feed" && (
+            <div className="aria-plugin-card space-y-3 rounded-2xl p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  社区订阅源 JSON 规范
+                </span>
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  onClick={() =>
+                    handleCopySnippet(
+                      "doc-feed",
+                      `{
+  "name": "我的开源音源清单",
+  "plugins": [
+    {
+      "name": "iTunes 全球试听",
+      "version": "1.0.0",
+      "author": "Community",
+      "protocol": "musicfree",
+      "description": "Apple iTunes 公开接口试听源",
+      "url": "https://raw.githubusercontent.com/your-org/aria-plugins/main/itunes-preview.js"
+    }
+  ]
+}`,
+                    )
+                  }
+                >
+                  {copiedKey === "doc-feed" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                  {copiedKey === "doc-feed" ? "已复制" : "复制"}
+                </Button>
+              </div>
+              <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                将清单 JSON 托管到 HTTPS（如 GitHub Releases / Cloudflare R2 / Gist），用户在「第三方插件 → 第三方社区订阅源」粘贴订阅 URL 即可预览每个脚本的协议和所需外网域名，按需逐项授权安装。
+              </p>
+              <pre className="overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">{`{
+  "name": "我的开源音源清单",
+  "plugins": [
+    {
+      "name": "iTunes 全球试听",
+      "version": "1.0.0",
+      "protocol": "musicfree",
+      "url": "https://example.com/plugins/itunes-preview.js"
+    }
+  ]
+}`}</pre>
+            </div>
+          )}
         </div>
       )}
     </div>

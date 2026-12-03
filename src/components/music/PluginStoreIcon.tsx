@@ -98,8 +98,67 @@ export function PluginDomainGlyph({
       </svg>
     );
   }
+  if (iconKey === "itunes") {
+    return (
+      <svg viewBox="0 0 24 24" className={sizeCls} aria-hidden="true">
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#FA233B" />
+        <path
+          d="M15.6 7.1v7.45a2.15 2.15 0 1 1-1.5-2.05V9.35l-4.6 1.05v4.95a2.15 2.15 0 1 1-1.5-2.05V8.65c0-.46.32-.86.77-.96l5.85-1.34c.54-.12.98.28.98.75Z"
+          fill="#fff"
+        />
+      </svg>
+    );
+  }
+  if (iconKey === "radio") {
+    return (
+      <svg viewBox="0 0 24 24" className={sizeCls} aria-hidden="true">
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#0EA5E9" />
+        <circle cx="12" cy="12.5" r="1.75" fill="#fff" />
+        <path
+          d="M8.8 15.7a4.5 4.5 0 0 1 0-6.4M15.2 9.3a4.5 4.5 0 0 1 0 6.4M6.4 18.1a7.9 7.9 0 0 1 0-11.2M17.6 6.9a7.9 7.9 0 0 1 0 11.2"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (iconKey === "lx") {
+    return (
+      <svg viewBox="0 0 24 24" className={sizeCls} aria-hidden="true">
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#7C3AED" />
+        <path
+          d="M7.2 8.2v7.6h3.4M13.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.85"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
   if (iconKey === "community") {
     return <PluginSourceLogo className={sizeCls} />;
   }
   return <PluginSourceLogo className={sizeCls} />;
+}
+
+export function resolveInstalledPluginIconKey(
+  idOrName: string,
+  opts?: { sourceId?: string | null; protocol?: "lx" | "musicfree" | null },
+): UiCatalogIconKey | "community" {
+  const key = idOrName.toLowerCase();
+  const src = (opts?.sourceId ?? "").toLowerCase();
+  if (key.includes("netease") || src === "netease") return "netease";
+  if (key.includes("qq") || src === "qq") return "qq";
+  if (key.includes("bilibili") || src === "bilibili") return "bilibili";
+  if (key.includes("youtube") || src === "youtube") return "youtube";
+  if (key.includes("lrclib")) return "lrclib";
+  if (key.includes("lastfm")) return "lastfm";
+  if (key.includes("itunes")) return "itunes";
+  if (key.includes("radio")) return "radio";
+  if (opts?.protocol === "lx" || key.includes("lx")) return "lx";
+  return "community";
 }

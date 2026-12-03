@@ -97,7 +97,7 @@ async function collectPluginFiles(rootDir) {
       if (!entry.isFile()) continue;
       if (relPosix === SIGNATURE_FILENAME) continue;
       if (relPosix.toLowerCase().endsWith(".node")) {
-        throw new Error(`Native .node binary is forbidden inside .ariaplugin: ${relPosix}`);
+        throw new Error(`Native .node binary is forbidden inside .aria: ${relPosix}`);
       }
       const content = await readFile(fullPath);
       files[relPosix] = content;
@@ -146,7 +146,7 @@ async function main() {
     console.log(
       [
         "Usage:",
-        "  node scripts/pack-plugin.mjs <pluginDir> [--key <private.pem>] [--out <out.ariaplugin>]",
+        "  node scripts/pack-plugin.mjs <pluginDir> [--key <private.pem>] [--out <out.aria>]",
         "  node scripts/pack-plugin.mjs --generate-dev-key <prefix>",
       ].join("\n"),
     );
@@ -182,7 +182,7 @@ async function main() {
   }
 
   const zipBuf = createZipBuffer(files);
-  const outPath = path.resolve(args.outPath || `${manifest.id}-${manifest.version}.ariaplugin`);
+  const outPath = path.resolve(args.outPath || `${manifest.id}-${manifest.version}.aria`);
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, zipBuf);
   console.log(

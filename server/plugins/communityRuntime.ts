@@ -25,6 +25,8 @@ function loadQuickJS(): Promise<QuickJSWASMModule> {
 
 export type CommunityScriptProtocol = "lx" | "musicfree";
 
+export type CommunityScriptOrigin = "local" | "subscription" | "example";
+
 export type CommunityScriptRecord = {
   id: string;
   name: string;
@@ -32,6 +34,7 @@ export type CommunityScriptRecord = {
   description: string;
   author: string;
   protocol: CommunityScriptProtocol;
+  origin?: CommunityScriptOrigin;
   sourceId: SourceId | null;
   enabled: boolean;
   allowedHosts: string[];
@@ -57,6 +60,7 @@ const CommunityRegistrySchema = z.object({
       description: z.string(),
       author: z.string(),
       protocol: z.enum(["lx", "musicfree"]),
+      origin: z.enum(["local", "subscription", "example"]).optional(),
       sourceId: z.string().nullable(),
       enabled: z.boolean(),
       allowedHosts: z.array(z.string()),
@@ -578,7 +582,9 @@ export async function runInCommunitySandbox<T = unknown>(
 
     const wrappedCode = `
 ${COMMUNITY_SANDBOX_PRELUDE}
+;(function(module, exports, require) {
 ${scriptCode}
+})(module, exports, require);
 globalThis.__ariaDone = undefined;
 Promise.resolve()
   .then(() => (${invokeExpr}))
@@ -932,6 +938,7 @@ export class CommunityScriptManager {
     code: string;
     allowedHosts?: string[];
     protocol?: CommunityScriptProtocol;
+    origin?: CommunityScriptOrigin;
   }): Promise<CommunityScriptRecord> {
     return this.enqueue(async () => {
       await this.ensureInitialized();
@@ -955,6 +962,7 @@ export class CommunityScriptManager {
         description: info.description,
         author: info.author,
         protocol: info.protocol,
+        origin: input.origin ?? existing?.origin ?? "local",
         sourceId,
         enabled: existing ? existing.enabled : true,
         allowedHosts: (input.allowedHosts ?? existing?.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean),

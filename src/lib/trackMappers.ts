@@ -128,9 +128,13 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     coverUrl: track.coverUrl
       ? source === "subsonic" || source === "webdav"
         ? api.resolveUrl(track.coverUrl)
-        : source === "qq" || source === "bilibili" || source === "youtube" || source.startsWith("plugin:")
-          ? api.getSourceCoverUrl(source, track.coverUrl)
-          : api.getNeteaseCoverUrl(track.coverUrl)
+        : source.startsWith("plugin:")
+          ? track.coverUrl.startsWith("/")
+            ? api.resolveUrl(track.coverUrl)
+            : track.coverUrl
+          : source === "qq" || source === "bilibili" || source === "youtube"
+            ? api.getSourceCoverUrl(source, track.coverUrl)
+            : api.getNeteaseCoverUrl(track.coverUrl)
       : undefined,
     likedAt: track.likedAt ?? null,
     bpm: null,
