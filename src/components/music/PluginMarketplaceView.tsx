@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
-  ArrowUpRight,
   CheckCircle2,
-  Download,
-  Globe,
-  KeyRound,
+  ChevronDown,
   Plus,
-  Radio,
   RefreshCw,
   Search,
   ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,7 +22,7 @@ import {
 } from "@/lib/pluginsApi";
 import { cn } from "@/lib/utils";
 import { PluginCenterPanel } from "./PluginCenterPanel";
-import { PluginDomainGlyph, PluginStoreIcon } from "./PluginStoreIcon";
+import { PluginDomainGlyph } from "./PluginStoreIcon";
 
 export type MarketplaceTab = "discover" | "installed" | "community";
 
@@ -39,13 +32,14 @@ export type PluginMarketplaceViewProps = {
   initialTab?: MarketplaceTab;
   initialCatalog?: UiCatalogPlugin[];
   initialSubscriptions?: UiCommunitySubscription[];
+  initialPureCoreMode?: boolean;
 };
 
-const CATEGORY_TABS: Array<{ id: "all" | UiCatalogCategory; label: string }> = [
+const CATEGORY_FILTERS: Array<{ id: "all" | UiCatalogCategory; label: string }> = [
   { id: "all", label: "全部" },
-  { id: "source", label: "音源引擎" },
-  { id: "lyrics", label: "歌词服务" },
-  { id: "integration", label: "听歌与集成" },
+  { id: "source", label: "音源" },
+  { id: "lyrics", label: "歌词" },
+  { id: "integration", label: "集成" },
 ];
 
 function formatBytesLabel(bytes: number | null): string {
@@ -61,17 +55,16 @@ export function PluginMarketplaceView({
   initialTab = "discover",
   initialCatalog,
   initialSubscriptions,
+  initialPureCoreMode = false,
 }: PluginMarketplaceViewProps) {
   const [activeTab, setActiveTab] = useState<MarketplaceTab>(initialTab);
   const [catalog, setCatalog] = useState<UiCatalogPlugin[]>(initialCatalog ?? []);
-  const [catalogMeta, setCatalogMeta] = useState<{
-    updatedAt: string | null;
-    remoteError: string | null;
-  }>({ updatedAt: null, remoteError: null });
+  const [pureCoreMode, setPureCoreMode] = useState(initialPureCoreMode);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [loadingCatalog, setLoadingCatalog] = useState(initialCatalog === undefined);
   const [categoryFilter, setCategoryFilter] = useState<"all" | UiCatalogCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedDetailId, setSelectedDetailId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [pendingExpansion, setPendingExpansion] = useState<{
     pluginId: string;
@@ -106,9 +99,10 @@ export function PluginMarketplaceView({
     try {
       const res = await pluginsApi.getCatalog(forceRefresh);
       setCatalog(res.plugins);
-      setCatalogMeta({ updatedAt: res.updatedAt, remoteError: res.remoteError });
+      setPureCoreMode(Boolean(res.pureCoreMode));
+      setCatalogError(res.remoteError);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "无法获取插件商城目录");
+      setBannerError(err instanceof Error ? err.message : "无法读取插件目录");
     } finally {
       setLoadingCatalog(false);
     }
@@ -124,7 +118,7 @@ export function PluginMarketplaceView({
           : res.subscriptions[0]?.id ?? null,
       );
     } catch {
-      // Ignore transient errors on initial subscription load.
+      // Ignore transient errors on initial load.
     }
   }, []);
 
@@ -181,10 +175,17 @@ export function PluginMarketplaceView({
     });
   }, [catalog, categoryFilter, searchQuery]);
 
-  const detailItem = useMemo(
-    () => catalog.find((item) => item.id === selectedDetailId) ?? null,
-    [catalog, selectedDetailId],
-  );
+  const groupedSections = useMemo(() => {
+    if (categoryFilter !== "all" || searchQuery.trim()) {
+      return [{ key: "filtered", title: null as string | null, items: filteredCatalog }];
+    }
+    const sources = filteredCatalog.filter((item) => item.category === "source");
+    const extensions = filteredCatalog.filter((item) => item.category !== "source");
+    const sections: Array<{ key: string; title: string | null; items: UiCatalogPlugin[] }> = [];
+    if (sources.length) sections.push({ key: "sources", title: "音源", items: sources });
+    if (extensions.length) sections.push({ key: "extensions", title: "歌词与同步", items: extensions });
+    return sections;
+  }, [categoryFilter, filteredCatalog, searchQuery]);
 
   async function handleCatalogInstall(
     item: UiCatalogPlugin,
@@ -241,10 +242,10 @@ export function PluginMarketplaceView({
       setSelectedSubId(res.subscription.id);
       setSubPlugins(res.plugins);
       setBannerNotice(
-        `已订阅「${res.subscription.name}」，共发现 ${res.plugins.length} 个脚本`,
+        `已订阅「${res.subscription.name}」，共 ${res.plugins.length} 项脚本`,
       );
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : "添加社区订阅源失败");
+      setBannerError(err instanceof Error ? err.message : "添加订阅源失败");
     } finally {
       setLoadingSub(false);
     }
@@ -261,7 +262,7 @@ export function PluginMarketplaceView({
         hostsInput: preview.preview.detectedHosts.join(", "),
       });
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : `解析脚本「${item.name}」失败`);
+      setBannerError(err instanceof Error ? err.message : `读取「${item.name}」失败`);
     } finally {
       setInstallingId(null);
     }
@@ -285,7 +286,7 @@ export function PluginMarketplaceView({
         protocol: item.protocol ?? preview.preview.protocol,
       });
       setPendingScriptConfirm(null);
-      setBannerNotice(`已将社区脚本「${res.script.name}」安装至 QuickJS 沙箱`);
+      setBannerNotice(`已导入社区脚本「${res.script.name}」`);
       setRefreshTick((t) => t + 1);
       if (selectedSubId) {
         await loadSubscriptionPlugins(selectedSubId, false);
@@ -304,57 +305,167 @@ export function PluginMarketplaceView({
     onPluginsChanged?.();
   }
 
+  function renderPluginRow(item: UiCatalogPlugin) {
+    const isInstalled = Boolean(item.installedVersion);
+    const isBuiltinActive = !pureCoreMode && Boolean(item.builtinEquivalent) && !isInstalled;
+    const isBusy = installingId === item.id;
+    const isExpanded = expandedId === item.id;
+
+    return (
+      <div
+        key={item.id}
+        className="aria-plugin-row aria-plugin-row-expandable rounded-2xl px-4 py-3.5"
+      >
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            onClick={() => setExpandedId((prev) => (prev === item.id ? null : item.id))}
+            className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+          >
+            <PluginDomainGlyph iconKey={item.iconKey} className="size-10" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
+                  {item.name}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                  v{item.version}
+                </span>
+                {updateCount > 0 && item.hasUpdate ? (
+                  <span className="shrink-0 text-[11px] font-medium text-[var(--aria-accent)]">
+                    可更新
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
+                {item.tagline}
+              </p>
+            </div>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {item.hasUpdate ? (
+              <button
+                type="button"
+                disabled={isBusy || !item.canInstall}
+                onClick={() => void handleCatalogInstall(item)}
+                className="h-8 rounded-full bg-[var(--text-primary)] px-3.5 text-xs font-medium text-[var(--page)] transition hover:opacity-90 active:scale-[0.97] disabled:opacity-45"
+              >
+                {isBusy ? "更新中…" : "更新"}
+              </button>
+            ) : isInstalled ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab("installed")}
+                className="h-8 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 active:scale-[0.97] dark:text-emerald-300"
+              >
+                已安装
+              </button>
+            ) : isBuiltinActive ? (
+              <button
+                type="button"
+                onClick={() => setExpandedId((prev) => (prev === item.id ? null : item.id))}
+                className="inline-flex h-8 items-center gap-1 rounded-full bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-black/[0.09] hover:text-[var(--text-primary)] active:scale-[0.97] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
+              >
+                <span>已内置</span>
+                <ChevronDown
+                  className={cn(
+                    "size-3 transition-transform duration-150",
+                    isExpanded && "rotate-180",
+                  )}
+                />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isBusy || !item.canInstall}
+                onClick={() => void handleCatalogInstall(item)}
+                className="h-8 rounded-full bg-black/[0.07] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-black/[0.12] active:scale-[0.97] disabled:opacity-45 dark:bg-white/[0.11] dark:hover:bg-white/[0.18]"
+              >
+                {isBusy ? "安装中…" : item.canInstall ? "获取" : "不可用"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isExpanded && (
+          <div className="mt-3 space-y-2.5 border-t border-black/[0.06] pt-3 text-xs dark:border-white/[0.08]">
+            <p className="leading-5 text-[var(--text-secondary)]">{item.description}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+              <span className="min-w-0 truncate">
+                {item.changelog}
+                {item.sizeBytes ? ` · ${formatBytesLabel(item.sizeBytes)}` : ""}
+              </span>
+              {!isInstalled && item.canInstall && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleCatalogInstall(item)}
+                  className="shrink-0 rounded-full bg-black/[0.07] px-3 py-1 font-medium text-[var(--text-primary)] transition hover:bg-black/[0.12] active:scale-[0.97] disabled:opacity-45 dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
+                >
+                  {isBusy
+                    ? "安装中…"
+                    : isBuiltinActive
+                      ? "安装独立插件（热更新版）"
+                      : "立即安装"}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {item.permissions.network.map((host) => (
+                <span
+                  key={host}
+                  className="rounded-md bg-black/[0.05] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] dark:bg-white/[0.08]"
+                >
+                  {host}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="aria-page-shell mx-auto flex h-full min-h-0 w-full max-w-[1380px] flex-col overflow-y-auto px-2 pb-10 pt-1">
-      {/* Top Floating Bar */}
-      <div className="aria-page-header mb-5 flex flex-wrap items-center justify-between gap-3 pb-3">
-        <div className="flex items-center gap-3">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1060px] flex-col overflow-y-auto bg-transparent px-5 pb-28 pt-2 sm:px-8">
+      {/* Whisper-Quiet Single Header Row */}
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
           {onBack && (
             <Button
-              variant="glass"
-              size="sm"
-              className="gap-1.5"
+              variant="ghost"
+              size="icon"
+              aria-label="返回"
+              title="返回上一页"
               onClick={onBack}
             >
-              <ArrowLeft className="size-3.5" />
-              返回
+              <ArrowLeft className="size-4" />
             </Button>
           )}
-          <div className="flex items-center gap-2.5">
-            <span
-              className="inline-flex size-9 items-center justify-center rounded-2xl border border-[var(--canvas-border-subtle)] shadow-sm"
-              style={{
-                background:
-                  "color-mix(in srgb, var(--aria-accent) 16%, var(--canvas-wash, rgba(255,255,255,0.85)))",
-                color: "var(--aria-accent)",
-              }}
-            >
-              <PluginStoreIcon className="size-[18px]" />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-                  插件商城
-                </h1>
-                {updateCount > 0 && (
-                  <Badge className="border-transparent bg-[var(--aria-accent)]/15 text-[var(--aria-accent)]">
-                    {updateCount} 项可更新
-                  </Badge>
-                )}
-              </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                模块化音源、开放歌词服务与听歌集成扩展中心
-              </p>
+          <div>
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                插件商城
+              </h1>
+              {updateCount > 0 ? (
+                <span className="text-xs font-medium text-[var(--aria-accent)]">
+                  {updateCount} 项可更新
+                </span>
+              ) : installedCount > 0 ? (
+                <span className="text-xs text-[var(--text-secondary)]">
+                  已装 {installedCount} 项
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Segmented Tabs */}
+        <div className="flex items-center gap-2">
           <div
             role="tablist"
             aria-label="插件商城分区"
-            className="aria-plugin-segment inline-flex items-center gap-1 rounded-full p-1"
+            className="settings-segment inline-flex items-center gap-0.5 rounded-full p-1"
           >
             <button
               type="button"
@@ -362,11 +473,13 @@ export function PluginMarketplaceView({
               aria-selected={activeTab === "discover"}
               onClick={() => setActiveTab("discover")}
               className={cn(
-                "aria-plugin-segment-item rounded-full px-3.5 py-1.5 text-xs font-medium",
-                activeTab === "discover" && "is-active",
+                "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
+                activeTab === "discover"
+                  ? "is-active"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
             >
-              发现商城
+              发现
             </button>
             <button
               type="button"
@@ -374,16 +487,13 @@ export function PluginMarketplaceView({
               aria-selected={activeTab === "installed"}
               onClick={() => setActiveTab("installed")}
               className={cn(
-                "aria-plugin-segment-item flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium",
-                activeTab === "installed" && "is-active",
+                "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
+                activeTab === "installed"
+                  ? "is-active"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
             >
-              <span>已安装</span>
-              {installedCount > 0 && (
-                <span className="rounded-full bg-current/12 px-1.5 py-0 text-[10px] tabular-nums">
-                  {installedCount}
-                </span>
-              )}
+              已安装{installedCount > 0 ? ` (${installedCount})` : ""}
             </button>
             <button
               type="button"
@@ -391,21 +501,18 @@ export function PluginMarketplaceView({
               aria-selected={activeTab === "community"}
               onClick={() => setActiveTab("community")}
               className={cn(
-                "aria-plugin-segment-item flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium",
-                activeTab === "community" && "is-active",
+                "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
+                activeTab === "community"
+                  ? "is-active"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
               )}
             >
-              <span>社区订阅源</span>
-              {subscriptions.length > 0 && (
-                <span className="rounded-full bg-current/12 px-1.5 py-0 text-[10px] tabular-nums">
-                  {subscriptions.length}
-                </span>
-              )}
+              订阅源{subscriptions.length > 0 ? ` (${subscriptions.length})` : ""}
             </button>
           </div>
 
           <Button
-            variant="glass"
+            variant="ghost"
             size="icon"
             aria-label="刷新插件商城"
             title="刷新插件商城"
@@ -421,19 +528,19 @@ export function PluginMarketplaceView({
             <RefreshCw className={cn("size-4", loadingCatalog && "animate-spin")} />
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Global Alerts */}
+      {/* Permission Expansion Confirmation */}
       {pendingExpansion && (
         <div
           role="alertdialog"
           aria-label="插件权限升级确认"
-          className="mb-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-950 dark:text-amber-100"
+          className="mb-4 rounded-2xl bg-amber-500/12 p-4 text-xs text-amber-950 dark:text-amber-100"
         >
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <div className="min-w-0 flex-1 space-y-1.5">
-              <p className="text-sm font-semibold">
+              <p className="font-semibold">
                 {pendingExpansion.name} 请求新增权限
               </p>
               <p className="opacity-85">{pendingExpansion.message}</p>
@@ -474,7 +581,7 @@ export function PluginMarketplaceView({
       {bannerError && (
         <div
           role="alert"
-          className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-rose-500/20 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200"
+          className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200"
         >
           <span>{bannerError}</span>
           <button type="button" onClick={() => setBannerError(null)} aria-label="关闭提示">
@@ -484,7 +591,7 @@ export function PluginMarketplaceView({
       )}
 
       {bannerNotice && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
           <span className="flex items-center gap-2">
             <CheckCircle2 className="size-3.5 shrink-0" />
             {bannerNotice}
@@ -495,47 +602,12 @@ export function PluginMarketplaceView({
         </div>
       )}
 
-      {/* TAB 1: DISCOVER MARKETPLACE */}
+      {/* TAB 1: DISCOVER */}
       {activeTab === "discover" && (
-        <div className="space-y-5">
-          {/* Luminous Hero Banner */}
-          <div className="aria-plugin-store-hero rounded-[1.6rem] p-5 md:p-6">
-            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--canvas-wash)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <Sparkles className="size-3 text-[var(--aria-accent)]" />
-                  Aria RFC-001 · 官方热更新与零信任沙箱
-                </div>
-                <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                  官方插件目录与域扩展
-                </h2>
-                <p className="max-w-2xl text-xs leading-5 text-[var(--text-secondary)]">
-                  所有官方插件均运行在独立 `worker_threads` 线程并受域名白名单与 AES-256 凭据隔离保护；支持双版本热切换与启动崩坏 10 秒自动回滚，无需重装客户端。
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--canvas-wash)] px-3 py-1.5">
-                  <ShieldCheck className="size-3.5 text-emerald-500" />
-                  Ed25519 / SHA-256 校验
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--canvas-wash)] px-3 py-1.5">
-                  <Radio className="size-3.5 text-[var(--aria-accent)]" />
-                  播放总线 50%/240s 规则
-                </span>
-              </div>
-            </div>
-
-            {catalogMeta.remoteError && (
-              <p className="mt-3 text-[11px] text-amber-600 dark:text-amber-300">
-                远程目录拉取降级（已显示本地打包与内置目录）：{catalogMeta.remoteError}
-              </p>
-            )}
-          </div>
-
-          {/* Filter Pills + Search */}
+        <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {CATEGORY_TABS.map((cat) => {
+            <div className="flex flex-wrap items-center gap-1">
+              {CATEGORY_FILTERS.map((cat) => {
                 const active = categoryFilter === cat.id;
                 return (
                   <button
@@ -543,10 +615,10 @@ export function PluginMarketplaceView({
                     type="button"
                     onClick={() => setCategoryFilter(cat.id)}
                     className={cn(
-                      "rounded-full px-3.5 py-1.5 text-xs font-medium transition active:scale-[0.97]",
+                      "rounded-full px-3 py-1 text-xs font-medium transition active:scale-[0.97]",
                       active
-                        ? "bg-[var(--text-primary)] text-[var(--page)] shadow-sm"
-                        : "bg-[var(--canvas-wash)] text-[var(--text-secondary)] hover:bg-[var(--canvas-wash-hover)] hover:text-[var(--text-primary)]",
+                        ? "bg-[var(--text-primary)] text-[var(--page)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--canvas-wash)] hover:text-[var(--text-primary)]",
                     )}
                   >
                     {cat.label}
@@ -555,219 +627,49 @@ export function PluginMarketplaceView({
               })}
             </div>
 
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
               <Input
                 type="search"
                 aria-label="搜索插件商城"
-                placeholder="搜索名称、ID 或能力…"
+                placeholder="搜索扩展…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-9 rounded-full border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] pl-8 text-xs"
+                className="h-8 rounded-full border-transparent bg-[var(--canvas-wash)] pl-8 text-xs"
               />
             </div>
           </div>
 
-          {/* Expanded Detail Sheet */}
-          {detailItem && (
-            <div className="aria-plugin-card rounded-[1.5rem] p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <PluginDomainGlyph
-                    iconKey={detailItem.iconKey}
-                    accentColor={detailItem.accentColor}
-                    className="size-12"
-                  />
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                        {detailItem.name}
-                      </h3>
-                      <span className="font-mono text-xs text-[var(--text-secondary)]">
-                        v{detailItem.version}
-                      </span>
-                      {detailItem.verifiedOfficial && (
-                        <Badge className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                          官方认证
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="mt-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                      {detailItem.id} · 兼容 Aria {detailItem.minAriaVersion}
-                      {detailItem.sizeBytes ? ` · ${formatBytesLabel(detailItem.sizeBytes)}` : ""}
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="subtle"
-                  onClick={() => setSelectedDetailId(null)}
-                >
-                  收起详情
-                </Button>
-              </div>
-
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <div className="space-y-2 text-xs text-[var(--text-secondary)]">
-                  <p className="leading-5 text-[var(--text-primary)]">{detailItem.description}</p>
-                  <p className="rounded-xl bg-[var(--canvas-wash)] px-3 py-2 text-[11px]">
-                    <strong className="font-semibold text-[var(--text-primary)]">版本日志：</strong>
-                    {detailItem.changelog}
-                  </p>
-                  {detailItem.sha256 && (
-                    <p className="truncate font-mono text-[10px] opacity-75">
-                      SHA-256: {detailItem.sha256}
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-2 rounded-2xl bg-[var(--canvas-wash)] p-3.5 text-xs">
-                  <p className="font-semibold text-[var(--text-primary)]">权限声明与沙箱边界</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {detailItem.permissions.secrets && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2.5 py-0.5 text-[11px] dark:bg-white/10">
-                        <KeyRound className="size-3" /> AES-256 加密凭据
-                      </span>
-                    )}
-                    {detailItem.permissions.playbackEvents && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2.5 py-0.5 text-[11px] dark:bg-white/10">
-                        <Radio className="size-3" /> 订阅播放事件
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {detailItem.permissions.network.map((host) => (
-                      <span
-                        key={host}
-                        className="rounded-md bg-black/6 px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] dark:bg-white/10"
-                      >
-                        {host}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+          {catalogError && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-300">
+              远程目录暂不可用，已切换至本地内置目录
+            </p>
           )}
 
-          {/* Plugin Cards Grid */}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {filteredCatalog.map((item) => {
-              const isInstalled = Boolean(item.installedVersion);
-              const isBusy = installingId === item.id;
-              return (
-                <article
-                  key={item.id}
-                  className="aria-plugin-card flex flex-col justify-between rounded-[1.45rem] p-4"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <PluginDomainGlyph
-                          iconKey={item.iconKey}
-                          accentColor={item.accentColor}
-                        />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                              {item.name}
-                            </h3>
-                            <span className="font-mono text-[11px] text-[var(--text-secondary)]">
-                              v{item.version}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
-                            {item.tagline}
-                          </p>
-                        </div>
-                      </div>
-
-                      {item.hasUpdate ? (
-                        <Badge className="shrink-0 border-transparent bg-[var(--aria-accent)]/18 text-[var(--aria-accent)]">
-                          可更新
-                        </Badge>
-                      ) : isInstalled ? (
-                        <Badge className="shrink-0 border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                          已安装
-                        </Badge>
-                      ) : item.builtinEquivalent ? (
-                        <Badge className="shrink-0 border-transparent bg-[var(--canvas-wash)] text-[var(--text-secondary)]">
-                          核心内置 · 可独立热更
-                        </Badge>
-                      ) : (
-                        <Badge className="shrink-0 border-transparent bg-[var(--canvas-wash)] text-[var(--text-secondary)]">
-                          官方扩展
-                        </Badge>
-                      )}
-                    </div>
-
-                    <p className="line-clamp-2 text-xs leading-5 text-[var(--text-secondary)]">
-                      {item.description}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {item.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-[var(--canvas-wash)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas-wash)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                        <Globe className="size-3" />
-                        {item.permissions.network.length} 域名
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedDetailId((prev) => (prev === item.id ? null : item.id))
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-                    >
-                      <span>{selectedDetailId === item.id ? "收起详情" : "查看详情"}</span>
-                      <ArrowUpRight className="size-3.5" />
-                    </button>
-
-                    {isInstalled && !item.hasUpdate ? (
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        onClick={() => setActiveTab("installed")}
-                      >
-                        已安装 · 管理
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        disabled={isBusy || !item.canInstall}
-                        onClick={() => void handleCatalogInstall(item)}
-                      >
-                        <Download className="size-3.5" />
-                        {isBusy
-                          ? "安装中…"
-                          : item.hasUpdate
-                            ? `更新至 v${item.version}`
-                            : item.canInstall
-                              ? "一键安装"
-                              : "暂未构建包"}
-                      </Button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+          {groupedSections.length === 0 || filteredCatalog.length === 0 ? (
+            <div className="py-12 text-center text-xs text-[var(--text-secondary)]">
+              未找到匹配的插件
+            </div>
+          ) : (
+            groupedSections.map((group) => (
+              <section key={group.key} className="space-y-2.5">
+                {group.title && (
+                  <h2 className="px-1 text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)]">
+                    {group.title}
+                  </h2>
+                )}
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {group.items.map(renderPluginRow)}
+                </div>
+              </section>
+            ))
+          )}
         </div>
       )}
 
-      {/* TAB 2: INSTALLED & LOCAL .ARIAPLUGIN MANAGEMENT */}
+      {/* TAB 2: INSTALLED */}
       {activeTab === "installed" && (
-        <div className="aria-plugin-card rounded-[1.5rem] p-5">
+        <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
           <PluginCenterPanel
             section="official"
             refreshTrigger={refreshTick}
@@ -776,20 +678,17 @@ export function PluginMarketplaceView({
         </div>
       )}
 
-      {/* TAB 3: COMMUNITY SUBSCRIPTION REPOSITORIES */}
+      {/* TAB 3: SUBSCRIPTIONS */}
       {activeTab === "community" && (
-        <div className="space-y-5">
-          {/* Subscription Manager Card */}
-          <div className="aria-plugin-card rounded-[1.5rem] p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  第三方社区订阅源
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Aria 默认不内置、不推荐任何第三方源；支持添加标准 JSON 订阅地址（兼容 MusicFree / Aria 清单），安装后自动运行于 QuickJS-WASM 沙箱。
-                </p>
-              </div>
+        <div className="space-y-6 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                第三方社区订阅源
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Aria 默认不内置、不推荐任何第三方源；支持添加标准 JSON 订阅链接（兼容 MusicFree / Aria 清单），脚本将运行于隔离沙箱并拦截内网 SSRF。
+              </p>
             </div>
 
             <form
@@ -802,7 +701,7 @@ export function PluginMarketplaceView({
                 placeholder="输入订阅源 JSON URL（https://...）"
                 value={subUrlInput}
                 onChange={(e) => setSubUrlInput(e.target.value)}
-                className="min-w-[16rem] flex-1 rounded-full bg-[var(--canvas-wash)] text-xs"
+                className="min-w-[16rem] flex-1 rounded-full border-transparent bg-[var(--canvas-wash)] text-xs"
               />
               <Input
                 type="text"
@@ -810,7 +709,7 @@ export function PluginMarketplaceView({
                 placeholder="备注名称（可选）"
                 value={subNameInput}
                 onChange={(e) => setSubNameInput(e.target.value)}
-                className="w-44 rounded-full bg-[var(--canvas-wash)] text-xs"
+                className="w-40 rounded-full border-transparent bg-[var(--canvas-wash)] text-xs"
               />
               <Button type="submit" size="sm" disabled={loadingSub || !subUrlInput.trim()}>
                 <Plus className="size-3.5" />
@@ -822,7 +721,7 @@ export function PluginMarketplaceView({
               <div
                 role="alertdialog"
                 aria-label="社区脚本外网域名授权"
-                className="rounded-2xl border border-[var(--aria-accent)]/35 bg-[var(--canvas-wash-strong)] p-4 text-xs"
+                className="rounded-2xl bg-[var(--canvas-wash-strong)] p-4 text-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -830,7 +729,12 @@ export function PluginMarketplaceView({
                       确认安装社区脚本：{pendingScriptConfirm.preview.preview.name}
                     </p>
                     <p className="mt-0.5 text-[var(--text-secondary)]">
-                      协议识别：{pendingScriptConfirm.preview.preview.protocol === "lx" ? "LX 换源解析" : "MusicFree 独立音源"} · 版本 {pendingScriptConfirm.preview.preview.version}
+                      协议识别：
+                      {pendingScriptConfirm.preview.preview.protocol === "lx"
+                        ? "LX 换源解析"
+                        : "MusicFree 独立音源"}
+                      {" · v"}
+                      {pendingScriptConfirm.preview.preview.version}
                     </p>
                   </div>
                   <Button
@@ -842,8 +746,8 @@ export function PluginMarketplaceView({
                   </Button>
                 </div>
                 <div className="mt-3 space-y-2">
-                  <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                    仅放行以下外网域名（自动拦截内网/本机 SSRF，逗号分隔；留空则禁止所有网络请求）
+                  <label className="block text-[11px] text-[var(--text-secondary)]">
+                    仅放行以下外网域名（自动拦截内网与本机请求，逗号分隔）：
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
@@ -862,19 +766,15 @@ export function PluginMarketplaceView({
                       disabled={installingId === pendingScriptConfirm.item.url}
                       onClick={() => void handleConfirmSubscriptionInstall()}
                     >
-                      授权并安装至沙箱
+                      授权并安装
                     </Button>
                   </div>
                 </div>
               </div>
             )}
 
-            {subscriptions.length === 0 ? (
-              <div className="rounded-2xl bg-[var(--canvas-wash)] px-4 py-6 text-center text-xs text-[var(--text-secondary)]">
-                暂无已添加的社区订阅源。可在上方粘贴合法公开 JSON 订阅链接，或直接导入本地 `.js` 脚本。
-              </div>
-            ) : (
-              <div className="space-y-4">
+            {subscriptions.length > 0 && (
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {subscriptions.map((sub) => {
                     const active = sub.id === selectedSubId;
@@ -882,10 +782,10 @@ export function PluginMarketplaceView({
                       <div
                         key={sub.id}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-full border pl-3 pr-1.5 py-1 text-xs transition",
+                          "inline-flex items-center gap-1 rounded-full pl-3 pr-1.5 py-1 text-xs transition",
                           active
-                            ? "border-[var(--aria-accent)]/45 bg-[var(--canvas-wash-strong)] text-[var(--text-primary)]"
-                            : "border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] text-[var(--text-secondary)]",
+                            ? "bg-[var(--text-primary)] text-[var(--page)]"
+                            : "bg-[var(--canvas-wash)] text-[var(--text-secondary)]",
                         )}
                       >
                         <button
@@ -899,7 +799,7 @@ export function PluginMarketplaceView({
                           type="button"
                           aria-label={`刷新订阅源 ${sub.name}`}
                           onClick={() => void loadSubscriptionPlugins(sub.id, true)}
-                          className="rounded-full p-1 hover:bg-black/8 dark:hover:bg-white/10"
+                          className="rounded-full p-1 opacity-75 hover:opacity-100"
                         >
                           <RefreshCw className="size-3" />
                         </button>
@@ -912,7 +812,7 @@ export function PluginMarketplaceView({
                               await loadSubscriptions();
                             })()
                           }
-                          className="rounded-full p-1 text-rose-500 hover:bg-rose-500/12"
+                          className="rounded-full p-1 opacity-75 hover:opacity-100"
                         >
                           <Trash2 className="size-3" />
                         </button>
@@ -922,48 +822,41 @@ export function PluginMarketplaceView({
                 </div>
 
                 {subPlugins.length > 0 && (
-                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                     {subPlugins.map((item) => (
                       <div
                         key={`${item.name}:${item.url}`}
-                        className="flex flex-col justify-between rounded-2xl bg-[var(--canvas-wash)] p-3.5"
+                        className="aria-plugin-row flex items-center justify-between gap-3 rounded-2xl px-4 py-3"
                       >
-                        <div className="flex items-start gap-3">
-                          <PluginDomainGlyph iconKey="community" />
-                          <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <PluginDomainGlyph iconKey="community" className="size-9" />
+                          <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                              <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                                 {item.name}
-                              </p>
-                              <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                              </span>
+                              <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
                                 v{item.version}
                               </span>
                             </div>
-                            <p className="text-[11px] text-[var(--text-secondary)]">
-                              by {item.author}
+                            <p className="truncate text-xs text-[var(--text-secondary)]">
+                              {item.description || `by ${item.author}`}
                             </p>
-                            {item.description && (
-                              <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                                {item.description}
-                              </p>
-                            )}
                           </div>
                         </div>
 
-                        <div className="mt-3 flex justify-end">
-                          <Button
-                            size="sm"
-                            variant={item.installed ? "subtle" : "default"}
-                            disabled={installingId === item.url}
-                            onClick={() => void handlePrepareSubscriptionScript(item)}
-                          >
-                            {installingId === item.url
-                              ? "读取中…"
-                              : item.installed
-                                ? "重新安装 / 覆盖"
-                                : "查看权限并安装"}
-                          </Button>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={installingId === item.url}
+                          onClick={() => void handlePrepareSubscriptionScript(item)}
+                          className="h-8 shrink-0 rounded-full bg-black/[0.07] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-black/[0.12] active:scale-[0.97] dark:bg-white/[0.11] dark:hover:bg-white/[0.18]"
+                        >
+                          {installingId === item.url
+                            ? "读取中…"
+                            : item.installed
+                              ? "重装"
+                              : "获取"}
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -972,8 +865,7 @@ export function PluginMarketplaceView({
             )}
           </div>
 
-          {/* Local Community Script Sandbox Manager */}
-          <div className="aria-plugin-card rounded-[1.5rem] p-5">
+          <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
             <PluginCenterPanel
               section="community"
               refreshTrigger={refreshTick}

@@ -185,6 +185,7 @@ export type UiCatalogPlugin = {
 
 export type UiCatalogResponse = {
   updatedAt: string;
+  pureCoreMode?: boolean;
   remoteCatalogUrl: string | null;
   remoteError: string | null;
   plugins: UiCatalogPlugin[];

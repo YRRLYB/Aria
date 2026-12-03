@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { isPureCoreMode } from "../sources/registry";
 import { HttpError } from "../utils/httpError";
 import {
   assertPublicHttpUrl,
@@ -63,6 +64,7 @@ export type CatalogPluginItem = CatalogSeedItem & {
 
 export type PluginCatalogResponse = {
   updatedAt: string;
+  pureCoreMode: boolean;
   remoteCatalogUrl: string | null;
   remoteError: string | null;
   plugins: CatalogPluginItem[];
@@ -185,9 +187,9 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     id: "aria.source.netease",
     name: "网易云音乐",
     version: "1.0.0",
-    tagline: "逐字歌词、雷达漫游与网易云一起听扩展桥",
+    tagline: "逐字歌词、雷达漫游与网易云一起听",
     description:
-      "Aria 官方网易云音源 Worker 插件。支持无损/Hi-Res 流解析、逐字时间轴歌词、歌单与一起听扩展动作同步。",
+      "支持无损与 Hi-Res 音质解析、逐字时间轴歌词、私人漫游及网易云一起听房间同步，可独立进行热更新。",
     author: "Aria Official",
     category: "source",
     domains: ["source", "lyrics"],
@@ -196,7 +198,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "netease",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 初始模块化 Worker 版本，支持 extension.neteaseListenTogether 桥接。",
+    changelog: "v1.0.0 · 独立运行网易云曲库与一起听同步能力，支持分钟级热修复。",
     tags: ["音源", "逐字歌词", "一起听"],
     permissions: {
       network: ["music.163.com", "interface.music.163.com", "interface3.music.163.com", "*.music.126.net"],
@@ -208,9 +210,9 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     id: "aria.source.qq",
     name: "QQ 音乐",
     version: "1.0.0",
-    tagline: "高音质/无损解析、MV 与独立 Cookie 隔离",
+    tagline: "FLAC / 臻品解析、MV 与独立 Cookie 隔离",
     description:
-      "Aria 官方 QQ 音乐 Worker 插件。支持曲库搜索、FLAC/臻品解析、逐行歌词及扫码/Cookie 安全存储。",
+      "支持曲库搜索、FLAC 与臻品音质解析、逐行歌词及扫码 / Cookie 安全登录存储。",
     author: "Aria Official",
     category: "source",
     domains: ["source", "lyrics"],
@@ -219,7 +221,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "qq",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 支持独立 ctx.secrets 凭据存储与 Egress 连接池。",
+    changelog: "v1.0.0 · 独立加密保存账号凭据，支持签名与音质解析热更新。",
     tags: ["音源", "无损解析", "MV"],
     permissions: {
       network: ["u.y.qq.com", "c.y.qq.com", "i.y.qq.com", "*.qq.com", "*.gtimg.cn"],
@@ -231,9 +233,9 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     id: "aria.source.bilibili",
     name: "哔哩哔哩",
     version: "1.0.0",
-    tagline: "DASH 高音质音轨、CC 字幕歌词与视频伴音流",
+    tagline: "DASH 高音质音轨、CC 字幕与视频伴音流",
     description:
-      "Aria 官方 Bilibili Worker 插件。支持 WBI 签名搜索、匿名搜播、杜比/Hi-Res 音频与 MV 视频流切换。",
+      "支持匿名搜播、杜比 / Hi-Res 音轨解析、CC 字幕歌词以及视频 MV 播放流无缝切换。",
     author: "Aria Official",
     category: "source",
     domains: ["source", "lyrics"],
@@ -242,7 +244,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "bilibili",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 试点热覆盖插件包，支持扫码登录与独立隔离运行。",
+    changelog: "v1.0.0 · 独立封装风控签名与扫码登录，接口变动时可单独热更新。",
     tags: ["音源", "DASH", "MV"],
     permissions: {
       network: ["api.bilibili.com", "passport.bilibili.com", "*.bilibili.com", "*.hdslb.com", "*.bilivideo.com"],
@@ -254,9 +256,9 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     id: "aria.source.youtube",
     name: "YouTube Music",
     version: "1.0.0",
-    tagline: "Innertube 搜索、OAuth 登录与独立代理 Egress",
+    tagline: "曲库搜索、OAuth 登录与独立代理设置",
     description:
-      "Aria 官方 YouTube Music Worker 插件。可为该音源单独配置 HTTP 代理而不影响国内直连速度。",
+      "支持 YouTube Music 曲库检索、OAuth / Cookie 登录及独立 HTTP 代理设置，不影响国内直连。",
     author: "Aria Official",
     category: "source",
     domains: ["source"],
@@ -265,7 +267,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "youtube",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 支持独立代理配置面板与 OAuth/Cookie 自动续期。",
+    changelog: "v1.0.0 · 内置独立代理配置面板与 OAuth 令牌自动续期。",
     tags: ["音源", "独立代理", "视频"],
     permissions: {
       network: [
@@ -286,16 +288,16 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     version: "1.0.0",
     tagline: "开放社区时间轴 LRC 歌词库检索与绑定",
     description:
-      "连接 lrclib.net（或自定义镜像实例）进行曲库无关的纯文本/逐行时间轴歌词检索，在播放页和本地曲库一键绑定。",
+      "连接 lrclib.net（或自定义镜像）为本地音乐与全平台曲目补充双语或逐行时间轴歌词，无需登录账号。",
     author: "Aria Official",
     category: "lyrics",
     domains: ["lyrics"],
-    accentColor: "#6e56cf",
+    accentColor: "#5b5ce6",
     iconKey: "lrclib",
     verifiedOfficial: true,
     builtinEquivalent: null,
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 开放歌词域参考插件，零外置依赖。",
+    changelog: "v1.0.0 · 支持自定义 LRCLIB 实例地址与时间轴 LRC 歌词绑定。",
     tags: ["歌词", "开源词库", "无需登录"],
     permissions: {
       network: ["lrclib.net"],
@@ -307,18 +309,18 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     id: "aria.integration.lastfm",
     name: "Last.fm Scrobbler",
     version: "1.0.0",
-    tagline: "实时同步正在播放状态与 50%/240 秒听歌记录",
+    tagline: "实时同步正在播放与 50%/240 秒听歌记录",
     description:
-      "订阅 Aria 播放总线事件，自动在曲目开始时更新 Now Playing，并在满足标准 Scrobble 门槛时单次签名上报，不重复打卡。",
+      "在曲目播放时自动同步正在播放状态，并在播满一半或 240 秒后自动上报听歌记录到 Last.fm，杜绝重复记录。",
     author: "Aria Official",
     category: "integration",
     domains: ["http-integration"],
-    accentColor: "#d92323",
+    accentColor: "#d51007",
     iconKey: "lastfm",
     verifiedOfficial: true,
     builtinEquivalent: null,
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 实现 MD5 api_sig 签名、Now Playing 与同会话单次 Scrobble 去重。",
+    changelog: "v1.0.0 · 支持 Now Playing 开关、加密保存密钥及标准 Scrobble 去重。",
     tags: ["Scrobble", "听歌统计", "同步"],
     permissions: {
       network: ["ws.audioscrobbler.com"],
@@ -693,6 +695,7 @@ export class PluginCatalogService {
 
     return {
       updatedAt: remote.updatedAt ?? bundled.updatedAt ?? new Date().toISOString(),
+      pureCoreMode: isPureCoreMode(),
       remoteCatalogUrl: this.remoteCatalogUrl,
       remoteError: remote.error,
       plugins,
