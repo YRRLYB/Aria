@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Album, ArrowLeft, Disc3, FolderOpen, Languages, ListEnd, ListMusic, ListPlus, RefreshCw, X } from "lucide-react";
+import { Album, ArrowLeft, Disc3, FolderInput, FolderOpen, Languages, ListEnd, ListMusic, ListPlus, Play, RefreshCw, X } from "lucide-react";
 import type { LyricCandidate, Track } from "@/data/music";
 import { api } from "@/lib/api";
 import { formatAudioDetail } from "@/lib/playerPresentation";
@@ -8,6 +8,7 @@ import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { CoverArt, CopyableTrackText, EmptyState } from "./shared";
 import { LocalMetadataPanel, type LocalMetadataUpdated } from "./LocalMetadataPanel";
 import { usePlaylistActions } from "./PlaylistActions";
@@ -56,6 +57,7 @@ export function LibrarySurface({
 }: LibrarySurfaceProps) {
   const [lookupOpen, setLookupOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const [pathInputOpen, setPathInputOpen] = useState(false);
   const [boundCandidateId, setBoundCandidateId] = useState<string | null>(null);
   const [scanPath, setScanPath] = useState("");
   const [scanState, setScanState] = useState<"idle" | "scanning" | "error">("idle");
@@ -71,6 +73,7 @@ export function LibrarySurface({
     [albums, selectedAlbumKey],
   );
   const candidateTarget = fileTracks.find((track) => track.lyricStatus !== "linked") ?? fileTracks[0];
+  const showPathPanel = pathInputOpen || (fileTracks.length === 0 && libraryMeta.roots.length === 0);
 
   async function submitScanPath() {
     if (!scanPath.trim()) return;
@@ -78,6 +81,7 @@ export function LibrarySurface({
     try {
       await onScanPath(scanPath.trim());
       setScanState("idle");
+      setPathInputOpen(false);
       setMode("albums");
     } catch {
       setScanState("error");
@@ -96,18 +100,40 @@ export function LibrarySurface({
   }
 
   return (
-    <div className="aria-page-shell no-scrollbar h-full min-h-[620px] overflow-y-auto rounded-[1.5rem] p-5 sm:p-7">
-      <div className="aria-page-header flex flex-col gap-4 pb-4 xl:flex-row xl:items-end xl:justify-between">
-        <div>
+    <div className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
+      <header className="aria-page-header flex shrink-0 flex-wrap items-end justify-between gap-4 pb-4">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">本地音乐</h1>
-          <p className="mt-1 text-xs text-neutral-500">{folderName}</p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-neutral-500 tabular-nums" title={folderName}>
+            <span>{albums.length} 张专辑</span>
+            <span aria-hidden="true">·</span>
+            <span>{fileTracks.length} 首曲目</span>
+            {cdTracks.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{cdTracks.length} 首光盘</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{libraryMeta.roots.length} 个目录</span>
+            {folderName && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="max-w-[18rem] truncate text-neutral-400">{folderName}</span>
+              </>
+            )}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="glass" size="sm" onClick={() => setMetadataOpen((value) => !value)}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button variant="ghost" size="sm" onClick={() => setPathInputOpen((value) => !value)}>
+            {pathInputOpen ? <X /> : <FolderInput />}
+            {pathInputOpen ? "收起路径" : "手动路径"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setMetadataOpen((value) => !value)}>
             {metadataOpen ? <X /> : <RefreshCw />}
             {metadataOpen ? "收起补全" : "批量补全"}
           </Button>
-          <Button variant="glass" size="sm" onClick={() => setLookupOpen((value) => !value)}>
+          <Button variant="ghost" size="sm" onClick={() => setLookupOpen((value) => !value)}>
             {lookupOpen ? <X /> : <Languages />}
             {lookupOpen ? "收起搜词" : "联网搜词"}
           </Button>
@@ -116,79 +142,100 @@ export function LibrarySurface({
             选择文件夹
           </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="aria-flat-well mt-4 grid divide-y divide-black/5 rounded-2xl md:grid-cols-4 md:divide-x md:divide-y-0">
-        <LibraryInfoCard label="专辑" value={`${albums.length} 张`} />
-        <LibraryInfoCard label="本地曲目" value={`${fileTracks.length} 首`} />
-        <LibraryInfoCard label="光盘曲目" value={`${cdTracks.length} 首`} />
-        <LibraryInfoCard label="目录数量" value={`${libraryMeta.roots.length} 个`} />
-      </div>
-
-      <div className="aria-flat-well mt-4 rounded-2xl p-3.5">
-        {scanProgress?.status === "running" && (
-          <div className="mb-3 rounded-xl border border-sky-200/70 bg-sky-50/70 p-3">
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="font-medium">{scanProgress.phase === "metadata" ? "正在读取歌曲信息" : scanProgress.phase === "saving" ? "正在写入音乐库" : "正在查找音频文件"}</span>
-              <span className="text-sky-700">{scanProgress.total > 0 ? String(scanProgress.processed) + "/" + String(scanProgress.total) : "准备中"}</span>
+      {(scanProgress?.status === "running" || showPathPanel || scanState === "error" || cdScanState === "error") && (
+        <div className="aria-flat-well mt-3 shrink-0 rounded-2xl p-3">
+          {scanProgress?.status === "running" && (
+            <div className={cn(showPathPanel && "mb-3")}>
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="font-medium text-neutral-700 dark:text-neutral-200">
+                  {scanProgress.phase === "metadata"
+                    ? "正在读取歌曲信息"
+                    : scanProgress.phase === "saving"
+                      ? "正在写入音乐库"
+                      : "正在查找音频文件"}
+                </span>
+                <span className="text-[var(--accent)] tabular-nums">
+                  {scanProgress.total > 0 ? `${scanProgress.processed}/${scanProgress.total}` : "准备中"}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200"
+                  style={{ width: `${scanProgress.total ? Math.min(100, (scanProgress.processed / scanProgress.total) * 100) : 8}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-sky-100">
-              <div className="h-full rounded-full bg-sky-500 transition-[width] duration-200" style={{ width: (scanProgress.total ? Math.min(100, (scanProgress.processed / scanProgress.total) * 100) : 8) + "%" }} />
+          )}
+          {showPathPanel && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <Input
+                  value={scanPath}
+                  onChange={(event) => setScanPath(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void submitScanPath();
+                    }
+                  }}
+                  placeholder="输入本机音乐目录路径，例如 E:\\Music"
+                  aria-label="本地音乐目录路径"
+                />
+              </div>
+              <Button size="sm" onClick={submitScanPath} disabled={scanState === "scanning" || !scanPath.trim()}>
+                <RefreshCw className={cn(scanState === "scanning" && "animate-spin")} />
+                {scanState === "scanning" ? "扫描中" : "扫描目录"}
+              </Button>
             </div>
-          </div>
-        )}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <div className="min-w-0 flex-1">
-            <input
-              value={scanPath}
-              onChange={(event) => setScanPath(event.target.value)}
-              placeholder="输入本机音乐目录路径，例如 E:\\Music"
-              aria-label="本地音乐目录路径"
-              className="aria-flat-input w-full rounded-xl px-4 py-2.5 text-sm outline-none"
-            />
-          </div>
-          <Button size="sm" onClick={submitScanPath} disabled={scanState === "scanning"}>
-            <RefreshCw className={cn(scanState === "scanning" && "animate-spin")} />
-            {scanState === "scanning" ? "扫描中" : "扫描目录"}
-          </Button>
+          )}
+          {scanState === "error" && (
+            <p className="mt-2 text-xs text-rose-500">扫描失败，请确认路径存在且后端服务正在运行。</p>
+          )}
+          {cdScanState === "error" && (
+            <p className="mt-2 text-xs text-rose-500">没有读取到音频光盘曲目，或当前光驱不支持枚举。</p>
+          )}
         </div>
-        {scanState === "error" && (
-          <p className="mt-3 text-sm text-neutral-500">扫描失败，请确认路径存在且后端服务正在运行。</p>
-        )}
-        {cdScanState === "error" && (
-          <p className="mt-3 text-sm text-neutral-500">没有读取到音频光盘曲目，或当前光驱不支持枚举。</p>
-        )}
-      </div>
+      )}
 
       <AnimatePresence initial={false}>
         {lookupOpen && candidateTarget && (
-          <LyricLookupPanel
-            track={candidateTarget}
-            boundCandidateId={boundCandidateId}
-            onBind={setBoundCandidateId}
-            onLyricsBound={onLyricsBound}
-            onArtworkBound={onArtworkBound}
-          />
+          <div className="shrink-0">
+            <LyricLookupPanel
+              track={candidateTarget}
+              boundCandidateId={boundCandidateId}
+              onBind={setBoundCandidateId}
+              onLyricsBound={onLyricsBound}
+              onArtworkBound={onArtworkBound}
+            />
+          </div>
         )}
       </AnimatePresence>
 
-      {metadataOpen && <LocalMetadataPanel tracks={fileTracks} onMetadataUpdated={onMetadataUpdated} />}
+      {metadataOpen && (
+        <div className="shrink-0">
+          <LocalMetadataPanel tracks={fileTracks} onMetadataUpdated={onMetadataUpdated} />
+        </div>
+      )}
 
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <div className="aria-segment flex items-center gap-1 rounded-full p-1">
+      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="aria-segment inline-flex items-center gap-1 rounded-full p-1">
           <button
+            type="button"
             className={cn(
-              "aria-segment-item inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium",
+              "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tabular-nums",
               mode === "albums" && "is-active",
             )}
             onClick={() => setMode("albums")}
           >
             <Album className="size-3.5" />
-            专辑
+            专辑 {albums.length}
           </button>
           <button
+            type="button"
             className={cn(
-              "aria-segment-item inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium",
+              "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tabular-nums",
               mode === "tracks" && "is-active",
             )}
             onClick={() => {
@@ -197,11 +244,12 @@ export function LibrarySurface({
             }}
           >
             <ListMusic className="size-3.5" />
-            曲目
+            曲目 {fileTracks.length}
           </button>
           <button
+            type="button"
             className={cn(
-              "aria-segment-item inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium",
+              "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tabular-nums",
               mode === "cds" && "is-active",
             )}
             onClick={() => {
@@ -210,39 +258,56 @@ export function LibrarySurface({
             }}
           >
             <Disc3 className="size-3.5" />
-            光盘
+            光盘 {cdTracks.length}
           </button>
         </div>
-        <span className="text-xs text-neutral-400">{mode === "albums" ? "点击专辑进入曲目" : mode === "cds" ? "CD 独立管理" : "按专辑顺序排列"}</span>
+
+        <div className="flex items-center gap-2">
+          {mode !== "cds" && fileTracks.length > 0 && (
+            <Button
+              size="sm"
+              variant="subtle"
+              onClick={() => {
+                const queue = selectedAlbum ? selectedAlbum.tracks : fileTracks;
+                if (queue[0]) onPickTrack(queue[0].id, queue);
+              }}
+            >
+              <Play className="size-3.5 fill-current" />
+              {selectedAlbum ? "播放专辑" : "播放全部"}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {mode === "albums" ? (
-        <AlbumLibraryView
-          albums={albums}
-          selectedAlbum={selectedAlbum}
-          activeTrackId={activeTrackId}
-          onSelectAlbum={setSelectedAlbumKey}
-          onBack={() => setSelectedAlbumKey(null)}
-          onPickTrack={onPickTrack}
-        />
-      ) : mode === "cds" ? (
-        <CdLibraryView
-          tracks={cdTracks}
-          activeTrackId={activeTrackId}
-          scanState={cdScanState}
-          readQuality={cdReadQuality}
-          onReadQualityChange={setCdReadQuality}
-          onScanCd={submitCdScan}
-          onPickTrack={onPickTrack}
-        />
-      ) : (
-        <TrackListView
-          tracks={fileTracks}
-          activeTrackId={activeTrackId}
-          onPickTrack={onPickTrack}
-          onEnqueueTracks={onEnqueueTracks}
-        />
-      )}
+      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+        {mode === "albums" ? (
+          <AlbumLibraryView
+            albums={albums}
+            selectedAlbum={selectedAlbum}
+            activeTrackId={activeTrackId}
+            onSelectAlbum={setSelectedAlbumKey}
+            onBack={() => setSelectedAlbumKey(null)}
+            onPickTrack={onPickTrack}
+          />
+        ) : mode === "cds" ? (
+          <CdLibraryView
+            tracks={cdTracks}
+            activeTrackId={activeTrackId}
+            scanState={cdScanState}
+            readQuality={cdReadQuality}
+            onReadQualityChange={setCdReadQuality}
+            onScanCd={submitCdScan}
+            onPickTrack={onPickTrack}
+          />
+        ) : (
+          <TrackListView
+            tracks={fileTracks}
+            activeTrackId={activeTrackId}
+            onPickTrack={onPickTrack}
+            onEnqueueTracks={onEnqueueTracks}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -275,19 +340,27 @@ function AlbumLibraryView({
   }
 
   return (
-    <div className="no-scrollbar mt-5 grid max-h-[calc(100vh-24rem)] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+    <div className="no-scrollbar grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-5 overflow-y-auto pr-1 pt-1 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
       {albums.map((album) => (
         <button
           key={album.key}
-          className="aria-flat-tile group grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-3 rounded-2xl p-3 text-left"
+          type="button"
+          className="canvas-art-card group flex flex-col text-left"
           onClick={() => onSelectAlbum(album.key)}
         >
-          <CoverArt track={album.coverTrack} className="size-16 rounded-2xl" />
-          <div className="min-w-0">
-            <p className="truncate font-semibold group-hover:text-neutral-700">{album.title}</p>
-            <p className="mt-1 truncate text-sm text-neutral-500">{album.artist}</p>
-            <p className="mt-1 truncate text-xs text-neutral-400">
-              {album.tracks.length} 首 · {album.totalDuration}
+          <div className="canvas-art-card-cover relative aspect-square w-full overflow-hidden rounded-2xl">
+            <CoverArt track={album.coverTrack} className="size-full rounded-2xl" />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-2.5 right-2.5 flex size-9 translate-y-1 items-center justify-center rounded-full bg-neutral-950/85 text-white opacity-0 shadow-lg backdrop-blur-md transition-[opacity,transform] duration-150 group-hover:translate-y-0 group-hover:opacity-100"
+            >
+              <Play className="size-4 translate-x-[1px] fill-current" />
+            </span>
+          </div>
+          <div className="mt-2.5 min-w-0 px-0.5">
+            <p className="truncate text-sm font-semibold group-hover:text-[var(--accent)]">{album.title}</p>
+            <p className="mt-0.5 truncate text-xs text-neutral-500">
+              {album.artist} · <span className="tabular-nums">{album.tracks.length} 首</span>
             </p>
           </div>
         </button>
@@ -310,36 +383,35 @@ function AlbumDetailView({
   const virtual = useVirtualRows({ count: album.tracks.length, rowHeight: 88, overscan: 10 });
 
   return (
-    <div className="mt-5 grid h-[calc(100vh-24rem)] min-h-[420px] gap-5 xl:grid-cols-[minmax(320px,0.38fr)_minmax(0,1fr)]">
-      <section className="aria-flat-well relative min-h-0 overflow-hidden rounded-2xl p-5">
-        <div className="relative z-10 flex h-full min-h-0 flex-col">
-          <Button className="w-fit" variant="ghost" size="sm" onClick={onBack}>
-            <ArrowLeft />
-            返回专辑
-          </Button>
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center py-4 text-center">
-            <CoverArt track={album.coverTrack} className="size-48 rounded-3xl 2xl:size-60" />
-            <h2 className="mt-5 max-w-[25rem] break-words text-2xl font-semibold leading-tight 2xl:text-3xl">
-              {album.title}
-            </h2>
-            <p className="mt-2 max-w-[24rem] truncate text-sm text-neutral-500">{album.artist}</p>
-            <div className="aria-flat-well mt-5 grid w-full max-w-sm grid-cols-2 divide-x divide-black/5 rounded-xl text-center">
-              <LibraryInfoCard label="曲目" value={`${album.tracks.length} 首`} />
-              <LibraryInfoCard label="时长" value={album.totalDuration} />
-            </div>
-          </div>
+    <div className="grid min-h-0 flex-1 gap-6 xl:grid-cols-[minmax(260px,0.32fr)_minmax(0,1fr)]">
+      <section className="relative flex min-h-0 flex-col py-2">
+        <Button className="w-fit" variant="ghost" size="sm" onClick={onBack}>
+          <ArrowLeft />
+          返回专辑
+        </Button>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center py-4 text-center">
+          <CoverArt
+            track={album.coverTrack}
+            className="canvas-art-card-cover size-48 rounded-2xl 2xl:size-60"
+          />
+          <h2 className="mt-5 max-w-[25rem] break-words text-2xl font-semibold tracking-tight leading-tight 2xl:text-3xl">
+            {album.title}
+          </h2>
+          <p className="mt-1.5 max-w-[24rem] truncate text-sm text-neutral-500">{album.artist}</p>
+          <p className="mt-2 text-xs text-neutral-400 tabular-nums">
+            {album.tracks.length} 首曲目 · {album.totalDuration}
+          </p>
         </div>
       </section>
 
       <section className="flex min-h-0 flex-col overflow-hidden">
-        <div className="aria-section-divider flex items-center justify-between gap-3 border-b pb-2.5">
+        <div className="aria-section-divider flex shrink-0 items-center justify-between gap-3 border-b pb-2.5">
           <h3 className="text-base font-semibold">歌曲</h3>
           <span className="text-xs text-neutral-400 tabular-nums">{album.tracks.length} 首</span>
         </div>
         <div
           ref={virtual.containerRef}
-          className="no-scrollbar mt-5 min-h-0 flex-1 overflow-y-auto pr-1"
-          style={{ maxHeight: "calc(100vh - 28rem)" }}
+          className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1"
         >
           <div className="relative" style={{ height: virtual.totalHeight }}>
             {virtual.rows.map(({ index, offsetTop }) => {
@@ -445,10 +517,10 @@ function TrackListView({
     onPickTrack(track.id, filteredTracks);
   }
 
-  if (!tracks.length) return <EmptyState text="还没有扫描到本地音乐。你可以选择文件夹，或直接输入路径扫描。" />;
+  if (!tracks.length) return <EmptyState text="还没有扫描到本地音乐。你可以选择文件夹，或点击「手动路径」输入目录扫描。" />;
   return (
-    <div className="mt-4 flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="aria-segment inline-flex flex-wrap items-center gap-1 rounded-full p-1">
           {(
             [
@@ -533,7 +605,6 @@ function TrackListView({
         <div
           ref={virtual.containerRef}
           className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1"
-          style={{ maxHeight: "calc(100vh - 26rem)" }}
         >
           <div className="relative" style={{ height: virtual.totalHeight }}>
             {virtual.rows.map(({ index, offsetTop }) => {
@@ -581,8 +652,8 @@ function CdLibraryView({
   const albums = useMemo(() => createAlbumGroups(tracks), [tracks]);
 
   return (
-    <section className="aria-flat-well mt-5 rounded-2xl p-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <section className="aria-flat-well flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl p-4">
+      <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-xl font-semibold">光盘音乐</h2>
           <p className="mt-1 text-xs text-neutral-500">扫描光盘只会更新 CD 曲目，不会清空已有本地音乐。</p>
@@ -617,8 +688,8 @@ function CdLibraryView({
         <p className="mt-3 text-sm text-neutral-500">没有读取到音频光盘曲目，或当前光驱不支持枚举。</p>
       )}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(260px,0.44fr)_minmax(0,1fr)]">
-        <div className="grid gap-3">
+      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(260px,0.44fr)_minmax(0,1fr)]">
+        <div className="no-scrollbar grid auto-rows-min gap-3 overflow-y-auto">
           {albums.map((album) => (
             <div key={album.key} className="aria-flat-tile grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-3 rounded-2xl p-3">
               <CoverArt track={album.coverTrack} className="size-16 rounded-2xl" />
@@ -634,8 +705,7 @@ function CdLibraryView({
 
         <div
           ref={virtual.containerRef}
-          className="no-scrollbar min-h-0 overflow-y-auto pr-1"
-          style={{ maxHeight: "calc(100vh - 28rem)" }}
+          className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1"
         >
           <div className="relative" style={{ height: virtual.totalHeight }}>
             {virtual.rows.map(({ index, offsetTop }) => {
@@ -717,15 +787,6 @@ function TrackRow({
         <span className="w-12 text-right text-sm text-neutral-500">{track.duration}</span>
       </div>
     </button>
-  );
-}
-
-function LibraryInfoCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="px-4 py-3">
-      <p className="text-xs text-neutral-400">{label}</p>
-      <p className="mt-1 text-sm font-semibold tabular-nums">{value}</p>
-    </div>
   );
 }
 

@@ -8,11 +8,16 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-[var(--accent)] text-white shadow-[0_2px_4px_rgba(37,42,37,0.07)] hover:brightness-95 active:brightness-90",
-        ghost: "text-[var(--text-secondary)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]",
+        default:
+          "bg-[var(--accent)] text-white shadow-[0_6px_18px_-6px_color-mix(in_srgb,var(--aria-accent)_48%,transparent)] hover:brightness-95 active:brightness-90",
+        ghost:
+          "text-[var(--text-secondary)] hover:bg-[var(--canvas-wash)] hover:text-[var(--text-primary)]",
         glass:
-          "border border-[var(--line)] bg-[var(--surface)] text-[var(--text-primary)] shadow-[0_1px_3px_rgba(37,42,37,0.03)] hover:bg-[var(--surface-muted)]",
-        subtle: "bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--surface-muted)]",
+          "border border-transparent bg-transparent text-[var(--text-secondary)] hover:border-[var(--canvas-border-subtle)] hover:bg-[var(--canvas-wash)] hover:text-[var(--text-primary)]",
+        subtle:
+          "bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--canvas-wash-hover)]",
+        danger:
+          "bg-rose-500/12 text-rose-600 hover:bg-rose-500/18 dark:text-rose-300 dark:hover:bg-rose-500/24",
       },
       size: {
         default: "h-10 px-5",

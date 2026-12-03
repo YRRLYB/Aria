@@ -33,10 +33,10 @@ function formatListeningTime(seconds: number) {
   if (minutes < 60) return `${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return remainder ? `${hours} 小时 ${remainder} 分钟` : `${hours} 小时`;
+  return remainder ? `${hours}小时${remainder}分` : `${hours}小时`;
 }
 
-type HeatmapDay = {
+export type HeatmapDay = {
   /** 本地零点时间戳，仅用于 React key 与标题展示。 */
   date: number;
   /** 本地日期键 YYYY-MM-DD，聚合与切片都按它对齐（DST 安全）。 */
@@ -285,6 +285,35 @@ function ListeningHeatmapPreview({
   );
 }
 
+export type HeatmapMonthSpan = {
+  key: string;
+  label: string;
+  startCol: number;
+  span: number;
+};
+
+export function buildHeatmapMonthSpans(weeks: HeatmapDay[][]): HeatmapMonthSpan[] {
+  const spans: HeatmapMonthSpan[] = [];
+  weeks.forEach((daysInWeek, index) => {
+    const firstInYear = daysInWeek.find((day) => !day.outside);
+    const anchor = new Date(firstInYear?.date ?? daysInWeek[0]?.date ?? Date.now());
+    const month = anchor.getMonth();
+    const label = `${month + 1}月`;
+    const prev = spans[spans.length - 1];
+    if (prev && prev.label === label) {
+      prev.span += 1;
+    } else {
+      spans.push({
+        key: `${anchor.getFullYear()}-${month + 1}-${index}`,
+        label,
+        startCol: index + 1,
+        span: 1,
+      });
+    }
+  });
+  return spans;
+}
+
 function ListeningHeatmapDialog({
   dailyActivity,
   history,
@@ -316,20 +345,7 @@ function ListeningHeatmapDialog({
     }
     return columns;
   }, [days]);
-  const monthLabels = useMemo(
-    () =>
-      weeks.map((daysInWeek, index) => {
-        const firstInYear = daysInWeek.find((day) => !day.outside);
-        const first = new Date(firstInYear?.date ?? daysInWeek[0]?.date ?? Date.now());
-        const label = `${first.getMonth() + 1}月`;
-        if (index === 0) return label;
-        const previousWeek = weeks[index - 1] ?? [];
-        const previousInYear = previousWeek.find((day) => !day.outside);
-        const previous = new Date(previousInYear?.date ?? previousWeek[0]?.date ?? Date.now());
-        return first.getMonth() !== previous.getMonth() ? label : "";
-      }),
-    [weeks],
-  );
+  const monthSpans = useMemo(() => buildHeatmapMonthSpans(weeks), [weeks]);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog?.open) dialog?.showModal();
@@ -341,9 +357,9 @@ function ListeningHeatmapDialog({
       aria-labelledby="full-heatmap-title"
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/30 p-4 backdrop-blur-sm backdrop:bg-transparent sm:p-8"
+      className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex sm:p-8 dark:bg-black/52"
     >
-      <section className="home-heatmap-dialog-panel w-full max-w-[980px] overflow-hidden rounded-[1.75rem] border border-white/70 bg-[#faf9fd] p-6 shadow-2xl">
+      <section className="home-heatmap-dialog-panel aria-canvas-sheet w-full max-w-[980px] overflow-hidden rounded-[1.75rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="full-heatmap-title" className="flex items-center gap-2 text-2xl font-semibold text-neutral-900">
@@ -386,8 +402,14 @@ function ListeningHeatmapDialog({
             className="home-heatmap-months mb-1.5 grid gap-[3px] pl-6"
             style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}
           >
-            {monthLabels.map((label, index) => (
-              <span key={`${label}-${index}`} className="truncate text-[11px] font-medium text-neutral-400">{label}</span>
+            {monthSpans.map((item) => (
+              <span
+                key={item.key}
+                style={{ gridColumn: `${item.startCol} / span ${item.span}` }}
+                className="overflow-visible whitespace-nowrap text-[11px] font-medium text-neutral-400"
+              >
+                {item.label}
+              </span>
             ))}
           </div>
           <div className="flex items-stretch gap-1.5">
@@ -515,15 +537,18 @@ export function HomeSurface({
               <div className="home-hero-copy">
                 <p className="home-greeting"><span className="home-greeting-mark" />{greeting}</p>
                 <h1 className="home-hero-title">音乐从这里开始。</h1>
-                <p className="home-hero-subtitle">愿今天的你，也能被喜欢的旋律温柔以待。</p>
-                <p className="home-hero-caption">YOUR LISTENING SPACE</p>
+                <p className="home-hero-subtitle tabular-nums">
+                  {snapshot.today.length > 0
+                    ? `今日已听 ${snapshot.today.length} 首 · ${formatListeningTime(snapshot.todaySeconds)}`
+                    : "挑一首歌，开始今天"}
+                </p>
               </div>
               <div className="home-song-card">
                 <div className="home-song-poster" aria-hidden="true">{hasTrack ? <CoverArt track={activeTrack} className="size-full" /> : <Music2 />}</div>
                 <div className="home-song-poster-shade" aria-hidden="true" />
                 <div className="home-song-row">
                   <button className="home-song-info" onClick={hasTrack ? onOpenPlayer : () => onNavigate("local")} aria-label={hasTrack ? "打开正在播放" : "打开本地音乐"}>
-                    <span className="home-song-meta"><strong>{hasTrack ? <CopyableTrackText track={activeTrack} field="title" marquee={false}>{activeTrack.title}</CopyableTrackText> : "挑一首喜欢的歌"}</strong><span>{hasTrack ? <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText> : "让音乐陪你一会儿"}</span></span>
+                    <span className="home-song-meta"><strong>{hasTrack ? <CopyableTrackText track={activeTrack} field="title">{activeTrack.title}</CopyableTrackText> : "挑一首喜欢的歌"}</strong><span>{hasTrack ? <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText> : "让音乐陪你一会儿"}</span></span>
                   </button>
                   <button className="home-song-play" onClick={hasTrack ? onTogglePlay : () => onNavigate("local")} aria-label={hasTrack ? (playing ? "暂停播放" : "继续播放") : "打开本地音乐"}>{playing && hasTrack ? <AriaIcon name="playing" className="size-5" /> : <AriaIcon name="play" className="size-5" />}</button>
                 </div>
@@ -532,7 +557,7 @@ export function HomeSurface({
             </section>
             <section className="home-section home-recent" aria-labelledby="home-recent-title">
               <div className="home-section-heading"><div className="home-section-title-block"><h2 id="home-recent-title">最近播放<span className="home-heading-english">Listening journal</span></h2></div><button className="home-more" onClick={() => onNavigate("history")}>全部记录 <ArrowRight aria-hidden="true" /></button></div>
-              {recentTracks.length ? <div className="home-recent-list">{recentTracks.map(({ track, playedAt }, index) => <button key={track.id} className="home-recent-track" onClick={() => onPickTrack(track.id)} aria-label={`播放 ${track.title}`}><span className="home-recent-index">{String(index + 1).padStart(2, "0")}</span><span className="home-recent-art"><CoverArt track={track} className="size-full rounded-[inherit]" /></span><span className="home-recent-meta"><strong className="home-recent-title flex items-center gap-1.5"><span className="min-w-0 truncate"><CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText></span><SourceLogo source={track.source} className="size-3.5 shrink-0" /></strong></span><span className="home-recent-artist"><CopyableTrackText track={track} field="artist">{track.artist}</CopyableTrackText></span><time className="home-recent-date" dateTime={new Date(playedAt).toISOString()}>{playedAtLabel(playedAt)}</time><span className="home-card-play"><Play className="fill-current" aria-hidden="true" /></span></button>)}</div> : <div className="home-recent-empty"><span className="home-empty-disc"><Disc3 aria-hidden="true" /></span><span><strong>下一首歌，就是故事的开始</strong><small>开始听一首歌，这里会记住你喜欢的声音。</small></span><button onClick={() => onNavigate("local")}>开始聆听 <ArrowRight aria-hidden="true" /></button></div>}
+              {recentTracks.length ? <div className="home-recent-list">{recentTracks.map(({ track, playedAt }, index) => <button key={track.id} className="home-recent-track" onClick={() => onPickTrack(track.id)} aria-label={`播放 ${track.title}`}><span className="home-recent-index">{String(index + 1).padStart(2, "0")}</span><span className="home-recent-art"><CoverArt track={track} className="size-full rounded-[inherit]" /></span><span className="home-recent-meta"><strong className="home-recent-title flex items-center gap-1.5"><span className="min-w-0 max-w-full flex-1"><CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText></span><SourceLogo source={track.source} className="size-3.5 shrink-0" /></strong></span><span className="home-recent-artist"><CopyableTrackText track={track} field="artist">{track.artist}</CopyableTrackText></span><time className="home-recent-date" dateTime={new Date(playedAt).toISOString()}>{playedAtLabel(playedAt)}</time><span className="home-card-play"><Play className="fill-current" aria-hidden="true" /></span></button>)}</div> : <div className="home-recent-empty"><span className="home-empty-disc"><Disc3 aria-hidden="true" /></span><span><strong>下一首歌，就是故事的开始</strong><small>开始听一首歌，这里会记住你喜欢的声音。</small></span><button onClick={() => onNavigate("local")}>开始聆听 <ArrowRight aria-hidden="true" /></button></div>}
             </section>
           </div>
           <TodayListening snapshot={snapshot} month={month} onOpenHeatmap={() => setHeatmapOpen(true)} />

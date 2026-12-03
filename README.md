@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/v0.9.0-8b5cf6?style=flat-square" alt="version 0.9.0" />
+  <img src="https://img.shields.io/badge/v0.9.1-8b5cf6?style=flat-square" alt="version 0.9.1" />
   <img src="https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-3b82f6?style=flat-square" alt="License CC BY-NC-SA 4.0" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS-6366f1?style=flat-square" alt="Windows and macOS" />
   <img src="https://img.shields.io/badge/WASAPI%20%7C%20Hi--Res-ec4899?style=flat-square" alt="WASAPI and Hi-Res Audio" />
@@ -53,7 +53,7 @@
 - **低开销顺滑动态频谱**：`1024` 点 FFT 搭配 Mel 感知频率分布与 30fps 节流渲染（后台/隐藏自动暂停），紧凑匹配 WASAPI 与 mpv 时间同步阈值，兼顾低频分离度与极低 CPU 占用。
 
 ### 歌词、一起听与平时顺手的小细节
-- **桌面歌词摆件**：支持「晶透画框」（带专辑封面光晕徽章）与「无界悬浮」双样式切换，鼠标穿透锁定、自定义毛玻璃右键菜单与屏幕坐标丝滑拖拽，日常桌面常驻不打扰。
+- **桌面歌词摆件**：支持「晶透画框」「无界悬浮」「纸墨书签」「黑胶铭牌」「极简胶囊」五款样式自由切换，鼠标穿透锁定、自定义毛玻璃右键菜单与屏幕坐标丝滑拖拽，日常桌面常驻不打扰。
 - **Aria 官方一起听**：内置 **Cloudflare 信令**、**自建信令节点**与**房主直连**三种互通模式，采用共享专辑画框 + 5 席位听众沙龙与在线状态同步，支持房间队列协同点歌、NTP 对时与微调变速同步，以及网易云 VIP / QQ 会员 / B站大会员（`Hi-Res` / `杜比`）高音质跨端中继（严格剥离敏感登录请求头，同时保留网易云官方一起听入口）。
 - **逐字 & 配对双语歌词**：支持逐字推进和外文+中文译文成对排版，一键切换「仅原文 / 双语」；本地老歌还能联网补全封面、简介和歌词。
 - **听歌方格 & 听歌洞察**：主页内嵌本月聆听声迹，点开放大看全年 1 月 1 日 — 12 月 31 日的听歌分布，还能按年翻看；也有重构过的「听歌洞察」统计页，方便回头看看最近都偏爱听什么。

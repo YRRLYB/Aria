@@ -54,11 +54,12 @@ export function SpectrumCanvas({
 
     let frame = 0;
     let scheduled = false;
+    let inViewport = true;
     let prepared: PreparedCanvas | null = null;
     const renderCacheRef: { current: SpectrumRenderCache | null } = { current: null };
 
     const schedule = () => {
-      if (scheduled || document.hidden) return;
+      if (scheduled || document.hidden || !inViewport) return;
       scheduled = true;
       frame = window.requestAnimationFrame(() => {
         scheduled = false;
@@ -67,10 +68,12 @@ export function SpectrumCanvas({
     };
 
     const draw = () => {
-      if (document.hidden) return;
+      if (document.hidden || !inViewport) return;
       const inputs = inputsRef.current;
       const now = performance.now();
-      if (now - lastPaintAtRef.current < 33) {
+      // Keep native 60fps on 60Hz panels (no skipped vsync frames) while capping
+      // 120Hz/144Hz/240Hz monitors at ~60fps to save CPU/GPU budget.
+      if (now - lastPaintAtRef.current < 15.2) {
         schedule();
         return;
       }
@@ -98,12 +101,32 @@ export function SpectrumCanvas({
     };
 
     prepared = syncCanvas(canvas);
-    const observer = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver(() => {
       prepared = syncCanvas(canvas);
       renderCacheRef.current = null;
       schedule();
     });
-    observer.observe(canvas);
+    resizeObserver.observe(canvas);
+    const intersectionObserver =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              const visible = entries.some((entry) => entry.isIntersecting);
+              if (visible === inViewport) return;
+              inViewport = visible;
+              if (!visible && (scheduled || frame)) {
+                window.cancelAnimationFrame(frame);
+                frame = 0;
+                scheduled = false;
+              } else if (visible && !document.hidden) {
+                lastPaintAtRef.current = 0;
+                draw();
+              }
+            },
+            { threshold: 0.01 },
+          )
+        : null;
+    intersectionObserver?.observe(canvas);
     const onVisibilityChange = () => {
       if (document.hidden) {
         if (scheduled || frame) {
@@ -111,7 +134,8 @@ export function SpectrumCanvas({
           frame = 0;
           scheduled = false;
         }
-      } else {
+      } else if (inViewport) {
+        lastPaintAtRef.current = 0;
         draw();
       }
     };
@@ -120,7 +144,8 @@ export function SpectrumCanvas({
     draw();
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      observer.disconnect();
+      resizeObserver.disconnect();
+      intersectionObserver?.disconnect();
       if (scheduled || frame) window.cancelAnimationFrame(frame);
       scheduled = false;
     };
@@ -142,18 +167,16 @@ type PreparedCanvas = {
   width: number;
 };
 
-// Colors and the baseline gradient are expensive to rebuild every frame
-// (~130 hex parses + a gradient allocation), so they are precomputed per
-// palette/live/width combination and looked up while painting.
+// Colors and gradients are expensive to rebuild every frame, so they are
+// precomputed per palette/live/width combination and reused to draw all 64
+// bars in 3 total canvas fill/stroke passes.
 type SpectrumRenderCache = {
   key: string;
   baselineGradient: CanvasGradient;
-  barStyles: string[];
-  highlightStyles: string[];
+  barGradient: CanvasGradient;
+  highlightGradient: CanvasGradient;
   peakStyle: string;
 };
-
-const toneSteps = 48;
 
 function buildRenderCache(
   context: CanvasRenderingContext2D,
@@ -161,16 +184,24 @@ function buildRenderCache(
   palette: CoverPalette,
   live: boolean,
 ): SpectrumRenderCache {
-  const barStyles: string[] = [];
-  const highlightStyles: string[] = [];
-  for (let index = 0; index <= toneSteps; index += 1) {
-    const tone = blendHex(palette.primary, palette.secondary, index / toneSteps);
-    const settled = live ? tone : blendHex(tone, "#cfd6df", 0.15);
-    barStyles.push(colorWithAlpha(settled, live ? 0.82 : 0.58));
-    highlightStyles.push(
-      colorWithAlpha(blendHex(settled, "#ffffff", live ? 0.16 : 0.08), live ? 0.38 : 0.22),
-    );
-  }
+  const startTone = live ? palette.primary : blendHex(palette.primary, "#cfd6df", 0.15);
+  const midTone = blendHex(startTone, live ? palette.secondary : blendHex(palette.secondary, "#cfd6df", 0.15), 0.5);
+  const endTone = live ? palette.secondary : blendHex(palette.secondary, "#cfd6df", 0.15);
+
+  const barGradient = context.createLinearGradient(0, 0, width, 0);
+  barGradient.addColorStop(0, colorWithAlpha(startTone, live ? 0.84 : 0.58));
+  barGradient.addColorStop(0.55, colorWithAlpha(midTone, live ? 0.86 : 0.58));
+  barGradient.addColorStop(1, colorWithAlpha(endTone, live ? 0.88 : 0.58));
+
+  const highlightGradient = context.createLinearGradient(0, 0, width, 0);
+  highlightGradient.addColorStop(
+    0,
+    colorWithAlpha(blendHex(startTone, "#ffffff", live ? 0.18 : 0.08), live ? 0.38 : 0.22),
+  );
+  highlightGradient.addColorStop(
+    1,
+    colorWithAlpha(blendHex(endTone, "#ffffff", live ? 0.2 : 0.08), live ? 0.42 : 0.22),
+  );
 
   const baselineGradient = context.createLinearGradient(0, 0, width, 0);
   baselineGradient.addColorStop(0, "rgba(255,255,255,0)");
@@ -182,8 +213,8 @@ function buildRenderCache(
   return {
     key: `${width}|${palette.primary}|${palette.secondary}|${live ? 1 : 0}`,
     baselineGradient,
-    barStyles,
-    highlightStyles,
+    barGradient,
+    highlightGradient,
     peakStyle: colorWithAlpha(palette.secondary, live ? 0.85 : 0.34),
   };
 }
@@ -219,25 +250,23 @@ function renderSpectrum(
   context.lineTo(width, baseline + 1.5 * dpr);
   context.stroke();
 
-  // Bars sharing a quantized tone slot accumulate into one Path2D and fill in
-  // a single draw call, replacing ~130 per-frame path builds + fills with a
-  // handful. Peak dots share one path/fill as well. The inner highlight layer
-  // is skipped for near-empty bars where it would be invisible anyway.
-  const barPaths: Array<Path2D | null> = [];
-  const highlightPaths: Array<Path2D | null> = [];
+  const barPath = new Path2D();
+  const highlightPath = new Path2D();
   const peakPath = new Path2D();
   const minHighlightHeight = 6 * dpr;
   const peakRadius = Math.min(2.15 * dpr, barWidth / 2);
+  let hasHighlight = false;
+  let hasPeak = false;
 
   for (let index = 0; index < bandCount; index += 1) {
     const x = index * (barWidth + gap);
     const level = Math.max(0, levels[index]);
     const heightRatio = Math.pow(level, 0.84);
     const barHeight = Math.max(2.2 * dpr, heightRatio * maxBarHeight);
-    const toneIndex = Math.round(clamp(index / Math.max(1, bandCount - 1) * 0.78 + level * 0.28, 0, 1) * toneSteps);
-    (barPaths[toneIndex] ??= new Path2D()).roundRect(x, baseline - barHeight, barWidth, barHeight, radius);
+    barPath.roundRect(x, baseline - barHeight, barWidth, barHeight, radius);
     if (barHeight > minHighlightHeight) {
-      (highlightPaths[toneIndex] ??= new Path2D()).roundRect(
+      hasHighlight = true;
+      highlightPath.roundRect(
         x + barWidth * 0.12,
         baseline - barHeight * 0.76,
         barWidth * 0.76,
@@ -248,26 +277,23 @@ function renderSpectrum(
 
     const peak = peaks[index];
     if (peak >= 0.055) {
+      hasPeak = true;
       const y = baseline - Math.max(3 * dpr, Math.pow(peak, 0.92) * maxBarHeight) - 4 * dpr;
       peakPath.moveTo(x + barWidth / 2 + peakRadius, y);
       peakPath.arc(x + barWidth / 2, y, peakRadius, 0, Math.PI * 2);
     }
   }
 
-  for (let toneIndex = 0; toneIndex < barPaths.length; toneIndex += 1) {
-    const barPath = barPaths[toneIndex];
-    if (!barPath) continue;
-    context.fillStyle = cache.barStyles[toneIndex];
-    context.fill(barPath);
-    const highlightPath = highlightPaths[toneIndex];
-    if (highlightPath) {
-      context.fillStyle = cache.highlightStyles[toneIndex];
-      context.fill(highlightPath);
-    }
+  context.fillStyle = cache.barGradient;
+  context.fill(barPath);
+  if (hasHighlight) {
+    context.fillStyle = cache.highlightGradient;
+    context.fill(highlightPath);
   }
-
-  context.fillStyle = cache.peakStyle;
-  context.fill(peakPath);
+  if (hasPeak) {
+    context.fillStyle = cache.peakStyle;
+    context.fill(peakPath);
+  }
 }
 
 function syncCanvas(canvas: HTMLCanvasElement): PreparedCanvas | null {

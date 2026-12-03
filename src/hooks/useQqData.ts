@@ -158,15 +158,15 @@ export function useQqData({ connected, applyTrackUpdate }: {
 
   // —— QQ 推荐流(官方榜单聚合) ——
 
-  const loadDaily = useCallback(async () => {
-    if (dailyLoadedRef.current || dailyLoading) return;
+  const loadDaily = useCallback(async (force = false) => {
+    if ((dailyLoadedRef.current && !force) || dailyLoading) return;
     setDailyLoading(true);
     setDailyError(null);
     try {
-      const result = await api.getSourceDailyTracks("qq");
+      const result = await api.getSourceDailyTracks("qq", { refresh: force });
       const tracks = result.tracks.map((track, index) => providerTrackToUiTrack(track, index));
       dailyLoadedRef.current = true;
-      setDailyTracks((current) => mergeTracks([...current, ...tracks]));
+      setDailyTracks((current) => (force ? tracks : mergeTracks([...current, ...tracks])));
     } catch (error) {
       setDailyError(error instanceof Error ? error.message : "QQ 每日推荐加载失败");
     } finally {

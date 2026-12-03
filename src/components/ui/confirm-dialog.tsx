@@ -88,7 +88,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               aria-label="取消确认"
-              className="absolute inset-0 cursor-default bg-neutral-950/35 backdrop-blur-[4px]"
+              className="absolute inset-0 cursor-default bg-black/28 dark:bg-black/52"
               onClick={() => closeWith(false)}
             />
             <motion.section
@@ -96,7 +96,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
               aria-modal="true"
               aria-labelledby="aria-confirm-title"
               aria-describedby={pending.options.description ? "aria-confirm-desc" : undefined}
-              className="aria-confirm-sheet relative z-10 w-full max-w-[23.5rem] origin-center rounded-[1.5rem] p-5 text-left"
+              className="aria-confirm-sheet aria-canvas-sheet relative z-10 w-full max-w-[23.5rem] origin-center rounded-[1.5rem] p-5 text-left"
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 6 }}

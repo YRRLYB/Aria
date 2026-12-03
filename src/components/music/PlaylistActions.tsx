@@ -5,6 +5,7 @@ import type { LocalPlaylist } from "@/lib/localPlaylists";
 import { type ProviderPlaylist } from "@/lib/api";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { PlaylistTrackBrowser } from "./PlaylistTrackBrowser";
 import { CoverArt, EmptyState } from "./shared";
 
@@ -98,8 +99,8 @@ export function AddToPlaylistDialog({ initialTracks, initialPlaylistId, existing
     onClose();
   }
 
-  return <dialog ref={dialogRef} aria-labelledby="add-playlist-title" onCancel={(event) => { event.preventDefault(); if (!busyRef.current) onClose(); }} className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/25 p-4 backdrop-blur-sm backdrop:bg-transparent sm:p-8" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
-    <section role="dialog" aria-modal="true" aria-labelledby="add-playlist-title" className={isVisualPicker ? "flex h-[82vh] max-h-[780px] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/70 bg-[#faf9fd] p-5 shadow-2xl sm:p-6" : "flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-white/70 bg-[#faf9fd] p-6 shadow-2xl"}>
+  return <dialog ref={dialogRef} aria-labelledby="add-playlist-title" onCancel={(event) => { event.preventDefault(); if (!busyRef.current) onClose(); }} className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex sm:p-8 dark:bg-black/52" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+    <section role="dialog" aria-modal="true" aria-labelledby="add-playlist-title" className={isVisualPicker ? "aria-canvas-sheet flex h-[82vh] max-h-[780px] w-full max-w-3xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6" : "aria-canvas-sheet flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-6 shadow-2xl"}>
       <div className="flex shrink-0 items-center justify-between gap-4"><h2 id="add-playlist-title" className="text-xl font-semibold">添加歌曲到歌单</h2><Button variant="ghost" size="icon" disabled={saving} aria-label="关闭加入歌单" onClick={onClose}><X /></Button></div>
       {initialTracks.length > 0 && onAddLocal && (
         <section className="mt-4 rounded-2xl border border-violet-100 bg-white/70 p-4">
@@ -114,7 +115,7 @@ export function AddToPlaylistDialog({ initialTracks, initialPlaylistId, existing
           </div>
           {localCreateOpen ? (
             <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); submitLocal(); }}>
-              <input autoFocus maxLength={80} value={newLocalName} onChange={(event) => setNewLocalName(event.target.value)} placeholder="新歌单名称" aria-label="新 Aria 歌单名称" className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm outline-none" />
+              <Input autoFocus maxLength={80} value={newLocalName} onChange={(event) => setNewLocalName(event.target.value)} placeholder="新歌单名称" aria-label="新 Aria 歌单名称" className="min-w-0 flex-1" />
               <Button type="submit" size="sm" disabled={!newLocalName.trim() || !onCreateLocal}>新建并加入</Button>
             </form>
           ) : (
@@ -156,7 +157,7 @@ export function AddToPlaylistDialog({ initialTracks, initialPlaylistId, existing
               : [{ value: "", label: "暂无可编辑歌单" }]
           }
         /><Button size="sm" variant="glass" disabled={saving} onClick={() => setCreateOpen((value) => !value)}>{createOpen ? "取消新建" : "新建歌单"}</Button></div>
-        {createOpen && <input autoFocus aria-label="新歌单名称" maxLength={40} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="新歌单名称" disabled={saving} className="mt-3 shrink-0 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm outline-none" />}
+        {createOpen && <Input autoFocus aria-label="新歌单名称" maxLength={40} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="新歌单名称" disabled={saving} className="mt-3 shrink-0" />}
         {isVisualPicker ? (
           <PlaylistTrackBrowser
             mode="netease"

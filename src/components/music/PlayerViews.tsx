@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AnimatePresence, motion } from "framer-motion";
 import { lazy, Suspense } from "react";
 import {
+  Activity,
+  ArrowLeftRight,
   AudioLines,
   Captions,
   Copy,
@@ -23,6 +25,7 @@ import { normalizeBilingualLyrics } from "@/lib/lyricNormalize";
 import { SpectrumCanvas } from "@/components/music/SpectrumCanvas";
 import { CopyableTrackText, CoverArt } from "@/components/music/shared";
 import { VideoStage } from "@/components/music/VideoStage";
+import type { DesktopLyricsStyle } from "@/lib/api";
 import type { VideoControl } from "@/hooks/useVideoPlayback";
 import type { Track } from "@/data/music";
 import { copyArtworkToClipboard } from "@/lib/clipboard";
@@ -45,6 +48,7 @@ import { formatYoutubeVideoOffset } from "@/lib/youtubeVideoOffset";
 import { BILIBILI_LYRICS_ENABLED, BILIBILI_VIDEO_ENABLED, canPlayTrackVideo, isStandaloneMvSource } from "@/lib/features";
 import { getPlaybackTime, subscribePlaybackTime, usePlaybackTime } from "@/lib/playbackClock";
 import { LyricContextMenu, type LyricContextMenuTarget } from "./LyricContextMenu";
+import { LosslessAuditPopover } from "./LosslessAuditPopover";
 import { cn } from "@/lib/utils";
 const SongEncyclopediaDialog = lazy(() => import("./SongEncyclopediaDialog"));
 
@@ -805,6 +809,7 @@ export function PlayerSurface({
   playbackSpeed = 1,
   onPlaybackSpeedChange,
   playbackSpeedLocked = false,
+  playbackSpeedHint,
   sleepTimerMode = "off",
   sleepTimerRemainingSec = null,
   onSleepTimerSelect,
@@ -813,9 +818,16 @@ export function PlayerSurface({
   crossfadeBypassed = false,
   desktopLyricsOpen = false,
   desktopLyricsLocked = false,
+  desktopLyricsStyle = "glass",
   onToggleDesktopLyrics,
   onToggleDesktopLyricsLock,
+  onDesktopLyricsStyleChange,
   onSeek,
+  activeStreamUrl,
+  normalizationEnabled = false,
+  crossSourceActive = null,
+  onOpenCrossSource,
+  onClearCrossSource,
 }: {
   activeTrack: Track;
   palette: CoverPalette;
@@ -876,6 +888,7 @@ export function PlayerSurface({
   playbackSpeed?: number;
   onPlaybackSpeedChange?: (speed: number) => void;
   playbackSpeedLocked?: boolean;
+  playbackSpeedHint?: string;
   sleepTimerMode?: "off" | "duration" | "track-end";
   sleepTimerRemainingSec?: number | null;
   onSleepTimerSelect?: (option: "off" | "track-end" | number) => void;
@@ -884,16 +897,23 @@ export function PlayerSurface({
   crossfadeBypassed?: boolean;
   desktopLyricsOpen?: boolean;
   desktopLyricsLocked?: boolean;
+  desktopLyricsStyle?: DesktopLyricsStyle;
   onToggleDesktopLyrics?: () => void;
   onToggleDesktopLyricsLock?: () => void;
+  onDesktopLyricsStyleChange?: (style: DesktopLyricsStyle) => void;
   onSeek: (time: number) => void;
+  activeStreamUrl?: string;
+  normalizationEnabled?: boolean;
+  crossSourceActive?: { source: Track["source"]; title: string; quality: Track["quality"] } | null;
+  onOpenCrossSource?: () => void;
+  onClearCrossSource?: () => void;
 }) {
   const canPlayVideo = canPlayTrackVideo(activeTrack);
   const showVideo = canPlayVideo && videoMode;
   void videoAudioUrlOverride;
-  const themePrimary = colorWithAlpha(palette.primary, 0.34);
-  const themeSecondary = colorWithAlpha(palette.secondary, 0.24);
-  const themeSoft = colorWithAlpha(palette.primary, 0.12);
+  const themePrimary = colorWithAlpha(palette.primary, 0.36);
+  const themeSecondary = colorWithAlpha(palette.secondary, 0.26);
+  const themeSoft = colorWithAlpha(palette.primary, 0.14);
   const availableLevels = activeTrack.availableLevels ?? [];
   const qualitySwitchableSource =
     activeTrack.source === "netease" ||
@@ -909,6 +929,7 @@ export function PlayerSurface({
     : qualityLevel;
   const [artworkMenuPosition, setArtworkMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [songOptionsOpen, setSongOptionsOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const [encyclopediaOpen, setEncyclopediaOpen] = useState(false);
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
   const canReplaceArtwork = activeTrack.source === "local";
@@ -916,22 +937,28 @@ export function PlayerSurface({
   useEffect(() => {
     setArtworkMenuPosition(null);
     setSongOptionsOpen(false);
+    setAuditOpen(false);
     setEncyclopediaOpen(false);
   }, [activeTrack.id]);
 
   useEffect(() => {
-    if (!artworkMenuPosition && !songOptionsOpen) return;
-    const closeMenu = () => {
+    if (!artworkMenuPosition && !songOptionsOpen && !auditOpen) return;
+    const closePointerMenus = () => {
+      setArtworkMenuPosition(null);
+      setSongOptionsOpen(false);
+      setAuditOpen(false);
+    };
+    const closeFocusMenus = () => {
       setArtworkMenuPosition(null);
       setSongOptionsOpen(false);
     };
-    window.addEventListener("pointerdown", closeMenu);
-    window.addEventListener("blur", closeMenu);
+    window.addEventListener("pointerdown", closePointerMenus);
+    window.addEventListener("blur", closeFocusMenus);
     return () => {
-      window.removeEventListener("pointerdown", closeMenu);
-      window.removeEventListener("blur", closeMenu);
+      window.removeEventListener("pointerdown", closePointerMenus);
+      window.removeEventListener("blur", closeFocusMenus);
     };
-  }, [artworkMenuPosition, songOptionsOpen]);
+  }, [artworkMenuPosition, songOptionsOpen, auditOpen]);
 
   function openArtworkMenu(event: ReactMouseEvent<HTMLElement>) {
     event.preventDefault();
@@ -953,11 +980,11 @@ export function PlayerSurface({
 
   return (
     <div
-      className="player-surface relative grid h-full max-h-full min-h-0 overflow-hidden rounded-[1.5rem] border border-white/55 shadow-[0_22px_70px_rgba(47,55,76,0.12)]"
+      className="player-surface relative grid h-full max-h-full min-h-0 overflow-hidden rounded-[1.5rem]"
       style={{
         ["--track-accent" as string]: palette.primary,
         ["--track-accent-fg" as string]: accentForeground,
-        background: `linear-gradient(135deg, ${themePrimary}, var(--player-sheen) 42%, ${themeSecondary})`,
+        background: `linear-gradient(135deg, ${themePrimary}, var(--player-sheen) 44%, ${themeSecondary})`,
       }}
     >
       {encyclopediaOpen && <Suspense fallback={null}><SongEncyclopediaDialog key={activeTrack.id} track={activeTrack} onClose={() => setEncyclopediaOpen(false)} /></Suspense>}
@@ -1003,18 +1030,13 @@ export function PlayerSurface({
         </div>
       )}
       <div
-        className="pointer-events-none absolute inset-0 opacity-70"
+        className="pointer-events-none absolute inset-0 opacity-75"
         style={{
-          background: `radial-gradient(circle at 28% 32%, ${palette.primary}38, transparent 24rem), radial-gradient(circle at 82% 78%, ${palette.secondary}28, transparent 18rem)`,
+          background: `radial-gradient(circle at 28% 32%, ${palette.primary}3a, transparent 24rem), radial-gradient(circle at 82% 78%, ${palette.secondary}2e, transparent 18rem)`,
         }}
       />
       <div className="relative grid h-full min-h-0 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] 2xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-        <div
-          className="relative min-h-[260px] overflow-hidden bg-neutral-950 lg:h-full lg:min-h-0"
-          style={{
-            background: `linear-gradient(145deg, ${palette.primary}30, ${palette.secondary}18, var(--cover-lift))`,
-          }}
-        >
+        <div className="relative min-h-[260px] overflow-hidden bg-transparent lg:h-full lg:min-h-0">
           <div className="absolute inset-0" data-taskbar-anchor="player-cover">
             {activeTrack.id === "idle" ? (
               <div
@@ -1027,7 +1049,7 @@ export function PlayerSurface({
                 </div>
               </div>
             ) : (
-              <div className={cn("aria-cover-breathe size-full origin-center", playing ? "scale-100" : "scale-[0.985]")}>
+              <div className={cn("aria-cover-breathe size-full origin-center", playing ? "scale-[1.015]" : "scale-100")}>
                 <CoverArt
                   track={activeTrack}
                   className="size-full"
@@ -1038,20 +1060,76 @@ export function PlayerSurface({
               </div>
             )}
           </div>
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/6 via-transparent to-black/10" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/5 via-transparent to-black/10" />
         </div>
 
         <div
           className="player-detail-panel no-scrollbar flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto p-5 pb-6 sm:p-7 sm:pb-8 2xl:p-9 2xl:pb-10"
           style={{ background: `linear-gradient(160deg, var(--player-panel-sheen), ${themeSoft} 48%, ${themeSecondary})` }}
         >
-          <div className="min-w-0 shrink-0">
+          <div className="relative min-w-0 shrink-0">
             <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1 py-1">
-                <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-500">{sourceLabel[activeTrack.source]} · {exclusiveMode ? "直通播放" : "正在播放"}</p>
-                <p className="mt-1 whitespace-nowrap text-xs font-medium leading-5 text-neutral-600">{formatAudioDetail(activeTrack)} <span className="text-neutral-400">· {activeTrack.duration}</span></p>
+              <div className="min-w-0 flex-1 py-0.5">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-neutral-500">
+                  <span className="truncate">
+                    {sourceLabel[activeTrack.source]} · {exclusiveMode ? "直通" : crossSourceActive ? "跨源中" : "正在播放"}
+                  </span>
+                  {onOpenCrossSource && activeTrack.id !== "idle" && (
+                    <button
+                      type="button"
+                      onClick={onOpenCrossSource}
+                      title={
+                        crossSourceActive
+                          ? `当前已跨源至 ${sourceLabel[crossSourceActive.source]}（点击更换或恢复原音源）`
+                          : "跨源搜索并无缝切换其他可用音源"
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1 normal-case tracking-normal underline-offset-2 transition hover:underline",
+                        crossSourceActive
+                          ? "text-[var(--accent)]"
+                          : "text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-100",
+                      )}
+                    >
+                      <ArrowLeftRight className="size-3" />
+                      {crossSourceActive ? `已换源 (${sourceLabel[crossSourceActive.source]})` : "换源"}
+                    </button>
+                  )}
+                  {crossSourceActive && onClearCrossSource && (
+                    <button
+                      type="button"
+                      onClick={onClearCrossSource}
+                      className="normal-case tracking-normal font-medium text-neutral-400 underline-offset-2 hover:text-neutral-700 hover:underline dark:hover:text-neutral-200"
+                    >
+                      恢复原源
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={activeTrack.id === "idle"}
+                    aria-expanded={auditOpen}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      setSongOptionsOpen(false);
+                      setAuditOpen((prev) => !prev);
+                    }}
+                    title="查看音频信号链与真假无损频谱鉴伪"
+                    className={cn(
+                      "-ml-2 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 py-1 text-xs font-medium leading-4 tabular-nums transition-[background-color,border-color,color] duration-150 disabled:opacity-50",
+                      auditOpen
+                        ? "border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] text-[var(--text-primary)]"
+                        : "bg-transparent text-neutral-600 hover:border-[var(--canvas-border-subtle)] hover:bg-[var(--canvas-wash)] hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white",
+                    )}
+                  >
+                    <Activity className="size-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="whitespace-nowrap">
+                      {formatAudioDetail(activeTrack)} <span className="text-neutral-400">· {activeTrack.duration}</span>
+                    </span>
+                  </button>
+                </div>
               </div>
-              <div className="player-header-actions ml-auto flex shrink-0 items-center gap-2">
+              <div className="player-header-actions ml-auto flex shrink-0 items-center gap-1.5">
                 {activeTrack.source === "netease" && /^\d{1,20}$/.test(activeTrack.providerId ?? activeTrack.id.replace(/^netease:/, "")) && <Button variant="glass" size="icon" aria-label="歌曲百科" title="歌曲百科与制作人员" onClick={() => setEncyclopediaOpen(true)}><BookOpen /></Button>}
                 <AddToPlaylistButton track={activeTrack} />
                 <div className="relative">
@@ -1133,11 +1211,15 @@ export function PlayerSurface({
                           <div>
                             <div className="flex items-center justify-between text-[11px] text-neutral-500">
                               <span className="font-medium">播放倍速</span>
-                              {playbackSpeedLocked && <span className="text-[10px] text-amber-600">一起听锁定 1.0x</span>}
+                              {(playbackSpeedHint || playbackSpeedLocked) && (
+                                <span className={cn("text-[10px]", playbackSpeedLocked ? "text-amber-600" : "text-[var(--accent)]")}>
+                                  {playbackSpeedHint ?? "一起听锁定 1.0x"}
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1.5 grid grid-cols-6 gap-1 rounded-xl bg-neutral-950/[0.05] p-1">
                               {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => {
-                                const active = Math.abs((playbackSpeedLocked ? 1 : playbackSpeed) - speed) < 0.01;
+                                const active = Math.abs(playbackSpeed - speed) < 0.01;
                                 return (
                                   <button
                                     key={speed}
@@ -1245,6 +1327,39 @@ export function PlayerSurface({
                                 {desktopLyricsLocked ? "已锁定穿透" : "鼠标可拖拽"}
                               </button>
                             </div>
+                            {onDesktopLyricsStyleChange && (
+                              <div className="mt-2">
+                                <p className="text-[10px] font-medium text-neutral-400">摆件款式</p>
+                                <div className="mt-1 grid grid-cols-5 gap-1 rounded-xl bg-neutral-950/[0.05] p-1">
+                                  {(
+                                    [
+                                      { id: "glass", label: "晶透" },
+                                      { id: "floating", label: "悬浮" },
+                                      { id: "paper", label: "纸墨" },
+                                      { id: "vinyl", label: "黑胶" },
+                                      { id: "minimal", label: "胶囊" },
+                                    ] as const
+                                  ).map((item) => {
+                                    const active = desktopLyricsStyle === item.id;
+                                    return (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => onDesktopLyricsStyleChange(item.id)}
+                                        className={cn(
+                                          "rounded-lg py-1 text-[11px] font-semibold transition",
+                                          active
+                                            ? "bg-neutral-950 text-white shadow-sm"
+                                            : "text-neutral-500 hover:text-neutral-950",
+                                        )}
+                                      >
+                                        {item.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </motion.div>
@@ -1321,6 +1436,17 @@ export function PlayerSurface({
                 </Button>
               </div>
             </div>
+            <LosslessAuditPopover
+              open={auditOpen}
+              onClose={() => setAuditOpen(false)}
+              track={activeTrack}
+              streamUrl={activeStreamUrl}
+              analyserRef={analyserRef}
+              outputMode={visualizerMode}
+              equalizerEnabled={equalizerEnabled}
+              normalizationEnabled={normalizationEnabled}
+              playbackSpeed={playbackSpeed}
+            />
             {activeTrack.id === "idle" ? (
               <div className="mt-4 rounded-[1.25rem] border border-white/70 bg-white/55 p-5 shadow-sm">
                 <h1 className="text-3xl font-semibold text-neutral-950">暂无播放</h1>
@@ -1376,10 +1502,7 @@ export function PlayerSurface({
               />
             </div>
 
-            <div
-              className="player-quality mt-3 rounded-[1.25rem] border border-white/35 p-3 shadow-sm"
-              style={{ background: `linear-gradient(135deg, var(--player-quality-sheen, rgba(255,255,255,0.28)), ${colorWithAlpha(palette.secondary, 0.1)})` }}
-            >
+            <div className="player-quality mt-3 rounded-[1.25rem] border border-transparent p-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs font-medium text-neutral-500">音质</p>
                 <div className="flex items-center gap-2">

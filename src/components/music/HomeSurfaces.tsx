@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { BarChart3, CalendarDays, Headphones, History, Play, Search, X } from "lucide-react";
+import { BarChart3, CalendarDays, Headphones, History, Play } from "lucide-react";
 import { AriaIcon } from "@/components/icons/aria";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SearchInput } from "@/components/ui/input";
 import { CopyableTrackText, CoverArt, EmptyState, StatTile } from "@/components/music/shared";
 import { useTrackContextMenu } from "@/components/music/TrackContextMenu";
 import { SourceBadge, SourceLogo, type SourceLogoOption } from "@/components/music/SourceLogos";
@@ -359,26 +360,15 @@ export function HistorySurface({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <label className="history-search flex h-9 min-w-[200px] items-center gap-2 rounded-full border px-3 text-xs sm:w-64">
-            <Search className="size-3.5 shrink-0 text-neutral-400" />
-            <input
-              value={filterQuery}
-              onChange={(event) => setFilterQuery(event.target.value)}
-              placeholder="搜索历史歌曲、歌手或专辑"
-              aria-label="搜索播放历史"
-              className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-neutral-400"
-            />
-            {filterQuery && (
-              <button
-                type="button"
-                aria-label="清空历史筛选"
-                className="rounded-full p-0.5 text-neutral-400 transition hover:text-neutral-800"
-                onClick={() => setFilterQuery("")}
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </label>
+          <SearchInput
+            value={filterQuery}
+            onChange={setFilterQuery}
+            placeholder="搜索历史歌曲、歌手或专辑"
+            ariaLabel="搜索播放历史"
+            clearAriaLabel="清空历史筛选"
+            size="sm"
+            className="history-search min-w-[200px] sm:w-64"
+          />
           <Button
             size="sm"
             disabled={!filteredQueue.length}
@@ -405,7 +395,8 @@ export function HistorySurface({
               ["youtube", "YouTube", sourceCounts.youtube, "youtube"],
               ...(sourceCounts.cloud > 0 ? [["cloud", "云盘", sourceCounts.cloud, "cloud"] as const] : []),
             ] as const
-          ).map(([source, label, count, logo]) => {
+          ).filter(([source, _label, count]) => source === "all" || count > 0)
+            .map(([source, label, count, logo]) => {
             const active = sourceFilter === source;
             return (
               <button

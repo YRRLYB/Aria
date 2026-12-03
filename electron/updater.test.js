@@ -5,6 +5,7 @@ const {
   friendlyUpdateError,
   buildUpdaterProxyCandidates,
   compareSemver,
+  isStrictlyNewerVersion,
   formatReleaseNotes,
   isRetriableNetworkError,
   toElectronProxyRules,
@@ -53,5 +54,11 @@ describe("desktop updater helpers", () => {
     expect(compareSemver("0.8.5", "0.8.5")).toBe(0);
     expect(compareSemver("0.8.4", "0.8.5")).toBe(-1);
     expect(compareSemver("0.8.5", "0.8.5-beta.1")).toBe(1);
+    expect(isStrictlyNewerVersion("0.9.0", "0.9.0")).toBe(false);
+    expect(isStrictlyNewerVersion("v0.9.0", "0.9.0")).toBe(false);
+    expect(isStrictlyNewerVersion("0.8.9", "0.9.0")).toBe(false);
+    expect(isStrictlyNewerVersion("0.9.0-beta.1", "0.9.0")).toBe(false);
+    expect(isStrictlyNewerVersion("0.9.1", "0.9.0")).toBe(true);
+    expect(isStrictlyNewerVersion(null, "0.9.0")).toBe(false);
   });
 });

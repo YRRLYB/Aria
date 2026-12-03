@@ -531,4 +531,53 @@ describe("ariaRoomSync utilities", () => {
     expect(sanitizedPayload.coverUrl).toBeNull();
     expect(sanitizedPayload.streamUrl?.length).toBe(1500);
   });
+
+  it("supports synchronized multi-speed playback extrapolation, drift calibration, and state transitions", () => {
+    const baseState: AriaRoomPlaybackState = {
+      nonce: "trk_speed",
+      track: null,
+      nextTrack: null,
+      queue: [],
+      playing: true,
+      positionSec: 10,
+      updatedAtMs: 1_000,
+      serverSeq: 1,
+      playbackRate: 1.5,
+    };
+
+    // 10s elapsed at 1.5x -> +15s = 25s
+    expect(
+      computeExpectedPlaybackSec({
+        playback: baseState,
+        localNowMs: 11_000,
+        clockOffsetMs: 0,
+        clockSynced: true,
+      }),
+    ).toBe(25);
+
+    // Drift micro-speed adjustment scales around baseRate (1.5x)
+    expect(
+      evaluateAriaRoomDrift({ expectedSec: 40, actualSec: 39.4, playing: true, baseRate: 1.5 }),
+    ).toMatchObject({ action: "speed", speed: 1.523, shouldSeek: false });
+    expect(
+      evaluateAriaRoomDrift({ expectedSec: 40, actualSec: 40.7, playing: true, baseRate: 1.5 }),
+    ).toMatchObject({ action: "speed", speed: 1.478, shouldSeek: false });
+    expect(
+      evaluateAriaRoomDrift({ expectedSec: 40, actualSec: 40.1, playing: true, baseRate: 1.5 }),
+    ).toMatchObject({ action: "none", speed: 1.5, shouldSeek: false });
+
+    // speed_change event updates playbackRate and clamps out-of-range values
+    const updated = applyPlaybackSyncToState(baseState, {
+      seq: 2,
+      kind: "speed_change",
+      nonce: "trk_speed",
+      positionSec: 25,
+      startAtHostMs: 11_000,
+      serverTimeMs: 11_000,
+      playbackRate: 2,
+    });
+    expect(updated.playbackRate).toBe(2);
+    expect(updated.playing).toBe(true);
+    expect(updated.positionSec).toBe(25);
+  });
 });

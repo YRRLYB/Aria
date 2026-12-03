@@ -389,7 +389,12 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
       if (!source.getDailyRecommendTracks) {
         throw new SourceError("UNSUPPORTED", `${source.manifest.name}暂不支持每日推荐`, { source: source.manifest.id });
       }
-      res.json({ sourceId: req.params.sourceId, tracks: await source.getDailyRecommendTracks() });
+      const query = z.object({ refresh: z.string().optional() }).parse(req.query);
+      const refresh = query.refresh === "1" || query.refresh === "true";
+      res.json({
+        sourceId: req.params.sourceId,
+        tracks: await source.getDailyRecommendTracks(undefined, { refresh }),
+      });
     } catch (error) {
       next(error);
     }

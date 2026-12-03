@@ -3,6 +3,7 @@ import { Clock3, Cloud, Disc3, Heart, Link2, LoaderCircle, Play, Plus, Radio, Re
 import { AriaIcon } from "@/components/icons/aria";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import type { ProviderPlaylist } from "@/lib/api";
@@ -21,7 +22,7 @@ import { AddToPlaylistButton } from "./PlaylistActions";
 import { BilibiliLinkDialog, LocalPlaylistDetail, LocalPlaylistSurface, type LocalPlaylistSurfaceProps } from "./LocalPlaylistSurfaces";
 import type { PickerPlaylistCatalog } from "./PlaylistTrackBrowser";
 import { SuperMixSurface, type SuperMixSurfaceProps } from "./SuperMixSurfaces";
-import { CopyableTrackText, CoverArt, EmptyState } from "./shared";
+import { ArtistAvatar, CopyableTrackText, CoverArt, EmptyState } from "./shared";
 import { useTrackContextMenu } from "./TrackContextMenu";
 
 // 我喜欢页的来源筛选。YouTube v1 不提供账号收藏（capabilities.liked=false），
@@ -58,10 +59,10 @@ export function CollectionSurface({
     <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
       <div className="aria-page-header flex shrink-0 items-center justify-between gap-3 pb-4">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="aria-flat-well flex size-10 shrink-0 items-center justify-center rounded-xl">{icon}</div>
+          <span className="shrink-0 text-[var(--accent)]" aria-hidden="true">{icon}</span>
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-            <p className="mt-1 text-xs text-neutral-500">{subtitle}</p>
+            <p className="mt-0.5 text-xs text-neutral-500">{subtitle}</p>
           </div>
         </div>
         {onRefresh && (
@@ -233,34 +234,32 @@ export function LikedSurface({
         </Button>
       </div>
 
-      <div className="mt-6 flex shrink-0 flex-wrap items-center gap-2">
-        {(
-          [
-            ["all", "全部", allTracks.length, null],
-            ["local", "本地", localTracks.length, "local"],
-            ["netease", "网易云", neteaseTracks.length, "netease"],
-            ["qq", "QQ 音乐", qqTracks.length, "qq"],
-            ["bilibili", "B站", bilibiliTracks.length, "bilibili"],
-            ["youtube", "YouTube", youtubeTracks.length, "youtube"],
-          ] as const
-        ).map(([source, label, count, logo]) => {
-          const activeSource = likedSource === source;
-          return (
-            <button
-              key={source}
-              type="button"
-              aria-pressed={activeSource}
-              onClick={() => setLikedSource(source)}
-              className={cn(
-                "aria-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium",
-                activeSource && "is-active",
-              )}
-            >
-              {logo && <SourceLogo source={logo} className="size-3.5" />}
-              {label} {count}
-            </button>
-          );
-        })}
+      <div className="mt-5 shrink-0">
+        <SourceToggle
+          value={likedSource}
+          onChange={(source) => {
+            if (
+              source === "all" ||
+              source === "local" ||
+              source === "netease" ||
+              source === "qq" ||
+              source === "bilibili" ||
+              source === "youtube"
+            ) {
+              setLikedSource(source);
+            }
+          }}
+          options={["all", "local", "netease", "qq", "bilibili", "youtube"]}
+          counts={{
+            all: allTracks.length,
+            local: localTracks.length,
+            netease: neteaseTracks.length,
+            qq: qqTracks.length,
+            bilibili: bilibiliTracks.length,
+            youtube: youtubeTracks.length,
+          }}
+          ariaLabel="我喜欢来源"
+        />
       </div>
 
       {bilibiliConnected && bilibiliError && (likedSource === "all" || likedSource === "bilibili") && (
@@ -646,7 +645,8 @@ export function PlaylistSurface({
     <div className="aria-page-shell no-scrollbar h-full min-h-[620px] overflow-y-auto rounded-[1.5rem] p-5 sm:p-7">
       <div className="aria-page-header flex items-center justify-between gap-4 pb-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">歌单</h1>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">网易云歌单</h1>
+          <p className="mt-1 text-xs text-neutral-500">同步管理你网易云账号创建与收藏的歌单，支持新建与编排。</p>
         </div>
         <Button size="sm" onClick={() => {
           setCreateError(null);
@@ -667,7 +667,7 @@ export function PlaylistSurface({
           ) : (
             <form className="mt-4 space-y-4" onSubmit={submitPlaylist} aria-busy={creating}>
               <label className="block text-sm font-medium" htmlFor="playlist-name">歌单名称</label>
-              <input
+              <Input
                 id="playlist-name"
                 value={playlistName}
                 onChange={(event) => {
@@ -681,7 +681,6 @@ export function PlaylistSurface({
                 disabled={creating}
                 aria-invalid={Boolean(createError)}
                 aria-describedby={createError ? "playlist-create-error" : undefined}
-                className="aria-flat-input w-full rounded-xl px-4 py-2.5 text-sm outline-none disabled:opacity-60"
               />
               <label className="flex cursor-pointer items-center gap-2 text-sm text-neutral-600">
                 <input type="checkbox" checked={isPrivate} onChange={(event) => setIsPrivate(event.target.checked)} disabled={creating} className="size-4 accent-[var(--accent)]" />
@@ -1131,16 +1130,20 @@ export function StatsSurface({
   tracks,
   playCounts,
   playHistory = [],
+  artistAvatarCache = {},
   activeTrackId,
   playing = false,
   onPickTrack,
+  onPickArtistName,
 }: {
   tracks: Track[];
   playCounts: Record<string, number>;
   playHistory?: PlayHistoryEntry[];
+  artistAvatarCache?: Record<string, string | null>;
   activeTrackId?: string;
   playing?: boolean;
   onPickTrack?: (id: string, queue?: Track[]) => void;
+  onPickArtistName?: (name: string) => void;
 }) {
   const insights = useMemo(
     () => computeListeningInsights(tracks, playCounts, playHistory),
@@ -1150,24 +1153,27 @@ export function StatsSurface({
   const leadArtist = insights.topArtists[0] ?? null;
 
   return (
-    <div className="stats-surface glass no-scrollbar h-full min-h-[620px] overflow-y-auto rounded-[1.5rem] p-5 sm:p-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+    <section
+      className="stats-surface aria-page-shell no-scrollbar h-full min-h-[620px] overflow-y-auto rounded-[1.5rem] p-5 sm:p-7"
+      aria-label="听歌洞察"
+    >
+      <header className="aria-page-header flex flex-wrap items-end justify-between gap-4 pb-4">
+        <div className="min-w-0">
           {/* listening insights heading */}
-          <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">听歌洞察</h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">{insights.personaDetail}</p>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">听歌洞察</h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">{insights.personaDetail}</p>
         </div>
-        <div className="stats-persona-pill inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-semibold shadow-sm">
+        <div className="stats-persona-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold">
           <Sparkles className="size-3.5 text-[var(--accent)]" />
           <span>{insights.personaLabel}</span>
           {insights.activeDays > 0 && (
             <span className="text-[var(--text-secondary)]">· 活跃 {insights.activeDays} 天</span>
           )}
         </div>
-      </div>
+      </header>
 
-      <div className="mt-7 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="stats-kpi-card rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="stats-kpi-card rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
             <span>累计聆听时长</span>
             <Clock3 className="size-3.5 text-[var(--accent)]" />
@@ -1180,7 +1186,7 @@ export function StatsSurface({
           </p>
         </div>
 
-        <div className="stats-kpi-card rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+        <div className="stats-kpi-card rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
             <span>总播放次数</span>
             <Play className="size-3.5 text-[var(--accent)]" />
@@ -1193,26 +1199,36 @@ export function StatsSurface({
           </p>
         </div>
 
-        <div className="stats-kpi-card rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
-            <span>偏爱歌手</span>
-            <Disc3 className="size-3.5 text-[var(--accent)]" />
+        <div className="stats-kpi-card flex items-center gap-3 rounded-2xl p-4">
+          {leadArtist && (
+            <ArtistAvatar
+              name={leadArtist.name}
+              avatarUrl={artistAvatarCache[leadArtist.name.toLowerCase()] ?? null}
+              fallbackUrl={leadArtist.leadTrack.coverUrl}
+              className="size-11 shrink-0"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
+              <span>偏爱歌手</span>
+              <Disc3 className="size-3.5 text-[var(--accent)]" />
+            </div>
+            <p className="mt-1.5 truncate text-xl font-semibold tracking-tight">
+              {leadArtist ? (
+                <CopyableTrackText track={leadArtist.leadTrack} field="artist">
+                  {leadArtist.name}
+                </CopyableTrackText>
+              ) : (
+                "暂无数据"
+              )}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
+              {leadArtist ? `${leadArtist.playCount} 次播放 · ${leadArtist.trackCount} 首作品` : "等待你的第一张常听清单"}
+            </p>
           </div>
-          <p className="mt-2.5 truncate text-2xl font-semibold tracking-tight">
-            {leadArtist ? (
-              <CopyableTrackText track={leadArtist.leadTrack} field="artist">
-                {leadArtist.name}
-              </CopyableTrackText>
-            ) : (
-              "暂无数据"
-            )}
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-            {leadArtist ? `${leadArtist.playCount} 次播放 · ${leadArtist.trackCount} 首作品` : "等待你的第一张常听清单"}
-          </p>
         </div>
 
-        <div className="stats-kpi-card rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+        <div className="stats-kpi-card rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
             <span>多音源曲库</span>
             <Radio className="size-3.5 text-[var(--accent)]" />
@@ -1226,8 +1242,164 @@ export function StatsSurface({
         </div>
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <section className="stats-panel rounded-[1.35rem] border border-[var(--line)] bg-[var(--surface)] p-5" aria-label="24 小时听歌节律">
+      {/* Primary Leaderboard Gallery: Artist Portraits + Most Repeated Tracks */}
+      <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
+        <section className="stats-panel rounded-[1.35rem] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">常听歌手榜</h2>
+            <Badge>{insights.topArtists.length} 位</Badge>
+          </div>
+          {insights.topArtists.length ? (
+            <div className="mt-4 space-y-2">
+              {insights.topArtists.map((artist, index) => {
+                const avatarUrl = artistAvatarCache[artist.name.toLowerCase()] ?? null;
+                return (
+                  <div
+                    key={artist.name}
+                    role={onPickArtistName ? "button" : undefined}
+                    tabIndex={onPickArtistName ? 0 : undefined}
+                    onClick={() => onPickArtistName?.(artist.name)}
+                    onKeyDown={(e) => {
+                      if (!onPickArtistName) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onPickArtistName(artist.name);
+                      }
+                    }}
+                    className={cn(
+                      "aria-flat-row rounded-2xl px-3 py-2.5 transition-[background-color]",
+                      onPickArtistName && "cursor-pointer",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className={cn(
+                            "w-5 shrink-0 text-center text-xs font-bold tabular-nums",
+                            index < 3 ? "text-[var(--accent)]" : "text-[var(--text-secondary)]",
+                          )}
+                        >
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                        <ArtistAvatar
+                          name={artist.name}
+                          avatarUrl={avatarUrl}
+                          fallbackUrl={artist.leadTrack.coverUrl}
+                          className="size-10 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">
+                            <CopyableTrackText track={artist.leadTrack} field="artist">
+                              {artist.name}
+                            </CopyableTrackText>
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                            {artist.trackCount} 首 · 代表：{artist.leadTrack.title}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+                        {artist.playCount} 次
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--line)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)]/80"
+                        style={{ width: `${Math.max(8, Math.round(artist.share * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-4">
+              <EmptyState text="还没有歌手聆听记录，播几首歌这里就会立体起来。"/>
+            </div>
+          )}
+        </section>
+
+        <section className="stats-panel rounded-[1.35rem] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">单曲循环榜</h2>
+            <Badge>{insights.topTracks.length} 首</Badge>
+          </div>
+          {insights.topTracks.length ? (
+            <div className="mt-4 space-y-1.5">
+              {insights.topTracks.map((item, index) => {
+                const isActive = activeTrackId === item.track.id;
+                return (
+                  <button
+                    key={item.track.id}
+                    type="button"
+                    onClick={() => onPickTrack?.(item.track.id, topTracksQueue)}
+                    className={cn(
+                      "aria-flat-row group grid w-full grid-cols-[1.6rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-[background-color]",
+                      isActive && "is-current",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "text-center text-xs font-bold tabular-nums",
+                        index < 3 ? "text-[var(--accent)]" : "text-[var(--text-secondary)]",
+                      )}
+                    >
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <CoverArt track={item.track} className="size-11 rounded-lg" />
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 truncate text-sm font-semibold">
+                          <CopyableTrackText track={item.track} field="title">
+                            {item.track.title}
+                          </CopyableTrackText>
+                        </span>
+                        <SourceBadge source={item.track.source} compact />
+                      </div>
+                      <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                        <span className="truncate">
+                          <CopyableTrackText track={item.track} field="artist">
+                            {item.track.artist}
+                          </CopyableTrackText>
+                        </span>
+                        {item.audioDetail && (
+                          <span className="shrink-0 whitespace-nowrap opacity-70">· {item.audioDetail}</span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <div className="hidden w-16 sm:block">
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--line)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${Math.max(10, Math.round(item.share * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="w-12 text-right text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+                        {item.playCount} 次
+                      </span>
+                      {isActive && playing ? (
+                        <AriaIcon name="playing" className="size-4 shrink-0 text-[var(--accent)]" />
+                      ) : (
+                        <Play className="size-3.5 shrink-0 opacity-0 transition group-hover:opacity-80" />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-4">
+              <EmptyState text="先播放几首歌，单曲循环榜和听歌时间画像就会在这里呈现。"/>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Secondary Analytics: 24h Rhythm & Multi-Source Landscape */}
+      <div className="mt-5 grid gap-4 lg:grid-cols-2">
+        <section className="stats-panel rounded-[1.35rem] p-5" aria-label="24 小时听歌节律">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold">24 小时听歌节律</h2>
@@ -1277,7 +1449,7 @@ export function StatsSurface({
           </div>
         </section>
 
-        <section className="stats-panel rounded-[1.35rem] border border-[var(--line)] bg-[var(--surface)] p-5" aria-label="多音源聆听版图">
+        <section className="stats-panel rounded-[1.35rem] p-5" aria-label="多音源聆听版图">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold">多音源聆听版图</h2>
@@ -1288,7 +1460,7 @@ export function StatsSurface({
             <Badge>{insights.activeSourceCount} 源</Badge>
           </div>
 
-          <div className="mt-5 flex h-3 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]">
+          <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--canvas-wash)]">
             {insights.sources.map((item) =>
               item.share > 0 ? (
                 <div
@@ -1301,11 +1473,11 @@ export function StatsSurface({
             )}
           </div>
 
-          <div className="mt-4 grid gap-2">
+          <div className="mt-4 grid gap-1.5">
             {insights.sources.map((item) => (
               <div
                 key={item.source}
-                className="flex items-center gap-3 rounded-xl bg-[var(--surface-muted)]/60 px-3 py-2 text-xs"
+                className="flex items-center gap-3 rounded-xl bg-[var(--canvas-wash)] px-3 py-2 text-xs"
               >
                 <SourceLogo source={item.source} className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
@@ -1318,141 +1490,7 @@ export function StatsSurface({
           </div>
         </section>
       </div>
-
-      <div className="mt-6 grid gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-        <section className="stats-panel rounded-[1.35rem] border border-[var(--line)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">常听歌手榜</h2>
-            <Badge>{insights.topArtists.length} 位</Badge>
-          </div>
-          {insights.topArtists.length ? (
-            <div className="mt-4 space-y-2.5">
-              {insights.topArtists.map((artist, index) => (
-                <div
-                  key={artist.name}
-                  className="rounded-xl bg-[var(--surface-muted)]/60 p-3 transition hover:bg-[var(--surface-muted)]"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className={cn(
-                          "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums",
-                          index === 0
-                            ? "bg-[var(--accent)] text-white"
-                            : "bg-[var(--surface)] text-[var(--text-secondary)]",
-                        )}
-                      >
-                        {index + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
-                          <CopyableTrackText track={artist.leadTrack} field="artist">
-                            {artist.name}
-                          </CopyableTrackText>
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                          覆盖 {artist.trackCount} 首 · 代表：{artist.leadTrack.title}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-                      {artist.playCount} 次
-                    </span>
-                  </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
-                    <div
-                      className="h-full rounded-full bg-[var(--accent)]/80"
-                      style={{ width: `${Math.max(8, Math.round(artist.share * 100))}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="mt-4">
-              <EmptyState text="还没有歌手聆听记录，播几首歌这里就会立体起来。"/>
-            </div>
-          )}
-        </section>
-
-        <section className="stats-panel rounded-[1.35rem] border border-[var(--line)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">单曲循环榜</h2>
-            <Badge>{insights.topTracks.length} 首</Badge>
-          </div>
-          {insights.topTracks.length ? (
-            <div className="mt-4 space-y-2">
-              {insights.topTracks.map((item, index) => {
-                const isActive = activeTrackId === item.track.id;
-                return (
-                  <button
-                    key={item.track.id}
-                    type="button"
-                    onClick={() => onPickTrack?.(item.track.id, topTracksQueue)}
-                    className={cn(
-                      "group grid w-full grid-cols-[1.6rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 py-2 text-left transition",
-                      isActive ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/35" : "hover:bg-[var(--surface-muted)]",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "text-center text-xs font-bold tabular-nums",
-                        index < 3 ? "text-[var(--accent)]" : "text-[var(--text-secondary)]",
-                      )}
-                    >
-                      {index + 1}
-                    </span>
-                    <CoverArt track={item.track} className="size-11 rounded-lg" />
-                    <div className="min-w-0">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-sm font-semibold">
-                          <CopyableTrackText track={item.track} field="title">
-                            {item.track.title}
-                          </CopyableTrackText>
-                        </span>
-                        <SourceBadge source={item.track.source} compact />
-                      </div>
-                      <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                        <span className="truncate">
-                          <CopyableTrackText track={item.track} field="artist">
-                            {item.track.artist}
-                          </CopyableTrackText>
-                        </span>
-                        {item.audioDetail && (
-                          <span className="shrink-0 whitespace-nowrap opacity-70">· {item.audioDetail}</span>
-                        )}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <div className="hidden w-16 sm:block">
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${Math.max(10, Math.round(item.share * 100))}%` }}
-                          />
-                        </div>
-                      </div>
-                      <span className="w-12 text-right text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-                        {item.playCount} 次
-                      </span>
-                      {isActive && playing ? (
-                        <AriaIcon name="playing" className="size-4 shrink-0 text-[var(--accent)]" />
-                      ) : (
-                        <Play className="size-3.5 shrink-0 opacity-0 transition group-hover:opacity-80" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="mt-4">
-              <EmptyState text="先播放几首歌，单曲循环榜和听歌时间画像就会在这里呈现。"/>
-            </div>
-          )}
-        </section>
-      </div>
-    </div>
+    </section>
   );
 }
 

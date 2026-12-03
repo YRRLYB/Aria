@@ -8,7 +8,7 @@ export function Badge({
   return (
     <div
       className={cn(
-        "inline-flex h-7 items-center rounded-full border border-[var(--line)] bg-[var(--surface-muted)] px-3 text-xs font-medium text-[var(--text-secondary)]",
+        "inline-flex h-7 items-center rounded-full border border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] px-3 text-xs font-medium text-[var(--text-secondary)]",
         className,
       )}
       {...props}

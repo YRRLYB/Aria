@@ -502,9 +502,10 @@ html.dark[data-window-material="translucent"] {
 .dark input[type="range"].aria-range,
 .dark input[type="range"].player-range {
   background:
-    linear-gradient(currentColor, currentColor) 0 /
-      calc(var(--range-thumb-size) / 2 + (100% - var(--range-thumb-size)) * var(--range-value, 0)) 100% no-repeat,
-    rgba(255, 255, 255, 0.14);
+    linear-gradient(currentColor, currentColor) left center /
+      calc(var(--range-thumb-size) / 2 + (100% - var(--range-thumb-size)) * var(--range-value, 0)) var(--range-track-height) no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.16)) left center /
+      100% var(--range-track-height) no-repeat;
 }
 
 .dark input[type="range"].aria-range::-webkit-slider-thumb,

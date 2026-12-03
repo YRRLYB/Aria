@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { tracks } from "@/data/music";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
 import type { DailyActivityLog } from "@/lib/dailyActivity";
-import { buildMonthSlice, buildYearHeatmap } from "./HomeDashboard";
+import { buildHeatmapMonthSpans, buildMonthSlice, buildYearHeatmap, type HeatmapDay } from "./HomeDashboard";
 
 function dayKey(year: number, monthIndex: number, day: number) {
   const date = new Date(year, monthIndex, day, 12, 0, 0);
@@ -120,5 +120,23 @@ describe("年度声迹 heatmap builders", () => {
     const inSlice = slice?.days.filter((day) => !day.outside) ?? [];
     expect(inSlice[0]?.key).toBe("2026-10-01");
     expect(inSlice.at(-1)?.key).toBe("2026-11-30");
+  });
+
+  it("groups week columns into full-width month spans without ellipsis truncation", () => {
+    const { days } = buildYearHeatmap(2026, {}, [], new Date(2026, 10, 21, 12).getTime());
+    const weeks: HeatmapDay[][] = [];
+    for (let i = 0; i < days.length; i += 7) {
+      weeks.push(days.slice(i, i + 7));
+    }
+    const spans = buildHeatmapMonthSpans(weeks);
+    expect(spans.map((s) => s.label)).toEqual([
+      "1月", "2月", "3月", "4月", "5月", "6月",
+      "7月", "8月", "9月", "10月", "11月", "12月",
+    ]);
+    expect(spans[0]?.startCol).toBe(1);
+    expect(spans.reduce((acc, s) => acc + s.span, 0)).toBe(weeks.length);
+    for (const s of spans) {
+      expect(s.span).toBeGreaterThanOrEqual(3);
+    }
   });
 });

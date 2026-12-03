@@ -52,7 +52,7 @@ export function QueueList({
   const hiddenCount = Math.max(0, tracks.length - displayTracks.length);
 
   return (
-    <div className="no-scrollbar relative mt-4 flex-1 space-y-2 overflow-y-auto">
+    <div className="aria-lyric-scroll no-scrollbar relative mt-4 flex-1 space-y-2 overflow-y-auto pb-4">
       {displayTracks.map((track) => {
         const draggable = Boolean(onReorder && track.id !== activeTrackId);
         const dropBefore = dropTarget?.id === track.id && dropTarget.position === "before";
@@ -179,7 +179,6 @@ export function QueueList({
         </div>
       )}
       {!tracks.length && <EmptyState text="暂无队列，先扫描本地目录或登录在线音源。" />}
-      <div className="pointer-events-none sticky bottom-0 h-10 bg-gradient-to-t from-white/70 to-transparent" />
     </div>
   );
 }
@@ -222,8 +221,8 @@ export function PlayerSidePanel({
   onLyricCopied?: (message: string) => void;
 }) {
   return (
-    <aside className="glass hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex">
-      <div className="flex items-center justify-between gap-3 border-b border-neutral-950/6 pb-3">
+    <aside className="glass aria-canvas-side-panel hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex">
+      <div className="flex items-center justify-between gap-3 border-b border-transparent pb-3">
         <h2 className="text-base font-semibold tracking-tight">{mode === "lyrics" ? (track.lyrics.some((line) => line.words?.length) && !mvLyricsUnavailable ? "逐字歌词" : "同步歌词") : "下一首"}</h2>
         <div className="flex rounded-full bg-neutral-950/[0.045] p-0.5">
           <button

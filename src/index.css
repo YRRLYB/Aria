@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./theme.css";
 @import "./dark.css";
+@import "./canvas.css";
 
 :root {
   color: var(--text-primary);
@@ -83,19 +84,22 @@ textarea,
 
 input[type="range"].aria-range,
 input[type="range"].player-range {
-  --range-track-height: 0.38rem;
-  --range-thumb-size: 0.95rem;
-  height: var(--range-track-height);
+  --range-track-height: 0.34rem;
+  --range-thumb-size: 0.88rem;
+  height: 1.25rem;
+  margin: 0;
+  padding: 0;
   appearance: none;
   border-radius: 999px;
   background:
-    linear-gradient(currentColor, currentColor) 0 /
-      calc(var(--range-thumb-size) / 2 + (100% - var(--range-thumb-size)) * var(--range-value, 0)) 100% no-repeat,
-    rgba(23, 23, 23, 0.1);
+    linear-gradient(currentColor, currentColor) left center /
+      calc(var(--range-thumb-size) / 2 + (100% - var(--range-thumb-size)) * var(--range-value, 0)) var(--range-track-height) no-repeat,
+    linear-gradient(rgba(23, 23, 23, 0.12), rgba(23, 23, 23, 0.12)) left center /
+      100% var(--range-track-height) no-repeat;
   color: var(--range-color, #171717);
   outline: none;
   cursor: pointer;
-  transition: height 160ms var(--ease-out), background-color 160ms ease;
+  transition: background-size 150ms var(--ease-out);
 }
 
 input[type="range"].aria-range:hover,
@@ -103,13 +107,14 @@ input[type="range"].player-range:hover,
 input[type="range"].aria-range:active,
 input[type="range"].player-range:active,
 input[type="range"].player-range[data-scrubbing="true"] {
-  --range-track-height: 0.54rem;
+  --range-track-height: 0.44rem;
 }
 
 input[type="range"].aria-range::-webkit-slider-runnable-track,
 input[type="range"].player-range::-webkit-slider-runnable-track {
-  height: var(--range-track-height);
-  border-radius: inherit;
+  height: 1.25rem;
+  background: transparent;
+  border-radius: 999px;
 }
 
 input[type="range"].aria-range::-webkit-slider-thumb,
@@ -118,25 +123,26 @@ input[type="range"].player-range::-webkit-slider-thumb {
   width: var(--range-thumb-size);
   height: var(--range-thumb-size);
   appearance: none;
-  margin-top: calc((var(--range-track-height) - var(--range-thumb-size)) / 2);
+  margin-top: calc((1.25rem - var(--range-thumb-size)) / 2);
   border: 2.5px solid white;
   border-radius: 999px;
   background: currentColor;
-  box-shadow: 0 4px 14px rgba(23, 23, 23, 0.22);
-  transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  box-shadow: 0 3px 10px rgba(23, 23, 23, 0.2);
+  transition: transform 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 input[type="range"].aria-range:hover::-webkit-slider-thumb,
 input[type="range"].player-range:hover::-webkit-slider-thumb,
 input[type="range"].player-range[data-scrubbing="true"]::-webkit-slider-thumb {
-  transform: scale(1.16);
-  box-shadow: 0 6px 18px rgba(23, 23, 23, 0.28);
+  transform: scale(1.12);
+  box-shadow: 0 4px 14px rgba(23, 23, 23, 0.26);
 }
 
 input[type="range"].aria-range::-moz-range-track,
 input[type="range"].player-range::-moz-range-track {
   height: var(--range-track-height);
-  border-radius: inherit;
+  background: transparent;
+  border-radius: 999px;
 }
 
 input[type="range"].aria-range::-moz-range-thumb,
@@ -147,8 +153,8 @@ input[type="range"].player-range::-moz-range-thumb {
   border: 2.5px solid white;
   border-radius: 999px;
   background: currentColor;
-  box-shadow: 0 4px 14px rgba(23, 23, 23, 0.22);
-  transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  box-shadow: 0 3px 10px rgba(23, 23, 23, 0.2);
+  transition: transform 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 button {
@@ -887,10 +893,10 @@ textarea::selection,
 
 @keyframes aria-slow-title-scroll {
   0%,
-  22% {
+  10% {
     transform: translate3d(0, 0, 0);
   }
-  90%,
+  92%,
   100% {
     transform: translate3d(-50%, 0, 0);
   }

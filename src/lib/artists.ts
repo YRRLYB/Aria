@@ -2,10 +2,13 @@ import type { Track } from "@/data/music";
 import { api, type ProviderArtist } from "@/lib/api";
 import { splitArtistNames } from "@/lib/playerPresentation";
 
+export type ArtistSourceChannel = "local" | "netease" | "qq" | "cloud" | "privateCloud" | "bilibili" | "youtube";
+
 export type ArtistSummary = {
   id: string;
   name: string;
-  source: "local" | "netease" | "qq" | "mixed";
+  source: ArtistSourceChannel | "mixed";
+  sources?: ArtistSourceChannel[];
   avatarUrl?: string | null;
   fallbackCoverUrl?: string | null;
   trackCount: number;
@@ -15,6 +18,11 @@ export type ArtistSummary = {
   // from one provider, so the display source alone cannot route API requests.
   providerSource?: "netease" | "qq" | null;
 };
+
+export function trackSourceToArtistChannel(source: Track["source"]): ArtistSourceChannel {
+  if (source === "subsonic" || source === "webdav") return "privateCloud";
+  return source;
+}
 
 export function isUsableArtistCoverUrl(url?: string | null): url is string {
   if (typeof url !== "string") return false;
@@ -62,9 +70,23 @@ export function mergeArtists(artistsToMerge: ArtistSummary[]) {
       !current.providerId ||
       (artist.providerSource === "netease" && current.providerSource !== "netease");
     const fallbackCoverUrl = current.fallbackCoverUrl ?? artist.fallbackCoverUrl;
+    const hasExplicitSources = Boolean(current.sources?.length || artist.sources?.length);
+    const mergedSources = hasExplicitSources
+      ? Array.from(
+          new Set<ArtistSourceChannel>([
+            ...(current.sources ?? (current.source === "mixed" ? [] : [current.source])),
+            ...(artist.sources ?? (artist.source === "mixed" ? [] : [artist.source])),
+          ]),
+        )
+      : [];
+    const resolvedSource =
+      mergedSources.length > 1
+        ? "mixed"
+        : mergedSources[0] ?? (current.source === artist.source ? current.source : "mixed");
     byName.set(key, {
       ...current,
-      source: current.source === artist.source ? current.source : "mixed",
+      source: resolvedSource,
+      ...(hasExplicitSources ? { sources: mergedSources } : {}),
       avatarUrl: current.avatarUrl ?? artist.avatarUrl,
       ...(fallbackCoverUrl !== undefined ? { fallbackCoverUrl } : {}),
       trackCount: Math.max(current.trackCount, artist.trackCount),
@@ -110,5 +132,9 @@ export function artistSourceLabel(source: ArtistSummary["source"]) {
   if (source === "local") return "本地";
   if (source === "netease") return "网易云";
   if (source === "qq") return "QQ 音乐";
+  if (source === "cloud") return "云盘";
+  if (source === "privateCloud") return "私有云";
+  if (source === "bilibili") return "B站";
+  if (source === "youtube") return "YouTube";
   return "混合";
 }

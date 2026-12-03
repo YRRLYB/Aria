@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
-import { ListPlus, Trash2, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { QueueList } from "@/components/music/PlayerSidePanels";
 import type { Track } from "@/data/music";
-import { usePlaylistActions } from "./PlaylistActions";
 
 export function PlaybackQueue({ tracks, activeTrackId, onPickTrack, onClose, onPlayNext, onRemove, onMove, onReorder, onClear }: {
   tracks: Track[];
@@ -17,8 +16,6 @@ export function PlaybackQueue({ tracks, activeTrackId, onPickTrack, onClose, onP
   onClear?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const playlistActions = usePlaylistActions();
-  const neteaseTracks = tracks.filter((track) => track.source === "netease");
   useEffect(() => {
     const dialog = dialogRef.current;
     dialog?.showModal();
@@ -46,7 +43,6 @@ export function PlaybackQueue({ tracks, activeTrackId, onPickTrack, onClose, onP
                 <Trash2 />清空
               </Button>
             )}
-            {neteaseTracks.length > 0 && <Button variant="glass" size="sm" onClick={() => playlistActions?.openAdd(neteaseTracks)}><ListPlus />加入歌单</Button>}
             <Button autoFocus variant="ghost" size="icon" aria-label="关闭播放队列" onClick={onClose}><X /></Button>
           </div>
         </div>

@@ -101,6 +101,7 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
   const uiTrack: Track = {
     id: trackKey,
     providerId: track.id,
+    privateCloudInstanceId: track.privateCloudInstanceId,
     albumId: track.albumId ?? null,
     artistIds: track.artistIds ?? EMPTY_ARTIST_IDS,
     matchedLyric: track.matchedLyric ?? null,

@@ -38,6 +38,7 @@ import {
   encodeMediaPacket,
   evaluateAriaRoomDrift,
   mergeIncomingPlaybackState,
+  normalizeAriaPlaybackRate,
   trackToAriaPayload,
 } from "@/lib/ariaRoomSync";
 
@@ -424,11 +425,27 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
 
     clearScheduledSyncTimer();
     const cb = callbacksRef.current;
+    const baseRate = normalizeAriaPlaybackRate(updatedPlayback.playbackRate);
+
+    if (event.kind === "speed_change") {
+      lastDriftSeekAtRef.current = Date.now();
+      suppressDriftUntilRef.current = Date.now() + 900;
+      lastDriftSampleRef.current = {
+        actualSec: 0,
+        seekStreak: 0,
+        seekSign: 0,
+        speedStreak: 0,
+        speedSign: 0,
+        speedActive: false,
+      };
+      cb.onApplyPlaybackSpeed?.(baseRate);
+      return;
+    }
 
     if (event.kind === "pause") {
       lastDriftSeekAtRef.current = Date.now();
       suppressDriftUntilRef.current = Date.now() + 900;
-      cb.onApplyPlaybackSpeed?.(1);
+      cb.onApplyPlaybackSpeed?.(baseRate);
       cb.onApplyRemotePlaying(false, event.positionSec);
       return;
     }
@@ -436,7 +453,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     if (event.kind === "seek") {
       lastDriftSeekAtRef.current = Date.now();
       suppressDriftUntilRef.current = Date.now() + 900;
-      cb.onApplyPlaybackSpeed?.(1);
+      cb.onApplyPlaybackSpeed?.(baseRate);
       cb.onApplyRemoteSeek(event.positionSec);
       return;
     }
@@ -456,8 +473,13 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
         suppressDriftUntilRef.current = Date.now() + 900;
         const driftCorrectedPos =
           clockReady && delayMs === 0 && event.startAtHostMs > 0
-            ? Math.max(0, event.positionSec + Math.max(0, (Date.now() + clockOffsetRef.current - event.startAtHostMs) / 1000))
+            ? Math.max(
+                0,
+                event.positionSec +
+                  Math.max(0, (Date.now() + clockOffsetRef.current - event.startAtHostMs) / 1000) * baseRate,
+              )
             : event.positionSec;
+        cb.onApplyPlaybackSpeed?.(baseRate);
         cb.onApplyRemotePlaying(true, driftCorrectedPos);
       };
 
@@ -852,6 +874,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
           }
         } else if (nextSnap.role === "guest") {
           callbacksRef.current.onHostRelayStreamOverride?.(null);
+          const nextRate = normalizeAriaPlaybackRate(nextSnap.playback.playbackRate);
           const guestQueue = nextSnap.playback.queue.map(ariaPayloadToGuestTrack);
           const queueSig = nextSnap.playback.queue.map((q) => q.nonce).join("|");
           if (queueSig !== lastAppliedQueueSigRef.current) {
@@ -871,7 +894,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
               speedActive: false,
             };
             setBufferProgress(null);
-            callbacksRef.current.onApplyPlaybackSpeed?.(1);
+            callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
             const guestTrack = ariaPayloadToGuestTrack(trackPayload);
             pendingGuestPlayIntentRef.current = null;
             pendingInitialAlignRef.current = {
@@ -892,6 +915,8 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
               nextSnap.playback.playing,
               initialPos,
             );
+          } else if (!lastDriftSampleRef.current.speedActive) {
+            callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
           }
         }
       } catch {
@@ -1140,10 +1165,11 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
       }
 
       const sample = lastDriftSampleRef.current;
+      const baseRate = normalizeAriaPlaybackRate(snap.playback.playbackRate);
 
       if (!snap.playback.playing) {
         if (cb.playing && Date.now() > suppressDriftUntilRef.current) {
-          cb.onApplyPlaybackSpeed?.(1);
+          cb.onApplyPlaybackSpeed?.(baseRate);
           resetDriftStreaks();
           sample.speedActive = false;
           sample.actualSec = 0;
@@ -1156,6 +1182,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
           expectedSec: snap.playback.positionSec,
           actualSec: cb.getPlaybackTime(),
           playing: false,
+          baseRate,
         });
         setLastDriftMs(evalPaused.driftMs);
         resetDriftStreaks();
@@ -1186,7 +1213,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
       });
 
       if (!cb.playing && Date.now() > suppressDriftUntilRef.current) {
-        cb.onApplyPlaybackSpeed?.(1);
+        cb.onApplyPlaybackSpeed?.(baseRate);
         resetDriftStreaks();
         sample.speedActive = false;
         sample.actualSec = 0;
@@ -1211,7 +1238,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
         resetDriftStreaks();
         if (sample.speedActive) {
           sample.speedActive = false;
-          cb.onApplyPlaybackSpeed?.(1);
+          cb.onApplyPlaybackSpeed?.(baseRate);
         }
         return;
       }
@@ -1220,6 +1247,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
         expectedSec,
         actualSec,
         playing: true,
+        baseRate,
       });
       setLastDriftMs(evalRes.driftMs);
       sample.actualSec = actualSec;
@@ -1227,7 +1255,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
       if (evalRes.action === "none") {
         resetDriftStreaks();
         sample.speedActive = false;
-        cb.onApplyPlaybackSpeed?.(1);
+        cb.onApplyPlaybackSpeed?.(baseRate);
       } else if (evalRes.action === "speed") {
         const sign = evalRes.driftMs < 0 ? -1 : 1;
         sample.seekStreak = 0;
@@ -1253,7 +1281,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
           sample.speedActive = false;
           lastDriftSeekAtRef.current = Date.now();
           suppressDriftUntilRef.current = Date.now() + 1_500;
-          cb.onApplyPlaybackSpeed?.(1);
+          cb.onApplyPlaybackSpeed?.(baseRate);
           cb.onApplyRemoteSeek(evalRes.targetSec);
         }
       }
@@ -1326,7 +1354,8 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
       const cb = callbacksRef.current;
       if (!cb.playing || !cb.activeTrack) return;
       if (!Number.isFinite(cb.durationSeconds) || cb.durationSeconds <= 25) return;
-      const remaining = cb.durationSeconds - cb.getPlaybackTime();
+      const roomRate = normalizeAriaPlaybackRate(snapshotRef.current.playback.playbackRate);
+      const remaining = (cb.durationSeconds - cb.getPlaybackTime()) / roomRate;
       if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 25) return;
       triggerHostPrefetchNext();
     }, 2_000);
@@ -2150,6 +2179,44 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     [sendControlChannelBroadcast],
   );
 
+  const setRoomPlaybackRate = useCallback(
+    async (rate: number) => {
+      const snap = snapshotRef.current;
+      if (!snap.active) return;
+      const clamped = normalizeAriaPlaybackRate(rate);
+      if (snap.role === "host") {
+        const positionSec = Math.max(0, callbacksRef.current.getPlaybackTime());
+        callbacksRef.current.onApplyPlaybackSpeed?.(clamped);
+        setSnapshot((prev) => ({
+          ...prev,
+          playback: { ...prev.playback, playbackRate: clamped },
+        }));
+        try {
+          const syncEvt = await api.syncAriaRoomHostPlayback({
+            kind: "speed_change",
+            nonce: snap.playback.nonce,
+            positionSec,
+            startAtHostMs: Date.now(),
+            playbackRate: clamped,
+          });
+          sendControlChannelBroadcast({ type: "playback_sync", event: syncEvt });
+        } catch (err) {
+          if ((err as { name?: string })?.name !== "AbortError") {
+            setActionError(err instanceof Error ? err.message : "同步播放倍速失败");
+          }
+        }
+      } else if (snap.controlMode === "collaborative") {
+        const now = Date.now();
+        const commandId = `cmd-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        suppressDriftUntilRef.current = now + 4_500;
+        const payload = { playbackRate: clamped, commandId };
+        sendControlChannelBroadcast({ type: "control_request", action: "set_speed", payload });
+        await api.sendAriaRoomControlRequest("set_speed", payload).catch(() => undefined);
+      }
+    },
+    [sendControlChannelBroadcast],
+  );
+
   const reportSeek = useCallback(
     (positionSec: number) => {
       const snap = snapshotRef.current;
@@ -2311,6 +2378,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     lastDriftMs,
     relayActive,
     bufferProgress,
+    playbackRate: normalizeAriaPlaybackRate(snapshot.playback.playbackRate),
     clearError: () => setActionError(null),
     updateProfile,
     toggleShareEnabled,
@@ -2321,6 +2389,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     probePreferredIps,
     updateNetworkConfig,
     setControlMode,
+    setRoomPlaybackRate,
     kickMember,
     importPlaylistTracks,
     hostPlayRoomPayload,

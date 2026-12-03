@@ -17,6 +17,7 @@ export type Track = {
   id: string;
   originTrackId?: string;
   providerId?: string;
+  privateCloudInstanceId?: string;
   albumId?: string | null;
   artistIds?: string[];
   matchedLyric?: string | null;

@@ -237,7 +237,7 @@ export function useYoutubeData(options: { connected: boolean }) {
     setDailyLoading(true);
     setDailyError(null);
     try {
-      const result = await api.getSourceDailyTracks("youtube");
+      const result = await api.getSourceDailyTracks("youtube", { refresh: force });
       dailyLoadedRef.current = true;
       setDailyTracks(result.tracks.map((rawTrack, index) => providerTrackToUiTrack(rawTrack, index + 200)));
     } catch (error) {

@@ -46,6 +46,7 @@ import { ariaPayloadToGuestTrack, normalizeAriaRoomCode } from "@/lib/ariaRoomSy
 import type { LocalPlaylist } from "@/lib/localPlaylists";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ArtworkImage } from "./ArtworkImage";
 import { CoverArt } from "./shared";
@@ -89,6 +90,8 @@ export type AriaRoomSectionProps = {
   onProbeIps: (signalingUrl?: string, provider?: AriaSignalingProvider) => Promise<unknown>;
   onUpdateNetworkConfig: (patch: Partial<AriaRoomConfigSnapshot>) => Promise<unknown>;
   onSetControlMode: (mode: AriaRoomControlMode) => Promise<void>;
+  playbackRate?: number;
+  onSetPlaybackRate?: (rate: number) => Promise<void>;
   onImportPlaylistTracks: (tracks: Track[]) => Promise<void>;
   onPickRoomTrack: (track: Track) => void;
   onOpenPlayer: () => void;
@@ -276,6 +279,8 @@ export function AriaRoomSection({
   onProbeIps,
   onUpdateNetworkConfig,
   onSetControlMode,
+  playbackRate = 1,
+  onSetPlaybackRate,
   onImportPlaylistTracks,
   onPickRoomTrack,
   onOpenPlayer,
@@ -301,6 +306,7 @@ export function AriaRoomSection({
   );
   const [controlMode, setControlMode] = useState<AriaRoomControlMode>("collaborative");
   const [customRoomCodeInput, setCustomRoomCodeInput] = useState("");
+  const [showCustomRoomCode, setShowCustomRoomCode] = useState(false);
   const [queueQuery, setQueueQuery] = useState("");
   const [networkSaveError, setNetworkSaveError] = useState<string | null>(null);
   const [directPortInput, setDirectPortInput] = useState(String(config.directPort || 3639));
@@ -1272,176 +1278,171 @@ export function AriaRoomSection({
       : null;
 
   const ariaLobbyCard = (
-    <div className="glass flex h-full flex-col overflow-hidden rounded-[26px]">
-      <div className="relative flex flex-col justify-between gap-5 bg-[linear-gradient(135deg,#261e47_0%,#534194_55%,#1b172d_100%)] p-5 text-white sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-full border border-white/15 bg-black/25 p-0.5 backdrop-blur-md">
-            {[
-              { id: "direct" as const, label: "直连", icon: Server },
-              { id: "cloudflare" as const, label: "云端", icon: Globe },
-              { id: "hybrid" as const, label: "混合", icon: Layers },
-            ].map((mode) => {
-              const Icon = mode.icon;
-              const active = networkMode === mode.id;
-              return (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => {
-                    userTouchedNetworkModeRef.current = true;
-                    setNetworkMode(mode.id);
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition",
-                    active
-                      ? "bg-white text-[#1f1a38] shadow-sm"
-                      : "text-white/80 hover:text-white",
-                  )}
-                >
-                  <Icon className="size-3" />
-                  <span>{mode.label}</span>
-                </button>
-              );
-            })}
-          </div>
+    <div className="w-full space-y-5">
+      <form
+        className="space-y-2.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (loading || customRoomCodeError) return;
+          const parsedPort = Number(directPortInput);
+          void onCreateRoom({
+            networkMode,
+            controlMode,
+            ...(networkMode !== "direct" && normalizedCustomRoomCode
+              ? { roomId: normalizedCustomRoomCode }
+              : {}),
+            directPort: Number.isFinite(parsedPort) ? parsedPort : 3639,
+            publicHost: (publicHostInput.trim() || config.publicHost.trim()) || undefined,
+          });
+        }}
+      >
+        <Button
+          type="submit"
+          disabled={loading || Boolean(customRoomCodeError)}
+          className="h-12 w-full rounded-2xl text-sm font-semibold"
+        >
+          {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Headphones className="size-4" />}
+          创建房间
+        </Button>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {networkMode !== "direct" && config.selfHostedSignalingUrl.trim() && (
+        {networkMode !== "direct" ? (
+          showCustomRoomCode ? (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center gap-2">
+                <Input
+                  id="aria-room-custom-code-input"
+                  type="text"
+                  maxLength={24}
+                  value={customRoomCodeInput}
+                  onChange={(e) => setCustomRoomCodeInput(e.target.value)}
+                  placeholder="输入 3–24 位固定房间号（留空随机）"
+                  className="h-10 min-w-0 flex-1 rounded-xl font-mono text-xs placeholder:font-sans"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCustomRoomCodeInput("");
+                    setShowCustomRoomCode(false);
+                  }}
+                >
+                  收起
+                </Button>
+              </div>
+              {customRoomCodeError && (
+                <p className="text-[11px] text-rose-500">{customRoomCodeError}</p>
+              )}
+            </div>
+          ) : (
+            <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() =>
-                  void onUpdateNetworkConfig({
-                    signalingProvider:
-                      config.signalingProvider === "self-hosted" ? "cloudflare" : "self-hosted",
-                  })
-                }
-                title="一键切换云端信令节点（Cloudflare / 自建）"
-                className="rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md transition hover:bg-black/40"
+                onClick={() => setShowCustomRoomCode(true)}
+                className="text-[11px] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
               >
-                {config.signalingProvider === "self-hosted" ? "节点：自建" : "节点：CF"}
+                + 指定固定房间号
               </button>
-            )}
+            </div>
+          )
+        ) : (
+          <p className="text-center text-[11px] text-[var(--text-secondary)]">
+            直连监听端口 {directPortInput || config.directPort || 3639} · 创建后生成直连口令
+          </p>
+        )}
+      </form>
+
+      <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)]/75">
+        <span className="h-px flex-1 bg-[var(--line)]" />
+        <span>或加入好友房间</span>
+        <span className="h-px flex-1 bg-[var(--line)]" />
+      </div>
+
+      <form
+        className="flex items-center gap-2.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!joinInput.trim() || loading) return;
+          void onJoinRoom(joinInput);
+        }}
+      >
+        <Input
+          id="aria-room-join-input"
+          aria-label="加入房间"
+          value={joinInput}
+          onChange={(e) => setJoinInput(e.target.value)}
+          placeholder="输入房间码或房主直连口令"
+          className="h-11 min-w-0 flex-1 rounded-2xl"
+        />
+        <Button
+          type="submit"
+          variant="glass"
+          disabled={!joinInput.trim() || loading}
+          className="h-11 shrink-0 rounded-2xl px-5"
+        >
+          {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Link2 className="size-4" />}
+          加入
+        </Button>
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--text-secondary)]">
+        <div className="inline-flex items-center gap-1">
+          {[
+            { id: "direct" as const, label: "直连", icon: Server },
+            { id: "cloudflare" as const, label: "云端", icon: Globe },
+            { id: "hybrid" as const, label: "混合", icon: Layers },
+          ].map((mode) => {
+            const Icon = mode.icon;
+            const active = networkMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => {
+                  userTouchedNetworkModeRef.current = true;
+                  setNetworkMode(mode.id);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition",
+                  active
+                    ? "bg-[var(--surface-strong,rgba(18,19,24,0.08))] font-medium text-[var(--text-primary)]"
+                    : "hover:text-[var(--text-primary)]",
+                )}
+              >
+                <Icon className="size-3" />
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setControlMode((m) => (m === "collaborative" ? "host-only" : "collaborative"))
+            }
+            className="rounded-full px-2 py-1 transition hover:text-[var(--text-primary)]"
+          >
+            {controlMode === "collaborative" ? "全员可切歌" : "仅房主控场"}
+          </button>
+
+          {networkMode !== "direct" && config.selfHostedSignalingUrl.trim() && (
             <button
               type="button"
               onClick={() =>
-                setControlMode((m) => (m === "collaborative" ? "host-only" : "collaborative"))
+                void onUpdateNetworkConfig({
+                  signalingProvider:
+                    config.signalingProvider === "self-hosted" ? "cloudflare" : "self-hosted",
+                })
               }
-              className="rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-md transition hover:bg-black/40"
+              title="切换云端信令节点（Cloudflare / 自建）"
+              className="rounded-full px-2 py-1 transition hover:text-[var(--text-primary)]"
             >
-              {controlMode === "collaborative" ? "全员可切歌" : "仅房主控场"}
+              {config.signalingProvider === "self-hosted" ? "节点：自建" : "节点：CF"}
             </button>
-          </div>
-        </div>
-
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight text-white">
-              Aria 跨源一起听
-            </h2>
-            <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-medium text-white/90">
-              最多 5 人
-            </span>
-          </div>
-          <p className="mt-1.5 text-xs text-white/80">
-            支持本地、网易云、QQ、B站与 YouTube 跨源实时同听，支持断点留存与预缓存
-          </p>
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col justify-between bg-[var(--surface)]/65">
-        <form
-          className="space-y-2.5 p-4 sm:px-5 sm:py-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (loading || customRoomCodeError) return;
-            const parsedPort = Number(directPortInput);
-            void onCreateRoom({
-              networkMode,
-              controlMode,
-              ...(networkMode !== "direct" && normalizedCustomRoomCode
-                ? { roomId: normalizedCustomRoomCode }
-                : {}),
-              directPort: Number.isFinite(parsedPort) ? parsedPort : 3639,
-              publicHost: (publicHostInput.trim() || config.publicHost.trim()) || undefined,
-            });
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor={networkMode !== "direct" ? "aria-room-custom-code-input" : undefined}
-              className="text-sm font-semibold text-[var(--text-primary)]"
-            >
-              新建房间
-            </label>
-            <span className="text-[11px] text-[var(--text-secondary)]">
-              {networkMode === "direct"
-                ? `直连监听端口 ${directPortInput || config.directPort || 3639}`
-                : "可指定 3–24 位固定房间号，或留空自动生成"}
-            </span>
-          </div>
-          <div className="flex gap-2">
-            {networkMode !== "direct" ? (
-              <input
-                id="aria-room-custom-code-input"
-                type="text"
-                maxLength={24}
-                value={customRoomCodeInput}
-                onChange={(e) => setCustomRoomCodeInput(e.target.value)}
-                placeholder="自定义房间号（选填，留空随机）"
-                className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface-muted)] px-3.5 py-2 font-mono text-sm text-[var(--text-primary)] outline-none placeholder:font-sans placeholder:text-xs placeholder:text-[var(--text-secondary)]/65 focus:border-[var(--accent)]"
-              />
-            ) : (
-              <div className="flex min-w-0 flex-1 items-center rounded-xl border border-[var(--line)] bg-[var(--surface-muted)]/65 px-3.5 py-2 text-xs text-[var(--text-secondary)]">
-                局域网 / 公网端口直连（自动生成口令）
-              </div>
-            )}
-            <Button
-              type="submit"
-              disabled={loading || Boolean(customRoomCodeError)}
-              className="shrink-0 shadow-sm"
-            >
-              {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Headphones className="size-4" />}
-              创建房间
-            </Button>
-          </div>
-          {customRoomCodeError && (
-            <p className="text-[11px] text-rose-500">{customRoomCodeError}</p>
           )}
-        </form>
-
-        <form
-          className="border-t border-[var(--line)] p-4 sm:px-5 sm:py-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!joinInput.trim() || loading) return;
-            void onJoinRoom(joinInput);
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="aria-room-join-input"
-              className="text-sm font-semibold text-[var(--text-primary)]"
-            >
-              加入房间
-            </label>
-            <span className="text-[11px] text-[var(--text-secondary)]">
-              支持 3–24 位房间码或直连口令
-            </span>
-          </div>
-          <div className="mt-2.5 flex gap-2">
-            <input
-              id="aria-room-join-input"
-              value={joinInput}
-              onChange={(e) => setJoinInput(e.target.value)}
-              placeholder="输入房间码或房主直连口令"
-              className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface-muted)] px-3.5 py-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]/65 focus:border-[var(--accent)]"
-            />
-            <Button type="submit" variant="subtle" disabled={!joinInput.trim() || loading}>
-              {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Link2 className="size-4" />}
-              加入
-            </Button>
-          </div>
-        </form>
+        </div>
       </div>
     </div>
   );
@@ -1584,7 +1585,7 @@ export function AriaRoomSection({
       )}
 
       {!snapshot.active ? (
-        ariaLobbyCard
+        <div className="mx-auto w-full max-w-[460px] py-6">{ariaLobbyCard}</div>
       ) : (
         <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(320px,0.92fr)]">
           {/* Left: Album Frame + 5-Seat Listener Salon (no duplicated player controls) */}

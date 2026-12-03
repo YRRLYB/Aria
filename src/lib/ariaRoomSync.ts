@@ -75,6 +75,12 @@ export function computeScheduledStartDelayMs(params: {
   return Math.max(0, Math.min(3_000, Math.round(targetLocalMs - params.localNowMs)));
 }
 
+export function normalizeAriaPlaybackRate(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(0.5, Math.min(2, Math.round(num * 100) / 100));
+}
+
 export type AriaDriftAction = "none" | "speed" | "seek";
 
 export type AriaDriftEvaluation = {
@@ -89,17 +95,21 @@ export function evaluateAriaRoomDrift(params: {
   expectedSec: number;
   actualSec: number;
   playing: boolean;
+  baseRate?: number;
 }): AriaDriftEvaluation {
   const driftMs = Math.round((params.actualSec - params.expectedSec) * 1000);
   const absDrift = Math.abs(driftMs);
   const targetSec = Math.max(0, params.expectedSec);
+  const baseRate = normalizeAriaPlaybackRate(params.baseRate ?? 1);
+  const scaleSpeed = (factor: number) =>
+    Math.max(0.5, Math.min(2.06, Math.round(baseRate * factor * 1000) / 1000));
 
   if (!params.playing) {
     const shouldSeek = absDrift >= 500;
     return {
       driftMs,
       action: shouldSeek ? "seek" : "none",
-      speed: 1,
+      speed: baseRate,
       shouldSeek,
       targetSec,
     };
@@ -109,7 +119,7 @@ export function evaluateAriaRoomDrift(params: {
     return {
       driftMs,
       action: "none",
-      speed: 1,
+      speed: baseRate,
       shouldSeek: false,
       targetSec,
     };
@@ -119,7 +129,7 @@ export function evaluateAriaRoomDrift(params: {
     return {
       driftMs,
       action: "speed",
-      speed: driftMs < 0 ? 1.015 : 0.985,
+      speed: scaleSpeed(driftMs < 0 ? 1.015 : 0.985),
       shouldSeek: false,
       targetSec,
     };
@@ -129,7 +139,7 @@ export function evaluateAriaRoomDrift(params: {
     return {
       driftMs,
       action: "speed",
-      speed: driftMs < 0 ? 1.03 : 0.97,
+      speed: scaleSpeed(driftMs < 0 ? 1.03 : 0.97),
       shouldSeek: false,
       targetSec,
     };
@@ -138,7 +148,7 @@ export function evaluateAriaRoomDrift(params: {
   return {
     driftMs,
     action: "seek",
-    speed: 1,
+    speed: baseRate,
     shouldSeek: true,
     targetSec,
   };
@@ -163,6 +173,10 @@ export function applyPlaybackSyncToState(
     serverSeq: event.seq,
     positionSec: Math.max(0, event.positionSec),
     updatedAtMs: resolveSyncAnchorMs(event),
+    playbackRate:
+      event.playbackRate !== undefined
+        ? normalizeAriaPlaybackRate(event.playbackRate)
+        : normalizeAriaPlaybackRate(playback.playbackRate),
     playing:
       event.kind === "play_at"
         ? true
@@ -187,6 +201,7 @@ export function mergeIncomingPlaybackState(
       positionSec: current.positionSec,
       updatedAtMs: current.updatedAtMs,
       serverSeq: current.serverSeq,
+      playbackRate: normalizeAriaPlaybackRate(current.playbackRate),
     };
   }
   return incoming;
@@ -205,11 +220,12 @@ export function computeExpectedPlaybackSec(params: {
   if (!params.clockSynced || params.playback.updatedAtMs <= 0) {
     return Math.max(0, params.playback.positionSec);
   }
+  const rate = normalizeAriaPlaybackRate(params.playback.playbackRate);
   const elapsedSec = Math.max(
     0,
     (params.localNowMs + params.clockOffsetMs - params.playback.updatedAtMs) / 1000,
   );
-  const raw = Math.max(0, params.playback.positionSec + elapsedSec);
+  const raw = Math.max(0, params.playback.positionSec + elapsedSec * rate);
   if (
     params.maxDurationSec &&
     Number.isFinite(params.maxDurationSec) &&

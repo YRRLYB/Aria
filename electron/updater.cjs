@@ -111,6 +111,13 @@ function compareSemver(a, b) {
   return 0;
 }
 
+function isStrictlyNewerVersion(availableVersion, currentVersion) {
+  const candidate = typeof availableVersion === "string" ? availableVersion.trim() : "";
+  const current = typeof currentVersion === "string" ? currentVersion.trim() : "";
+  if (!candidate || !current) return false;
+  return compareSemver(candidate, current) > 0;
+}
+
 function decodeHtmlEntities(input) {
   return String(input || "")
     .replace(/&nbsp;/gi, " ")
@@ -311,7 +318,10 @@ function setupUpdates(options = {}) {
   });
   ipcMain.handle("aria:update:download", async () => {
     if (!supported || !autoUpdater || checkOnlyMode) return state;
-    if (state.status !== "available" && !(state.status === "error" && state.availableVersion)) {
+    if (
+      (state.status !== "available" && !(state.status === "error" && state.availableVersion)) ||
+      !isStrictlyNewerVersion(state.availableVersion, state.currentVersion)
+    ) {
       return state;
     }
     const triedIds = [];
@@ -401,21 +411,37 @@ function setupUpdates(options = {}) {
     }
 
     autoUpdater.on("checking-for-update", () => update({ status: "checking", error: null }));
-    autoUpdater.on("update-available", (info) =>
+    autoUpdater.on("update-available", (info) => {
+      const candidateVersion = info?.version ?? null;
+      if (!isStrictlyNewerVersion(candidateVersion, state.currentVersion)) {
+        writeLog("update.log", `ignoring non-newer update-available (${candidateVersion} <= ${state.currentVersion})`);
+        update({
+          status: "up-to-date",
+          availableVersion: null,
+          releaseName: null,
+          releaseNotes: null,
+          checkedAt: Date.now(),
+          error: null,
+          manualDownloadOnly: false,
+        });
+        return;
+      }
       update({
         status: "available",
-        availableVersion: info?.version ?? null,
+        availableVersion: candidateVersion,
         releaseName: info?.releaseName ?? null,
         releaseNotes: releaseNotesText(info),
         checkedAt: Date.now(),
         error: null,
         manualDownloadOnly: false,
-      }),
-    );
-    autoUpdater.on("update-not-available", (info) =>
+      });
+    });
+    autoUpdater.on("update-not-available", () =>
       update({
         status: "up-to-date",
-        availableVersion: info?.version ?? state.currentVersion,
+        availableVersion: null,
+        releaseName: null,
+        releaseNotes: null,
         checkedAt: Date.now(),
         error: null,
         manualDownloadOnly: false,
@@ -477,7 +503,9 @@ function setupUpdates(options = {}) {
       } else {
         update({
           status: "up-to-date",
-          availableVersion: latestVersion,
+          availableVersion: null,
+          releaseName: null,
+          releaseNotes: null,
           manualDownloadOnly: true,
           checkedAt: Date.now(),
           error: null,
@@ -495,6 +523,7 @@ function setupUpdates(options = {}) {
       return checking;
     }
     checkNeedsManualSurface = Boolean(manual);
+    const previousStatus = state.status;
     const forceProbe = manual && (state.status === "error" || !activeRoute);
     update({ status: "checking", error: null });
     if (manual) writeLog("update.log", "manual update check");
@@ -549,7 +578,18 @@ function setupUpdates(options = {}) {
         const raw = error instanceof Error ? error.message : String(error ?? "");
         if (!checkNeedsManualSurface && /ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED/i.test(raw)) {
           writeLog("update.log", `background update check skipped (${raw})`);
-          update({ status: state.availableVersion ? "available" : "idle", error: null });
+          const hasConfirmedUpdate =
+            previousStatus === "available" &&
+            isStrictlyNewerVersion(state.availableVersion, state.currentVersion);
+          update({
+            status: hasConfirmedUpdate
+              ? "available"
+              : previousStatus === "up-to-date"
+                ? "up-to-date"
+                : "idle",
+            availableVersion: hasConfirmedUpdate ? state.availableVersion : null,
+            error: null,
+          });
         } else {
           update({ status: "error", error: friendlyUpdateError(error), checkedAt: Date.now() });
         }
@@ -589,6 +629,7 @@ module.exports = {
   friendlyUpdateError,
   buildUpdaterProxyCandidates,
   compareSemver,
+  isStrictlyNewerVersion,
   formatReleaseNotes,
   isRetriableNetworkError,
   toElectronProxyRules,

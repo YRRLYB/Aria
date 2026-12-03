@@ -109,7 +109,7 @@ export function AriaSelect<T extends string>({
           size === "sm" ? "h-8 rounded-full px-3 text-xs" : "h-10 rounded-xl px-3.5 text-sm",
           variant === "dark"
             ? "border-white/20 bg-white/14 text-white hover:bg-white/22"
-            : "border-[var(--line)] bg-[var(--surface)] text-[var(--text-primary)] shadow-[0_1px_3px_rgba(37,42,37,0.04)] hover:bg-[var(--surface-muted)]",
+            : "border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] text-[var(--text-primary)] hover:bg-[var(--canvas-wash-hover)]",
         )}
       >
         <span className="min-w-0 flex-1 truncate">{selected?.label ?? ""}</span>
@@ -130,7 +130,7 @@ export function AriaSelect<T extends string>({
               align === "right" ? "right-0 origin-top-right" : "left-0 origin-top-left",
               variant === "dark"
                 ? "border-white/18 bg-neutral-900/95 text-white"
-                : "border-white/80 bg-white/95 text-neutral-800",
+                : "border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] text-[var(--text-primary)]",
             )}
           >
             {options.map((option, index) => {
@@ -157,10 +157,10 @@ export function AriaSelect<T extends string>({
                           ? "bg-white/10 text-white"
                           : "text-white/78 hover:bg-white/10 hover:text-white"
                       : active
-                        ? "bg-violet-50 font-semibold text-violet-700"
+                        ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
                         : highlighted
-                          ? "bg-violet-50 text-neutral-950"
-                          : "text-neutral-700 hover:bg-violet-50 hover:text-neutral-950",
+                          ? "bg-[var(--canvas-wash-hover)] text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--canvas-wash)] hover:text-[var(--text-primary)]",
                   )}
                 >
                   <span className="min-w-0 flex-1 truncate">{option.label}</span>

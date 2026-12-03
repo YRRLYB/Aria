@@ -384,6 +384,13 @@ app.get("/api/providers/netease/albums/:albumId", async (req, res, next) => {
   try { res.json(await neteaseClient.getAlbum(req.params.albumId)); } catch (error) { next(error); }
 });
 
+app.get("/api/providers/netease/top-artists", async (req, res, next) => {
+  try {
+    const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(60) }).parse(req.query);
+    res.json({ items: await neteaseClient.getTopArtists(query.limit) });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/providers/netease/artists/:artistId", async (req, res, next) => {
   try { res.json(await neteaseClient.getArtistDetail(req.params.artistId)); } catch (error) { next(error); }
 });
@@ -398,7 +405,9 @@ app.get("/api/providers/netease/artists/:artistId/albums", async (req, res, next
 app.get("/api/providers/:providerId/daily", async (req, res, next) => {
   try {
     const provider = resolveProvider(req.params.providerId);
-    res.json(await provider.getDailyRecommendations());
+    const query = z.object({ refresh: z.string().optional() }).parse(req.query);
+    const refresh = query.refresh === "1" || query.refresh === "true";
+    res.json(await provider.getDailyRecommendations({ refresh }));
   } catch (error) {
     next(error);
   }

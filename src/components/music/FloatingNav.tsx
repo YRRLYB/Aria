@@ -143,8 +143,8 @@ export function FloatingNav({
                 {item.label}
                 {item.id === "artists" ? (
                   <span className="ml-1.5 text-white/55">多源</span>
-                ) : (item.id === "cloud" || item.id === "explore") ? (
-                  <span className="ml-1.5 text-white/55">网易云</span>
+                ) : item.id === "cloud" ? (
+                  <span className="ml-1.5 text-white/55">云盘</span>
                 ) : null}
               </span>
             </button>

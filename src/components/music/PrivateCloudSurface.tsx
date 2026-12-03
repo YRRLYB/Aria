@@ -1,28 +1,28 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  CheckCircle2,
   ChevronDown,
   Cloud,
-  Eye,
-  EyeOff,
   FolderSync,
   HardDrive,
   Info,
+  ListEnd,
   LoaderCircle,
+  Play,
   Plus,
   RefreshCw,
-  Server,
-  ShieldCheck,
-  Sparkles,
+  Settings2,
   Trash2,
   Wifi,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CanvasDialog } from "@/components/ui/dialog";
+import { FormField, Input, PasswordInput, SearchInput } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import { api, type PrivateCloudInstancePublic, type PrivateCloudUpsertPayload } from "@/lib/api";
 import { formatAudioDetail } from "@/lib/playerPresentation";
+import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
 import { SourceBadge } from "./SourceLogos";
 import { AddToPlaylistButton } from "./PlaylistActions";
@@ -48,9 +48,9 @@ const QUICK_PRESETS: QuickPreset[] = [
   {
     id: "alist",
     kind: "webdav",
-    title: "Alist 网盘挂载",
+    title: "Alist 网盘",
     shortTitle: "Alist 网盘",
-    subtitle: "阿里云盘 / 夸克 / 百度等挂载直连",
+    subtitle: "WebDAV 挂载网盘直连",
     defaultName: "Alist 网盘",
     defaultUrl: "http://127.0.0.1:5244/dav",
     placeholderUrl: "http://你的IP:5244/dav",
@@ -60,9 +60,9 @@ const QUICK_PRESETS: QuickPreset[] = [
   {
     id: "navidrome",
     kind: "subsonic",
-    title: "Navidrome 音乐库",
-    shortTitle: "Navidrome / Gonic",
-    subtitle: "支持 Navidrome / Gonic / OpenSubsonic",
+    title: "Navidrome / OpenSubsonic",
+    shortTitle: "Navidrome",
+    subtitle: "OpenSubsonic / Gonic 曲库",
     defaultName: "家庭 Navidrome",
     defaultUrl: "http://192.168.1.100:4533",
     placeholderUrl: "http://192.168.1.100:4533",
@@ -72,9 +72,9 @@ const QUICK_PRESETS: QuickPreset[] = [
   {
     id: "nas",
     kind: "webdav",
-    title: "飞牛 / 群晖 / 极空间 NAS",
+    title: "家用 NAS (WebDAV)",
     shortTitle: "家用 NAS",
-    subtitle: "群晖 WebDAV / 飞牛 fnOS / Alist局域网",
+    subtitle: "群晖 / 飞牛 / 极空间",
     defaultName: "家庭 NAS 音乐库",
     defaultUrl: "http://192.168.1.100:5005",
     placeholderUrl: "http://192.168.1.100:5005",
@@ -86,7 +86,7 @@ const QUICK_PRESETS: QuickPreset[] = [
     kind: "webdav",
     title: "坚果云 WebDAV",
     shortTitle: "坚果云",
-    subtitle: "云端个人曲库与设置漫游通用",
+    subtitle: "云端曲库与配置漫游",
     defaultName: "坚果云 WebDAV",
     defaultUrl: "https://dav.jianguoyun.com/dav",
     placeholderUrl: "https://dav.jianguoyun.com/dav",
@@ -110,6 +110,58 @@ function cleanPastedUrl(raw: string, kind: "subsonic" | "webdav"): string {
   } catch {
     return trimmed;
   }
+}
+
+function detectPresetForInstance(item: PrivateCloudInstancePublic): QuickPreset["id"] {
+  if (item.kind === "subsonic") return "navidrome";
+  const lower = item.baseUrl.toLowerCase();
+  if (lower.includes("jianguoyun")) return "jianguoyun";
+  if (lower.includes(":5244") || lower.endsWith("/dav") || lower.includes("/dav/")) return "alist";
+  return "nas";
+}
+
+export function filterPrivateCloudTracks(
+  tracks: Track[],
+  instances: PrivateCloudInstancePublic[],
+  selectedInstanceId: string,
+  qualityFilter: QualityFilter,
+  searchFilter: string,
+): Track[] {
+  const q = searchFilter.trim().toLowerCase();
+  const selectedInstance =
+    selectedInstanceId !== "all"
+      ? instances.find((item) => item.id === selectedInstanceId) ?? null
+      : null;
+
+  return tracks.filter((track) => {
+    if (selectedInstance) {
+      if (selectedInstance.kind === "subsonic") {
+        if (!track.providerId?.startsWith(`${selectedInstance.id}:`)) return false;
+      } else {
+        if (track.source !== "webdav") return false;
+        if (track.privateCloudInstanceId && track.privateCloudInstanceId !== selectedInstance.id) {
+          return false;
+        }
+      }
+    }
+    if (qualityFilter === "hires" && track.quality !== "Hi-Res" && track.quality !== "臻品") {
+      return false;
+    }
+    if (
+      qualityFilter === "lossless" &&
+      track.quality !== "Hi-Res" &&
+      track.quality !== "臻品" &&
+      track.quality !== "FLAC" &&
+      track.quality !== "Lossless"
+    ) {
+      return false;
+    }
+    if (qualityFilter === "high" && track.quality === "128K") {
+      return false;
+    }
+    if (!q) return true;
+    return `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(q);
+  });
 }
 
 export function PrivateCloudSurface({
@@ -139,6 +191,7 @@ export function PrivateCloudSurface({
 }) {
   const confirm = useConfirm();
   const trackMenu = useTrackContextMenu();
+
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>("all");
   const [qualityFilter, setQualityFilter] = useState<QualityFilter>("all");
   const [searchFilter, setSearchFilter] = useState("");
@@ -150,7 +203,6 @@ export function PrivateCloudSurface({
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [rootPath, setRootPath] = useState("/");
   const [mobileTranscodeBitrate, setMobileTranscodeBitrate] = useState(192);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -180,7 +232,6 @@ export function PrivateCloudSurface({
     setBaseUrl(preset.defaultUrl);
     setUsername("");
     setPassword("");
-    setShowPassword(false);
     setRootPath(preset.defaultRootPath);
     setMobileTranscodeBitrate(192);
     setShowAdvanced(false);
@@ -190,13 +241,12 @@ export function PrivateCloudSurface({
 
   function openEdit(item: PrivateCloudInstancePublic) {
     setEditingId(item.id);
-    setActivePresetId(item.kind === "subsonic" ? "navidrome" : item.baseUrl.includes("5244") ? "alist" : "nas");
+    setActivePresetId(detectPresetForInstance(item));
     setKind(item.kind);
     setName(item.name);
     setBaseUrl(item.baseUrl);
     setUsername(item.username);
     setPassword("");
-    setShowPassword(false);
     setRootPath(item.rootPath || "/");
     setMobileTranscodeBitrate(item.mobileTranscodeBitrate ?? 192);
     setShowAdvanced(false);
@@ -245,6 +295,7 @@ export function PrivateCloudSurface({
     const cleaned = cleanPastedUrl(baseUrl, kind);
     setSaving(true);
     setDraftStatus(null);
+    let saved: PrivateCloudInstancePublic;
     try {
       const payload: PrivateCloudUpsertPayload = {
         kind,
@@ -254,29 +305,30 @@ export function PrivateCloudSurface({
         ...(password ? { password } : {}),
         ...(kind === "webdav" ? { rootPath: rootPath.trim() || "/" } : { mobileTranscodeBitrate }),
       };
-      const saved = editingId
+      saved = editingId
         ? (await api.updatePrivateCloudInstance(editingId, payload)).instance
         : (await api.createPrivateCloudInstance(payload)).instance;
-
-      setFormOpen(false);
-      await onRefreshInstances();
-      // Beginner-friendly one-step flow: scan/sync tracks right after saving.
-      try {
-        const scanRes = await api.scanPrivateCloudInstance(saved.id);
-        onNotice(
-          `${saved.name} 已连接并同步（发现 ${scanRes.progress.discovered} 首曲目）`,
-        );
-      } catch {
-        onNotice(`${saved.name} 配置已保存，点击卡片「${saved.kind === "webdav" ? "增量扫库" : "同步曲库"}」即可拉取音乐`);
-      }
-      await onRefreshInstances();
-      await onRefreshTracks();
-      window.dispatchEvent(new Event("aria-sources-changed"));
     } catch (err) {
       setDraftStatus({ ok: false, text: err instanceof Error ? err.message : "保存实例失败" });
-    } finally {
       setSaving(false);
+      return;
     }
+
+    setFormOpen(false);
+    setSaving(false);
+    setScanningId(saved.id);
+    await onRefreshInstances();
+    try {
+      const scanRes = await api.scanPrivateCloudInstance(saved.id);
+      onNotice(`${saved.name} 已连接并同步（发现 ${scanRes.progress.discovered} 首曲目）`);
+    } catch {
+      onNotice(`${saved.name} 配置已保存，点击「${saved.kind === "webdav" ? "增量扫库" : "同步曲库"}」即可拉取音乐`);
+    } finally {
+      setScanningId(null);
+    }
+    await onRefreshInstances();
+    await onRefreshTracks();
+    window.dispatchEvent(new Event("aria-sources-changed"));
   }
 
   async function handleTest(item: PrivateCloudInstancePublic) {
@@ -287,7 +339,7 @@ export function PrivateCloudSurface({
         const version = res.serverVersion ? ` · ${res.serverVersion}` : "";
         setTestBadges((prev) => ({
           ...prev,
-          [item.id]: { ok: true, label: `连通正常 ${res.latencyMs ?? 0}ms${version}` },
+          [item.id]: { ok: true, label: `${res.latencyMs ?? 0}ms${version}` },
         }));
       } else {
         setTestBadges((prev) => ({
@@ -330,375 +382,201 @@ export function PrivateCloudSurface({
     });
     if (!ok) return;
     await api.deletePrivateCloudInstance(item.id);
+    if (selectedInstanceId === item.id) {
+      setSelectedInstanceId("all");
+    }
     await onRefreshInstances();
     await onRefreshTracks();
     window.dispatchEvent(new Event("aria-sources-changed"));
     onNotice(`已移除“${item.name}”`);
   }
 
-  const filteredTracks = useMemo(() => {
-    const q = searchFilter.trim().toLowerCase();
-    return tracks.filter((track) => {
-      if (selectedInstanceId !== "all") {
-        const instance = instances.find((item) => item.id === selectedInstanceId);
-        if (instance?.kind === "subsonic" && !track.providerId?.startsWith(`${selectedInstanceId}:`)) {
-          return false;
-        }
-        if (instance?.kind === "webdav" && track.source !== "webdav") {
-          return false;
-        }
-      }
-      if (qualityFilter === "hires" && track.quality !== "Hi-Res") return false;
-      if (qualityFilter === "lossless" && track.quality !== "Hi-Res" && track.quality !== "FLAC" && track.quality !== "Lossless") {
-        return false;
-      }
-      if (qualityFilter === "high" && track.quality === "128K") return false;
-      if (!q) return true;
-      return `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(q);
-    });
-  }, [tracks, selectedInstanceId, instances, qualityFilter, searchFilter]);
-
+  const filteredTracks = useMemo(
+    () => filterPrivateCloudTracks(tracks, instances, selectedInstanceId, qualityFilter, searchFilter),
+    [tracks, instances, selectedInstanceId, qualityFilter, searchFilter],
+  );
+  const virtual = useVirtualRows({ count: filteredTracks.length, rowHeight: 68, overscan: 8 });
   const currentPreset = QUICK_PRESETS.find((p) => p.id === activePresetId) ?? QUICK_PRESETS[0];
+  const selectedInstance =
+    selectedInstanceId !== "all" ? instances.find((item) => item.id === selectedInstanceId) ?? null : null;
 
   return (
-    <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
-      <div className="aria-page-header flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="aria-flat-well flex size-10 shrink-0 items-center justify-center rounded-xl text-teal-600 dark:text-teal-300">
-            <Server className="size-5" />
-          </div>
+    <section className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7" aria-label="私有云曲库">
+      <header className="aria-page-header flex shrink-0 flex-wrap items-center justify-between gap-4 pb-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-4">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">私有云曲库</h1>
-              {headerTabs}
-            </div>
-            <p className="mt-1 text-xs text-neutral-500">
-              连接家里的 NAS、Alist 网盘或 Navidrome 音乐服务器，直接无损播放与搜索；密码采用本地加密保存
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">私有云曲库</h1>
+            <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+              {instances.length > 0 ? `${instances.length} 个实例 · ${tracks.length} 首曲目` : "WebDAV / OpenSubsonic"}
             </p>
           </div>
+          {headerTabs}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="glass" size="sm" onClick={() => void onRefreshTracks()} disabled={loading}>
             <RefreshCw className={cn(loading && "animate-spin")} />
-            刷新曲库
+            刷新
           </Button>
           <Button variant="default" size="sm" onClick={() => openCreateWithPreset(QUICK_PRESETS[0])}>
             <Plus />
-            添加私有云
+            添加实例
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Quick-Start Cards (when unconfigured) OR Connected Instances Grid */}
       {instances.length === 0 ? (
-        <div className="mt-4 grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {QUICK_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
               onClick={() => openCreateWithPreset(preset)}
-              className="aria-flat-tile group flex flex-col justify-between gap-2 rounded-2xl p-4 text-left transition hover:ring-2 hover:ring-teal-500/40"
+              className="aria-flat-tile group flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left transition"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex size-8 items-center justify-center rounded-xl bg-teal-500/12 text-teal-600 dark:text-teal-300">
-                  {preset.kind === "subsonic" ? <Cloud className="size-4" /> : <HardDrive className="size-4" />}
-                </div>
-                <span className="rounded-full bg-black/[0.04] px-2 py-0.5 text-[10px] font-medium text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-300">
-                  {preset.kind === "subsonic" ? "OpenSubsonic" : "WebDAV"}
-                </span>
-              </div>
-              <div>
-                <p className="text-sm font-semibold group-hover:text-teal-600 dark:group-hover:text-teal-300">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                {preset.kind === "subsonic" ? <Cloud className="size-4" /> : <HardDrive className="size-4" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium group-hover:text-[var(--accent)]">
                   {preset.title}
-                </p>
-                <p className="mt-0.5 text-xs text-neutral-500">{preset.subtitle}</p>
-              </div>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-600 dark:text-teal-300">
-                <Sparkles className="size-3" />
-                一键填表接入
+                </span>
+                <span className="mt-0.5 block truncate text-[11px] text-neutral-500">{preset.subtitle}</span>
               </span>
             </button>
           ))}
         </div>
       ) : (
-        <div className="mt-4 grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {instances.map((item) => {
-            const badge = testBadges[item.id];
-            const busyTest = testingId === item.id;
-            const busyScan = scanningId === item.id || item.scanning;
-            const isSelected = selectedInstanceId === item.id;
-            return (
-              <div
-                key={item.id}
-                className={cn(
-                  "aria-flat-tile flex flex-col justify-between gap-2.5 rounded-2xl p-3.5 transition",
-                  isSelected && "ring-2 ring-teal-500/45",
-                )}
-              >
-                <div className="flex items-start justify-between gap-2">
+        <div className="mt-3 flex shrink-0 flex-col gap-2.5">
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedInstanceId("all")}
+              className={cn(
+                "aria-chip shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium tabular-nums",
+                selectedInstanceId === "all" && "is-active",
+              )}
+            >
+              全部实例 · {tracks.length}
+            </button>
+            {instances.map((item) => {
+              const badge = testBadges[item.id];
+              const isSelected = selectedInstanceId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    "aria-flat-tile flex shrink-0 items-center gap-2 rounded-full border py-1 pl-3 pr-1.5 transition",
+                    isSelected && "border-[var(--accent)]/50 bg-[var(--accent-soft)]/50",
+                  )}
+                >
                   <button
                     type="button"
                     onClick={() => setSelectedInstanceId((prev) => (prev === item.id ? "all" : item.id))}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex items-center gap-2 text-left"
+                    title={item.baseUrl}
                   >
-                    <div className="flex items-center gap-2">
-                      {item.kind === "subsonic" ? (
-                        <Cloud className="size-4 shrink-0 text-teal-600 dark:text-teal-300" />
-                      ) : (
-                        <HardDrive className="size-4 shrink-0 text-teal-600 dark:text-teal-300" />
-                      )}
-                      <span className="truncate text-sm font-semibold">{item.name}</span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-neutral-400">{item.baseUrl}</p>
-                  </button>
-                  <span className="rounded-full bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-teal-700 dark:text-teal-300">
-                    {item.kind === "subsonic" ? "OpenSubsonic" : "WebDAV"}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <ShieldCheck className="size-3.5 text-emerald-500" />
-                    {item.kind === "webdav" ? `${item.trackCount ?? 0} 首索引` : `最近同步 ${item.trackCount ?? 0} 首`}
-                  </span>
-                  {badge && (
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium",
-                        badge.ok ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-300" : "bg-rose-500/12 text-rose-500",
-                      )}
-                    >
-                      {badge.ok && <CheckCircle2 className="size-3" />}
-                      {badge.label}
+                    {item.kind === "subsonic" ? (
+                      <Cloud className="size-3.5 text-[var(--accent)]" />
+                    ) : (
+                      <HardDrive className="size-3.5 text-[var(--accent)]" />
+                    )}
+                    <span className="max-w-[10rem] truncate text-xs font-semibold">{item.name}</span>
+                    <span className="text-[10px] font-medium text-neutral-400">
+                      {item.kind === "subsonic" ? "OpenSubsonic" : "WebDAV"}
                     </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <Button variant="ghost" size="sm" onClick={() => void handleTest(item)} disabled={busyTest}>
-                    {busyTest ? <LoaderCircle className="size-3.5 animate-spin" /> : <Wifi className="size-3.5" />}
-                    测速
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => void handleScan(item)} disabled={busyScan}>
-                    {busyScan ? <LoaderCircle className="size-3.5 animate-spin" /> : <FolderSync className="size-3.5" />}
-                    {item.kind === "webdav" ? "增量扫库" : "同步曲库"}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(item)}>
-                    配置
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(item)}
-                    aria-label={`删除 ${item.name}`}
-                    className="ml-auto inline-flex size-7 items-center justify-center rounded-lg text-neutral-400 transition hover:bg-rose-500/10 hover:text-rose-500"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Beginner-Friendly Add/Edit Modal */}
-      {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="aria-page-shell w-full max-w-lg rounded-[1.5rem] border border-white/60 p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">{editingId ? "配置私有云实例" : "连接私有云"}</h2>
-              <button type="button" onClick={() => setFormOpen(false)} aria-label="关闭" className="rounded-lg p-1.5 hover:bg-black/5">
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-3 text-sm">
-              {!editingId && (
-                <div>
-                  <p className="mb-1.5 text-xs font-medium text-neutral-500">选择你的服务类型（自动填充模板）</p>
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    {QUICK_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyPreset(preset)}
+                    <span className="text-[11px] text-neutral-400 tabular-nums">{item.trackCount ?? 0}</span>
+                    {badge && (
+                      <span
                         className={cn(
-                          "rounded-xl border px-2.5 py-2 text-center text-xs transition",
-                          activePresetId === preset.id
-                            ? "border-teal-500 bg-teal-500/10 font-semibold text-teal-700 dark:text-teal-300"
-                            : "border-[var(--line)] opacity-75 hover:opacity-100",
+                          "text-[10px] font-medium tabular-nums",
+                          badge.ok ? "text-emerald-600 dark:text-emerald-300" : "text-rose-500",
                         )}
                       >
-                        {preset.shortTitle}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-start gap-2 rounded-xl bg-teal-500/8 px-3 py-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                <Info className="mt-0.5 size-3.5 shrink-0 text-teal-600 dark:text-teal-300" />
-                <span>{currentPreset.helperTip}</span>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-neutral-500">显示名称</span>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例如：家里的 Alist"
-                  className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-neutral-500">服务器地址</span>
-                <input
-                  value={baseUrl}
-                  onChange={(e) => {
-                    setBaseUrl(e.target.value);
-                    if (draftStatus) setDraftStatus(null);
-                  }}
-                  onBlur={() => {
-                    const cleaned = cleanPastedUrl(baseUrl, kind);
-                    if (cleaned) setBaseUrl(cleaned);
-                  }}
-                  placeholder={currentPreset.placeholderUrl}
-                  className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-neutral-500">账号（用户名）</span>
-                  <input
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="username"
-                    className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-neutral-500">
-                    密码{editingId ? "（留空不变）" : ""}
-                  </span>
-                  <div className="relative flex items-center">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="本地加密保存"
-                      className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] py-2 pl-3 pr-8 text-sm outline-none"
-                    />
+                        {badge.label}
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex items-center gap-0.5 pl-1">
                     <button
                       type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                      className="absolute right-2 rounded-md p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                      onClick={() => void handleScan(item)}
+                      disabled={scanningId === item.id || item.scanning}
+                      title={item.kind === "webdav" ? "增量扫库" : "同步曲库"}
+                      aria-label={`${item.kind === "webdav" ? "增量扫库" : "同步曲库"} ${item.name}`}
+                      className="flex size-6 items-center justify-center rounded-full text-neutral-400 transition hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.1] dark:hover:text-white"
                     >
-                      {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      {scanningId === item.id || item.scanning ? (
+                        <LoaderCircle className="size-3 animate-spin" />
+                      ) : (
+                        <FolderSync className="size-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleTest(item)}
+                      disabled={testingId === item.id}
+                      title="测速"
+                      aria-label={`测速 ${item.name}`}
+                      className="flex size-6 items-center justify-center rounded-full text-neutral-400 transition hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.1] dark:hover:text-white"
+                    >
+                      {testingId === item.id ? (
+                        <LoaderCircle className="size-3 animate-spin" />
+                      ) : (
+                        <Wifi className="size-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(item)}
+                      title="配置"
+                      aria-label={`配置 ${item.name}`}
+                      className="flex size-6 items-center justify-center rounded-full text-neutral-400 transition hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.1] dark:hover:text-white"
+                    >
+                      <Settings2 className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(item)}
+                      title="移除"
+                      aria-label={`删除 ${item.name}`}
+                      className="flex size-6 items-center justify-center rounded-full text-neutral-400 transition hover:bg-rose-500/12 hover:text-rose-500"
+                    >
+                      <Trash2 className="size-3" />
                     </button>
                   </div>
-                </label>
-              </div>
+                </div>
+              );
+            })}
+          </div>
 
-              {kind === "webdav" && (
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-neutral-500">音乐文件夹路径（可选，默认根目录 /）</span>
-                  <input
-                    value={rootPath}
-                    onChange={(e) => setRootPath(e.target.value)}
-                    placeholder="/Music"
-                    className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none"
-                  />
-                </label>
-              )}
-
-              <div className="pt-0.5">
+          {selectedInstance && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-neutral-400">
+              <span className="truncate">
+                {selectedInstance.name} · {selectedInstance.baseUrl}
+              </span>
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowAdvanced((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                  onClick={() => void handleScan(selectedInstance)}
+                  className="font-medium text-[var(--accent)] hover:underline"
                 >
-                  <ChevronDown className={cn("size-3.5 transition-transform", showAdvanced && "rotate-180")} />
-                  {kind === "subsonic" ? "高级选项（协议切换与移动端省流量转码）" : "高级选项（协议类型切换）"}
+                  {selectedInstance.kind === "webdav" ? "增量扫库" : "同步曲库"}
                 </button>
-                {showAdvanced && (
-                  <div className="mt-2 space-y-2 rounded-xl border border-[var(--line)] p-3">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-neutral-500">底层协议</span>
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setKind("subsonic")}
-                          className={cn("rounded-lg px-2 py-1", kind === "subsonic" ? "bg-teal-500/15 font-medium text-teal-600" : "opacity-70")}
-                        >
-                          OpenSubsonic
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setKind("webdav")}
-                          className={cn("rounded-lg px-2 py-1", kind === "webdav" ? "bg-teal-500/15 font-medium text-teal-600" : "opacity-70")}
-                        >
-                          WebDAV
-                        </button>
-                      </div>
-                    </div>
-                    {kind === "subsonic" && (
-                      <label className="block space-y-1">
-                        <span className="text-xs font-medium text-neutral-500">移动端标准档转码上限 (kbps)</span>
-                        <input
-                          type="number"
-                          min={64}
-                          max={320}
-                          step={32}
-                          value={mobileTranscodeBitrate}
-                          onChange={(e) => setMobileTranscodeBitrate(Number(e.target.value) || 192)}
-                          className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-sm outline-none"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {draftStatus && (
-                <p
-                  role="status"
-                  className={cn(
-                    "rounded-xl px-3 py-2 text-xs",
-                    draftStatus.ok
-                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                      : "bg-rose-500/12 text-rose-600 dark:text-rose-300",
-                  )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedInstanceId("all")}
+                  className="hover:text-neutral-700 dark:hover:text-neutral-200"
                 >
-                  {draftStatus.text}
-                </p>
-              )}
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-              <Button variant="subtle" size="sm" onClick={() => void handleDraftTest()} disabled={draftTesting || saving}>
-                {draftTesting ? <LoaderCircle className="size-3.5 animate-spin" /> : <Wifi className="size-3.5" />}
-                {draftTesting ? "测试中…" : "测试连接"}
-              </Button>
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setFormOpen(false)}>
-                  取消
-                </Button>
-                <Button variant="default" size="sm" onClick={() => void handleSave()} disabled={saving}>
-                  {saving && <LoaderCircle className="size-3.5 animate-spin" />}
-                  {saving ? "保存并同步中…" : "保存并同步曲库"}
-                </Button>
+                  显示全部
+                </button>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Filter & Track Browser */}
-      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+        <div className="aria-segment inline-flex flex-wrap items-center gap-1 rounded-full p-1">
           {(
             [
               ["all", "全部"],
@@ -712,7 +590,7 @@ export function PrivateCloudSurface({
               type="button"
               onClick={() => setQualityFilter(value)}
               className={cn(
-                "aria-chip rounded-full px-3 py-1 text-xs font-medium",
+                "aria-segment-item rounded-full px-3 py-1 text-xs font-medium",
                 qualityFilter === value && "is-active",
               )}
             >
@@ -720,69 +598,108 @@ export function PrivateCloudSurface({
             </button>
           ))}
         </div>
-        <input
-          value={searchFilter}
-          onChange={(e) => setSearchFilter(e.target.value)}
-          placeholder={`筛选曲库（共 ${filteredTracks.length} 首）`}
-          className="history-search w-56 rounded-full border px-3.5 py-1.5 text-xs outline-none"
-        />
+
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          <SearchInput
+            value={searchFilter}
+            onChange={setSearchFilter}
+            placeholder={`筛选曲库（${filteredTracks.length} 首）`}
+            ariaLabel="筛选私有云曲库"
+            clearAriaLabel="清空筛选"
+            size="sm"
+            className="w-full max-w-xs"
+          />
+          {filteredTracks.length > 0 && (
+            <Button
+              size="sm"
+              variant="subtle"
+              onClick={() => filteredTracks[0] && onPickTrack(filteredTracks[0].id, filteredTracks)}
+            >
+              <Play className="size-3.5 fill-current" />
+              播放全部
+            </Button>
+          )}
+        </div>
       </div>
 
       {error && (
-        <div role="alert" className="mt-3 rounded-xl bg-rose-500/10 px-4 py-2 text-xs text-rose-500">
+        <div role="alert" className="mt-3 shrink-0 rounded-xl bg-rose-500/10 px-4 py-2.5 text-xs text-rose-600 dark:text-rose-300">
           {error}
         </div>
       )}
 
-      <div className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
+      <div ref={virtual.containerRef} className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
         {filteredTracks.length === 0 ? (
           <EmptyState
             text={
               loading
                 ? "正在加载私有云曲库…"
                 : instances.length === 0
-                  ? "选择上方任意一种常用网盘或 NAS 模板即可快速接入，保存后自动同步无损曲目。"
-                  : "暂无曲目；请点击上方卡片的「增量扫库」或「同步曲库」拉取音乐列表。"
+                  ? "选择上方任意一种服务模板快速接入，保存后会自动同步无损曲目。"
+                  : "当前筛选条件下暂无曲目；可尝试同步曲库或切换筛选条件。"
             }
           />
         ) : (
-          <div className="grid gap-1.5">
-            {filteredTracks.map((track) => {
+          <div className="relative" style={{ height: virtual.totalHeight }}>
+            {virtual.rows.map(({ index, offsetTop }) => {
+              const track = filteredTracks[index];
+              if (!track) return null;
               const active = track.id === activeTrackId;
               return (
                 <div
                   key={track.id}
+                  role="button"
+                  tabIndex={0}
                   data-track-context-row="true"
+                  aria-label={`播放 ${track.title}`}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     trackMenu?.open(event, track, filteredTracks);
                   }}
                   onClick={() => onPickTrack(track.id, filteredTracks)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onPickTrack(track.id, filteredTracks);
+                    }
+                  }}
+                  style={{ top: offsetTop }}
                   className={cn(
-                    "aria-flat-tile flex cursor-pointer items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5",
-                    active && "ring-2 ring-teal-500/40",
+                    "aria-flat-row absolute left-0 right-0 grid h-[62px] cursor-pointer grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 text-left",
+                    active && "is-current",
                   )}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <CoverArt track={track} className="size-10 shrink-0 rounded-xl" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <CopyableTrackText track={track} field="title" className="min-w-0">
-                          <span className="truncate text-sm font-medium">{track.title}</span>
-                        </CopyableTrackText>
-                        <SourceBadge source={track.source} compact />
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-neutral-500">
-                        {track.artist} · {track.album}
-                      </p>
+                  <span className="text-center text-xs text-neutral-400 tabular-nums">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <CoverArt track={track} className="size-10 shrink-0 rounded-lg" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <CopyableTrackText track={track} field="title" className="min-w-0 flex-1 text-sm font-medium">
+                        {track.title}
+                      </CopyableTrackText>
+                      <SourceBadge source={track.source} compact />
                     </div>
+                    <p className="mt-0.5 truncate text-xs text-neutral-500">
+                      <CopyableTrackText track={track} field="artist">{track.artist}</CopyableTrackText>
+                      {" · "}
+                      {track.album}
+                    </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2 text-xs text-neutral-500">
-                    <span className="hidden sm:inline">{formatAudioDetail(track)}</span>
-                    <span className="tabular-nums">{track.duration}</span>
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <AddToPlaylistButton track={track} />
-                    </div>
+                  <div className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-500" onClick={(e) => e.stopPropagation()}>
+                    <span className="mr-1 hidden shrink-0 whitespace-nowrap text-neutral-400 tabular-nums sm:inline">{formatAudioDetail(track)}</span>
+                    <span className="w-11 text-right tabular-nums">{track.duration}</span>
+                    <button
+                      type="button"
+                      className="flex size-8 items-center justify-center rounded-full text-neutral-400 transition hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.08] dark:hover:text-white"
+                      title="下一首播放"
+                      aria-label={`下一首播放：${track.title}`}
+                      onClick={() => onPlayNext(track.id)}
+                    >
+                      <ListEnd className="size-4" />
+                    </button>
+                    <AddToPlaylistButton track={track} />
                   </div>
                 </div>
               );
@@ -790,6 +707,195 @@ export function PrivateCloudSurface({
           </div>
         )}
       </div>
-    </div>
+
+      <CanvasDialog
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        busy={saving}
+        labelledBy="private-cloud-dialog-title"
+        maxWidthClassName="max-w-lg"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 id="private-cloud-dialog-title" className="text-lg font-semibold tracking-tight">
+              {editingId ? "配置私有云实例" : "连接私有云"}
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              直连本地 NAS、Alist 或 OpenSubsonic 曲库，凭据仅在本地加密保存
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={saving}
+            onClick={() => setFormOpen(false)}
+            aria-label="关闭"
+            className="size-8 shrink-0"
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+
+        <div className="mt-5 space-y-3.5 text-sm">
+          {!editingId && (
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-[var(--text-secondary)]">服务类型</p>
+              <div className="aria-segment grid grid-cols-2 gap-1 rounded-xl p-1 sm:grid-cols-4">
+                {QUICK_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={cn(
+                      "aria-segment-item rounded-lg px-2 py-1.5 text-center text-xs font-medium",
+                      activePresetId === preset.id && "is-active",
+                    )}
+                  >
+                    {preset.shortTitle}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="aria-flat-well flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+            <Info className="mt-0.5 size-3.5 shrink-0 text-[var(--accent)]" />
+            <span>{currentPreset.helperTip}</span>
+          </div>
+
+          <FormField label="显示名称">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：家里的 Alist"
+            />
+          </FormField>
+
+          <FormField label="服务器地址">
+            <Input
+              value={baseUrl}
+              onChange={(e) => {
+                setBaseUrl(e.target.value);
+                if (draftStatus) setDraftStatus(null);
+              }}
+              onBlur={() => {
+                const cleaned = cleanPastedUrl(baseUrl, kind);
+                if (cleaned) setBaseUrl(cleaned);
+              }}
+              placeholder={currentPreset.placeholderUrl}
+            />
+          </FormField>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="账号（用户名）">
+              <Input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="username"
+              />
+            </FormField>
+            <FormField label={`密码${editingId ? "（留空不变）" : ""}`}>
+              <PasswordInput
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="本地加密保存"
+              />
+            </FormField>
+          </div>
+
+          {kind === "webdav" && (
+            <FormField label="音乐文件夹路径" hint="默认根目录 /">
+              <Input
+                value={rootPath}
+                onChange={(e) => setRootPath(e.target.value)}
+                placeholder="/Music"
+              />
+            </FormField>
+          )}
+
+          <div className="pt-0.5">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <ChevronDown className={cn("size-3.5 transition-transform", showAdvanced && "rotate-180")} />
+              {kind === "subsonic" ? "高级选项（协议切换与移动端省流量转码）" : "高级选项（协议类型切换）"}
+            </button>
+            {showAdvanced && (
+              <div className="mt-2 space-y-2.5 rounded-xl border border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] p-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--text-secondary)]">底层协议</span>
+                  <div className="aria-segment flex gap-1 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setKind("subsonic")}
+                      className={cn(
+                        "aria-segment-item rounded-md px-2.5 py-1 text-xs",
+                        kind === "subsonic" && "is-active",
+                      )}
+                    >
+                      OpenSubsonic
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKind("webdav")}
+                      className={cn(
+                        "aria-segment-item rounded-md px-2.5 py-1 text-xs",
+                        kind === "webdav" && "is-active",
+                      )}
+                    >
+                      WebDAV
+                    </button>
+                  </div>
+                </div>
+                {kind === "subsonic" && (
+                  <FormField label="移动端标准档转码上限" hint="kbps">
+                    <Input
+                      type="number"
+                      min={64}
+                      max={320}
+                      step={32}
+                      value={mobileTranscodeBitrate}
+                      onChange={(e) => setMobileTranscodeBitrate(Number(e.target.value) || 192)}
+                    />
+                  </FormField>
+                )}
+              </div>
+            )}
+          </div>
+
+          {draftStatus && (
+            <p
+              role="status"
+              className={cn(
+                "rounded-xl px-3.5 py-2.5 text-xs",
+                draftStatus.ok
+                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                  : "bg-rose-500/12 text-rose-600 dark:text-rose-300",
+              )}
+            >
+              {draftStatus.text}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
+          <Button variant="subtle" size="sm" onClick={() => void handleDraftTest()} disabled={draftTesting || saving}>
+            {draftTesting ? <LoaderCircle className="size-3.5 animate-spin" /> : <Wifi className="size-3.5" />}
+            {draftTesting ? "测试中…" : "测试连接"}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" disabled={saving} onClick={() => setFormOpen(false)}>
+              取消
+            </Button>
+            <Button variant="default" size="sm" onClick={() => void handleSave()} disabled={saving}>
+              {saving && <LoaderCircle className="size-3.5 animate-spin" />}
+              {saving ? "保存中…" : "保存并同步曲库"}
+            </Button>
+          </div>
+        </div>
+      </CanvasDialog>
+    </section>
   );
 }

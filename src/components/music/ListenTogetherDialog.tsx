@@ -24,6 +24,7 @@ import {
   type ListenTogetherRoom,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ArtworkImage } from "./ArtworkImage";
 import { CoverArt } from "./shared";
@@ -174,193 +175,162 @@ export function ListenTogetherView({
 
   if (compactLobbyCard && !room) {
     return (
-      <div className="glass flex h-full flex-col overflow-hidden rounded-[26px]">
-        <div className="relative flex flex-col justify-between gap-5 bg-[linear-gradient(135deg,#3d1723_0%,#7b253a_55%,#23131d_100%)] p-5 text-white sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md">
-              <span className="size-1.5 rounded-full bg-rose-300 shadow-[0_0_8px_#fda4af]" />
-              网易云官方
-            </span>
-            <span className="rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] font-medium text-white/85 backdrop-blur-md">
-              双端互通
-            </span>
+      <div className="w-full space-y-5">
+        {!connected ? (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              登录网易云音乐账号后，即可开启房间或通过分享链接加入好友一起听。
+            </p>
+            <Button size="default" onClick={onRequireLogin} className="h-12 w-full rounded-2xl text-sm font-semibold">
+              前往设置登录
+            </Button>
           </div>
-
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-xl font-semibold tracking-tight text-white">
-                网易云一起听
-              </h2>
-              <p className="mt-1.5 text-xs text-white/80">
-                与网易云官方手机 / 桌面端实时同步切歌与进度
-              </p>
-            </div>
-
-            {connected ? (
-              <Button
-                size="default"
-                disabled={loading}
-                onClick={() => void onCreateRoom()}
-                className="shrink-0 bg-white/95 text-[#2b1019] shadow-lg hover:bg-white"
-              >
-                {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Headphones className="size-4" />}
-                开启一起听房间
-              </Button>
-            ) : (
-              <Button
-                size="default"
-                onClick={onRequireLogin}
-                className="shrink-0 bg-white/95 text-[#2b1019] shadow-lg hover:bg-white"
-              >
-                前往设置登录
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-1 flex-col justify-between bg-[var(--surface)]/65">
-          {recoverableRoom && (
-            <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 sm:mx-5">
-              <span className="min-w-0 truncate text-xs text-[var(--text-primary)]">
-                检测到旧房间 {recoverableRoom.roomId}
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={loading}
-                  onClick={() => void onDismissRecoverable(recoverableRoom.roomId)}
-                >
-                  结束
-                </Button>
-                <Button size="sm" disabled={loading} onClick={() => void onResumeRecoverable()}>
-                  恢复同听
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {connected ? (
-            <>
-              <form
-                className="p-4 sm:px-5 sm:py-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!joinInput.trim() || loading) return;
-                  void onJoinRoom({
-                    input: joinInput.trim(),
-                    inviterId: inviterOverride.trim() || undefined,
-                  });
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="listen-together-compact-join-input"
-                    className="text-sm font-semibold text-[var(--text-primary)]"
+        ) : (
+          <>
+            {recoverableRoom && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
+                <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">
+                  检测到上次房间 <span className="font-mono text-[var(--text-primary)]">{recoverableRoom.roomId}</span>
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={loading}
+                    onClick={() => void onDismissRecoverable(recoverableRoom.roomId)}
                   >
-                    加入好友房间
-                  </label>
-                  <span className="text-[11px] text-[var(--text-secondary)]">
-                    支持分享链接或 roomId
-                  </span>
+                    结束
+                  </Button>
+                  <Button size="sm" disabled={loading} onClick={() => void onResumeRecoverable()}>
+                    恢复同听
+                  </Button>
                 </div>
-                <div className="mt-2.5 space-y-2">
-                  <div className="flex gap-2">
-                    <input
-                      id="listen-together-compact-join-input"
-                      value={joinInput}
-                      onChange={(event) => setJoinInput(event.target.value)}
-                      placeholder="粘贴一起听分享链接或 roomId"
-                      className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface-muted)] px-3.5 py-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]/65 focus:border-[var(--accent)]"
-                    />
-                    <Button type="submit" variant="subtle" disabled={!joinInput.trim() || loading}>
-                      {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Link2 className="size-4" />}
-                      加入
-                    </Button>
-                  </div>
-                  {needsInviterField && (
-                    <input
-                      value={inviterOverride}
-                      onChange={(event) => setInviterOverride(event.target.value)}
-                      placeholder="邀请人 UID（链接未含 inviterId 时填写）"
-                      className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-muted)] px-3.5 py-2 text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-secondary)]/65 focus:border-[var(--accent)]"
-                    />
-                  )}
-                </div>
-              </form>
-
-              <div className="border-t border-[var(--line)] p-4 sm:px-5 sm:py-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    收到的私信邀请{invites.length > 0 ? ` (${invites.length})` : ""}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {invites.length === 0 && (
-                      <span className="text-[11px] text-[var(--text-secondary)]/75">
-                        暂无待加入邀请
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="刷新私信邀请"
-                      disabled={loading}
-                      onClick={() => void onRefreshInvites()}
-                      className="rounded-lg p-1 text-[var(--text-secondary)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                    >
-                      <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-                    </button>
-                  </div>
-                </div>
-
-                {invites.length > 0 && (
-                  <div className="mt-2.5 max-h-[120px] space-y-1.5 overflow-y-auto pr-0.5">
-                    {invites.map((inv) => (
-                      <div
-                        key={inv.roomId}
-                        className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface-muted)]/75 px-3 py-2"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <ListenerAvatar
-                            nickname={inv.fromUser.nickname}
-                            avatarUrl={inv.fromUser.avatarUrl}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                              {inv.fromUser.nickname}
-                              <span className="ml-1.5 text-[10px] font-normal text-[var(--text-secondary)]">
-                                {formatRelativeTime(inv.time)}
-                              </span>
-                            </p>
-                            <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                              {inv.message}
-                            </p>
-                          </div>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="subtle"
-                          disabled={loading}
-                          onClick={() =>
-                            void onJoinRoom({ roomId: inv.roomId, inviterId: inv.inviterId })
-                          }
-                        >
-                          接受
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
-            </>
-          ) : (
-            <div className="flex flex-1 items-center justify-between gap-3 p-4 sm:p-5">
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                登录网易云音乐账号后，即可创建或加入「一起听」房间，与好友手机 / 桌面端实时同频。
-              </p>
+            )}
+
+            <Button
+              size="default"
+              disabled={loading}
+              onClick={() => void onCreateRoom()}
+              className="h-12 w-full rounded-2xl text-sm font-semibold"
+            >
+              {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Headphones className="size-4" />}
+              开启一起听房间
+            </Button>
+
+            <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)]/75">
+              <span className="h-px flex-1 bg-[var(--line)]" />
+              <span>或加入好友房间</span>
+              <span className="h-px flex-1 bg-[var(--line)]" />
             </div>
-          )}
-        </div>
+
+            <form
+              className="space-y-2.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!joinInput.trim() || loading) return;
+                void onJoinRoom({
+                  input: joinInput.trim(),
+                  inviterId: inviterOverride.trim() || undefined,
+                });
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <Input
+                  id="listen-together-compact-join-input"
+                  aria-label="加入好友房间"
+                  value={joinInput}
+                  onChange={(event) => setJoinInput(event.target.value)}
+                  placeholder="粘贴一起听分享链接或 roomId"
+                  className="h-11 min-w-0 flex-1 rounded-2xl"
+                />
+                <Button
+                  type="submit"
+                  variant="glass"
+                  disabled={!joinInput.trim() || loading}
+                  className="h-11 shrink-0 rounded-2xl px-5"
+                >
+                  {loading ? <LoaderCircle className="size-4 animate-spin" /> : <Link2 className="size-4" />}
+                  加入
+                </Button>
+              </div>
+              {needsInviterField && (
+                <Input
+                  value={inviterOverride}
+                  onChange={(event) => setInviterOverride(event.target.value)}
+                  placeholder="邀请人 UID（链接未含 inviterId 时填写）"
+                  className="h-9 rounded-xl text-xs"
+                />
+              )}
+            </form>
+
+            <div className="border-t border-[var(--line)] pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  收到的私信邀请{invites.length > 0 ? ` (${invites.length})` : ""}
+                </span>
+                <div className="flex items-center gap-2">
+                  {invites.length === 0 && (
+                    <span className="text-[11px] text-[var(--text-secondary)]/75">
+                      暂无待加入邀请
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="刷新私信邀请"
+                    disabled={loading}
+                    onClick={() => void onRefreshInvites()}
+                    className="size-7"
+                  >
+                    <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+                  </Button>
+                </div>
+              </div>
+
+              {invites.length > 0 && (
+                <div className="mt-2.5 max-h-[140px] divide-y divide-[var(--line)] overflow-y-auto pr-0.5">
+                  {invites.map((inv) => (
+                    <div
+                      key={inv.roomId}
+                      className="flex items-center justify-between gap-2.5 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <ListenerAvatar
+                          nickname={inv.fromUser.nickname}
+                          avatarUrl={inv.fromUser.avatarUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+                            {inv.fromUser.nickname}
+                            <span className="ml-1.5 text-[10px] font-normal text-[var(--text-secondary)]">
+                              {formatRelativeTime(inv.time)}
+                            </span>
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                            {inv.message}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="glass"
+                        disabled={loading}
+                        onClick={() =>
+                          void onJoinRoom({ roomId: inv.roomId, inviterId: inv.inviterId })
+                        }
+                      >
+                        接受
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -1143,9 +1113,9 @@ export function ListenTogetherExitPromptDialog({
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onContinueTogether();
       }}
-      className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/35 p-4 backdrop-blur-sm backdrop:bg-transparent"
+      className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex dark:bg-black/52"
     >
-      <section className="glass w-full max-w-md rounded-3xl p-6 shadow-2xl">
+      <section className="aria-canvas-sheet w-full max-w-md rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-6 shadow-2xl">
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
             <AlertTriangle className="size-5" />

@@ -60,6 +60,7 @@ export function useDiscovery(options: {
   localSearchSignature: string;
   allTracks: Track[];
   artistSummaries: ArtistSummary[];
+  artistDetailScope?: "library" | "online";
   onMergeNeteaseTracks: (updater: (current: Track[]) => Track[]) => void;
   onMergeQqTracks: (updater: (current: Track[]) => Track[]) => void;
   onMergeBilibiliTracks?: (updater: (current: Track[]) => Track[]) => void;
@@ -637,18 +638,65 @@ export function useDiscovery(options: {
 
     const artistId = selectedArtist.id;
     const artistName = selectedArtist.name;
-    // Keep local files separate from provider streams while the remote artist
-    // request is loading; `allTracks` contains every source.
-    const localArtistTracks = options.allTracks.filter(
-      (track) =>
-        track.source === "local" &&
-        splitArtistNames(track.artist).some(
-          (name) => name.toLowerCase() === artistName.toLowerCase(),
-        ),
+    const nameKey = artistName.toLowerCase();
+    // Include every already-known track for this artist across all user sources
+    // (local, cloud, privateCloud, NetEase, QQ, Bilibili, YouTube).
+    const knownArtistTracks = options.allTracks.filter((track) =>
+      splitArtistNames(track.artist).some(
+        (name) => name.toLowerCase() === nameKey,
+      ),
     );
+    if (options.artistDetailScope === "library") {
+      setArtistTracks(knownArtistTracks);
+      setArtistTracksLoading(false);
+      setArtistTracksError(null);
+      return;
+    }
+
     const cachedRemoteTracks =
       artistRemoteTracksCacheRef.current.get(artistId) ?? [];
-    setArtistTracks(mergeTracks([...cachedRemoteTracks, ...localArtistTracks]));
+    setArtistTracks(mergeTracks([...cachedRemoteTracks, ...knownArtistTracks]));
+
+    const cacheAndApplyRemoteTracks = (remoteTracks: Track[]) => {
+      artistRemoteTracksCacheRef.current.delete(artistId);
+      artistRemoteTracksCacheRef.current.set(artistId, remoteTracks);
+      while (artistRemoteTracksCacheRef.current.size > 8) {
+        const oldest = artistRemoteTracksCacheRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        artistRemoteTracksCacheRef.current.delete(oldest);
+      }
+      if (selectedArtistIdRef.current === artistId) {
+        setArtistTracks(mergeTracks([...remoteTracks, ...knownArtistTracks]));
+        setArtistTracksLoading(false);
+      }
+    };
+
+    const mergeIntoSourcePool = (
+      sourceId: "netease" | "qq" | "bilibili" | "youtube",
+      tracksToMerge: Track[],
+    ) => {
+      if (!tracksToMerge.length) return;
+      if (sourceId === "netease") {
+        options.onMergeNeteaseTracks((current) => trimTrackCache([...current, ...tracksToMerge]));
+      } else if (sourceId === "qq") {
+        options.onMergeQqTracks((current) => trimTrackCache([...current, ...tracksToMerge]));
+      } else if (sourceId === "bilibili") {
+        options.onMergeBilibiliTracks?.((current) => trimTrackCache([...current, ...tracksToMerge]));
+      } else if (sourceId === "youtube") {
+        options.onMergeYoutubeTracks?.((current) => trimTrackCache([...current, ...tracksToMerge]));
+      }
+    };
+
+    const searchByArtistName = async (sourceId: "qq" | "bilibili" | "youtube") => {
+      const page = await api.searchSource(sourceId, artistName, "tracks", 30, 0);
+      const mapped = (page.tracks ?? []).map((track, index) => providerTrackToUiTrack(track, index));
+      const matched = mapped.filter(
+        (track) =>
+          splitArtistNames(track.artist).some((n) => n.toLowerCase() === nameKey) ||
+          track.artist.toLowerCase().includes(nameKey),
+      );
+      return matched.length ? matched : mapped;
+    };
 
     const providerId = selectedArtist.providerId;
     if (providerId) {
@@ -663,42 +711,79 @@ export function useDiscovery(options: {
         artistRequestRef.current.add(requestKey);
         trimStringSet(artistRequestRef, memoryLimits.artistRequest);
         (artistSource === "qq"
-          ? api.getSourceArtistTracks("qq", providerId, 60, 0)
-          : api.getNeteaseArtistTracks(providerId))
-          .then((result) => {
-            // Cache and library merge run even when this effect run was
-            // cleaned up: `allTracks` churns while the request is in flight,
-            // and discarding a resolved response left the request key in
-            // place so the artist page never received its streaming tracks.
-            const remoteTracks = result.tracks.map((track, index) =>
-              providerTrackToUiTrack(track, index),
-            );
-            artistRemoteTracksCacheRef.current.delete(artistId);
-            artistRemoteTracksCacheRef.current.set(artistId, remoteTracks);
+          ? api
+              .getSourceArtistTracks("qq", providerId, 60, 0)
+              .then(async (result) => {
+                const direct = result.tracks.map((track, index) => providerTrackToUiTrack(track, index));
+                if (direct.length > 0) return direct;
+                return searchByArtistName("qq").catch(() => direct);
+              })
+              .catch(async (error) => {
+                const fallback = await searchByArtistName("qq").catch(() => []);
+                if (fallback.length > 0) return fallback;
+                throw error;
+              })
+          : api
+              .getNeteaseArtistTracks(providerId)
+              .then((result) =>
+                result.tracks.map((track, index) => providerTrackToUiTrack(track, index)),
+              ))
+          .then((remoteTracks) => {
             artistRequestRef.current.delete(requestKey);
-            while (artistRemoteTracksCacheRef.current.size > 8) {
-              const oldest = artistRemoteTracksCacheRef.current
-                .keys()
-                .next().value;
-              if (oldest === undefined) break;
-              artistRemoteTracksCacheRef.current.delete(oldest);
-            }
-            if (selectedArtistIdRef.current === artistId) {
-              setArtistTracks(
-                mergeTracks([...remoteTracks, ...localArtistTracks]),
-              );
-              setArtistTracksLoading(false);
-            }
+            mergeIntoSourcePool(artistSource, remoteTracks);
+            cacheAndApplyRemoteTracks(remoteTracks);
           })
           .catch((error) => {
             artistRequestRef.current.delete(requestKey);
             if (selectedArtistIdRef.current === artistId) {
               setArtistTracksLoading(false);
-              setArtistTracksError(
-                error instanceof Error
-                  ? error.message
-                  : "歌曲加载失败，请重试。",
-              );
+              if (!knownArtistTracks.length) {
+                setArtistTracksError(
+                  error instanceof Error
+                    ? error.message
+                    : "歌曲加载失败，请重试。",
+                );
+              }
+            }
+          });
+      } else if (artistRemoteTracksCacheRef.current.has(artistId)) {
+        setArtistTracksLoading(false);
+        setArtistTracksError(null);
+      } else {
+        setArtistTracksLoading(true);
+      }
+    } else if (
+      selectedArtist.source === "qq" ||
+      selectedArtist.source === "bilibili" ||
+      selectedArtist.source === "youtube"
+    ) {
+      const sourceId = selectedArtist.source;
+      const requestKey = `tracks:${sourceId}:name:${nameKey}`;
+      if (
+        !artistRemoteTracksCacheRef.current.has(artistId) &&
+        !artistRequestRef.current.has(requestKey)
+      ) {
+        setArtistTracksLoading(true);
+        setArtistTracksError(null);
+        artistRequestRef.current.add(requestKey);
+        trimStringSet(artistRequestRef, memoryLimits.artistRequest);
+        searchByArtistName(sourceId)
+          .then((remoteTracks) => {
+            artistRequestRef.current.delete(requestKey);
+            mergeIntoSourcePool(sourceId, remoteTracks);
+            cacheAndApplyRemoteTracks(remoteTracks);
+          })
+          .catch((error) => {
+            artistRequestRef.current.delete(requestKey);
+            if (selectedArtistIdRef.current === artistId) {
+              setArtistTracksLoading(false);
+              if (!knownArtistTracks.length) {
+                setArtistTracksError(
+                  error instanceof Error
+                    ? error.message
+                    : "歌曲加载失败，请重试。",
+                );
+              }
             }
           });
       } else if (artistRemoteTracksCacheRef.current.has(artistId)) {
@@ -711,7 +796,6 @@ export function useDiscovery(options: {
       // Resolve the streaming provider id for local-only artist cards; this
       // used to be gated on a missing avatar, so a cached avatar (or a null
       // lookup) permanently blocked the artist's streaming track list.
-      const nameKey = artistName.toLowerCase();
       const requestKey = `lookup:${nameKey}`;
       const applyArtist = (remoteArtist: ArtistSummary | null) => {
         if (!remoteArtist) {
@@ -766,18 +850,20 @@ export function useDiscovery(options: {
             artistRequestRef.current.delete(requestKey);
             if (selectedArtistIdRef.current === artistId) {
               setArtistTracksLoading(false);
-              setArtistTracksError(
-                error instanceof Error
-                  ? error.message
-                  : "歌手匹配失败，请重试。",
-              );
+              if (!knownArtistTracks.length) {
+                setArtistTracksError(
+                  error instanceof Error
+                    ? error.message
+                    : "歌手匹配失败，请重试。",
+                );
+              }
             }
           });
       } else {
         setArtistTracksLoading(true);
       }
     }
-  }, [options.allTracks, selectedArtist, artistTracksRevision]);
+  }, [options.allTracks, options.artistDetailScope, selectedArtist, artistTracksRevision]);
 
   useEffect(() => {
     const visibleArtists = options.artistSummaries.slice(0, 80);
@@ -877,13 +963,18 @@ export function useDiscovery(options: {
     artistTracksError,
     retryArtistTracks: () => {
       if (!selectedArtist) return;
+      const nameKey = selectedArtist.name.toLowerCase();
       artistRequestRef.current.delete(
         selectedArtist.providerId
           ? `tracks:${artistProviderSource(selectedArtist)}:${selectedArtist.providerId}`
-          : `lookup:${selectedArtist.name.toLowerCase()}`,
+          : selectedArtist.source === "qq" ||
+              selectedArtist.source === "bilibili" ||
+              selectedArtist.source === "youtube"
+            ? `tracks:${selectedArtist.source}:name:${nameKey}`
+            : `lookup:${nameKey}`,
       );
       artistRemoteTracksCacheRef.current.delete(selectedArtist.id);
-      artistLookupCacheRef.current.delete(selectedArtist.name.toLowerCase());
+      artistLookupCacheRef.current.delete(nameKey);
       setArtistTracksRevision((current) => current + 1);
     },
     artistAvatarCache,

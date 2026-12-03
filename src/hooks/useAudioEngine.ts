@@ -913,7 +913,7 @@ export function useAudioEngine(options: {
 
   const setPlaybackSpeed = useEffectEvent((rate: number) => {
     const clamped = Number.isFinite(rate)
-      ? Math.max(0.5, Math.min(2, Math.round(rate * 1000) / 1000))
+      ? Math.max(0.5, Math.min(2.08, Math.round(rate * 1000) / 1000))
       : 1;
     const audio = audioRef.current;
     if (audio) {

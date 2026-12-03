@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, Link2, ListMusic, LoaderCi
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
@@ -84,7 +85,7 @@ function LocalPlaylistGallery({
       {storageError && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-600">浏览器存储空间不足，本次修改可能无法在重启后保留。</p>}
       {createOpen && (
         <form id="create-local-playlist-form" className="aria-flat-well mt-4 flex flex-col gap-3 rounded-2xl p-4 sm:flex-row" onSubmit={submit}>
-          <input autoFocus required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：深夜歌单、通勤路上、周末循环" aria-label="Aria 歌单名称" className="aria-flat-input min-w-0 flex-1 rounded-xl px-4 py-2.5 text-sm outline-none" />
+          <Input autoFocus required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：深夜歌单、通勤路上、周末循环" aria-label="Aria 歌单名称" className="min-w-0 flex-1" />
           <Button type="submit" size="sm" disabled={!name.trim()}>创建并添加歌曲</Button>
         </form>
       )}
@@ -200,7 +201,7 @@ export function LocalPlaylistDetail({
             <div className="min-w-0">
               {renaming ? (
                 <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); saveName(); }}>
-                  <input autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} aria-label="重命名 Aria 歌单" className="aria-flat-input min-w-0 rounded-xl px-3 py-1.5 text-xl font-semibold outline-none" />
+                  <Input autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} aria-label="重命名 Aria 歌单" className="min-w-0 text-base font-semibold" />
                   <Button type="submit" size="sm">保存</Button>
                 </form>
               ) : (
@@ -376,10 +377,10 @@ export function BilibiliLinkDialog({ onClose, onAdd, onReference, mode = "add" }
       ref={dialogRef}
       aria-labelledby="bilibili-link-title"
       onCancel={(event) => { event.preventDefault(); onClose(); }}
-      className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/25 p-4 backdrop-blur-sm backdrop:bg-transparent"
+      className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex dark:bg-black/52"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
-      <section className="w-full max-w-lg rounded-3xl border border-white/70 bg-[#faf9fd] p-6 shadow-2xl">
+      <section className="aria-canvas-sheet w-full max-w-lg rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-6 shadow-2xl">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 id="bilibili-link-title" className="text-xl font-semibold">{mode === "reference" ? "引用B站歌单" : "从B站链接添加"}</h2>
@@ -392,13 +393,13 @@ export function BilibiliLinkDialog({ onClose, onAdd, onReference, mode = "add" }
           <Button variant="ghost" size="icon" aria-label="关闭B站链接导入" onClick={onClose}><X /></Button>
         </div>
         <form className="mt-4 flex gap-2" onSubmit={(event) => { event.preventDefault(); void resolve(); }}>
-          <input
+          <Input
             autoFocus
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             placeholder="https://www.bilibili.com/video/BV... 或收藏夹链接"
             aria-label="B站链接"
-            className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-violet-400"
+            className="min-w-0 flex-1"
           />
           <Button type="submit" disabled={!url.trim() || loading}>
             {loading ? <LoaderCircle className="animate-spin" /> : <Link2 />}
@@ -492,8 +493,8 @@ export function LocalTrackPickerDialog({
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="local-track-picker-title" onCancel={(event) => { event.preventDefault(); onClose(); }} className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/25 p-4 backdrop-blur-sm backdrop:bg-transparent" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="flex h-[82vh] max-h-[780px] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/70 bg-[#faf9fd] p-5 shadow-2xl sm:p-6">
+    <dialog ref={dialogRef} aria-labelledby="local-track-picker-title" onCancel={(event) => { event.preventDefault(); onClose(); }} className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex dark:bg-black/52" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="aria-canvas-sheet flex h-[82vh] max-h-[780px] w-full max-w-3xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6">
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div>
             <h2 id="local-track-picker-title" className="text-xl font-semibold">添加歌曲到歌单</h2>
@@ -550,12 +551,12 @@ export function AddToLocalPlaylistDialog({ tracks, playlists, onClose, onCreate,
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="add-local-playlist-title" onCancel={(event) => { event.preventDefault(); onClose(); }} className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/25 p-4 backdrop-blur-sm backdrop:bg-transparent" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="w-full max-w-md rounded-3xl border border-white/70 bg-[#faf9fd] p-6 shadow-2xl">
+    <dialog ref={dialogRef} aria-labelledby="add-local-playlist-title" onCancel={(event) => { event.preventDefault(); onClose(); }} className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex dark:bg-black/52" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="aria-canvas-sheet w-full max-w-md rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-6 shadow-2xl">
         <div className="flex items-center justify-between"><h2 id="add-local-playlist-title" className="text-xl font-semibold">加入 Aria 歌单</h2><Button variant="ghost" size="icon" aria-label="关闭" onClick={onClose}><X /></Button></div>
         <div className="mt-4 flex items-center gap-3 rounded-2xl bg-white p-3"><CoverArt track={tracks[0]} className="size-12 rounded-xl" /><div className="min-w-0"><p className="truncate text-sm font-semibold">{tracks[0]?.title}</p><p className="text-xs text-neutral-500">{tracks.length > 1 ? `等 ${tracks.length} 首歌曲` : tracks[0]?.artist}</p></div></div>
         {playlists.length > 0 && <div className="mt-5"><label htmlFor="local-target-playlist" className="text-sm font-medium">目标歌单</label><div className="mt-2 flex gap-2"><AriaSelect id="local-target-playlist" ariaLabel="目标歌单" value={playlistId} onChange={setPlaylistId} className="min-w-0 flex-1" options={playlists.map((playlist) => ({ value: playlist.id, label: `${playlist.name}（${playlist.trackIds.length} 首）` }))} /><Button size="sm" disabled={!playlistId} onClick={() => addTo(playlistId)}>加入</Button></div></div>}
-        <form className="mt-5" onSubmit={(event) => { event.preventDefault(); if (!newName.trim()) return; const created = onCreate(newName); addTo(created.id); }}><label htmlFor="new-local-target-playlist" className="text-sm font-medium">或新建 Aria 歌单</label><div className="mt-2 flex gap-2"><input id="new-local-target-playlist" value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder="新歌单名称" className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm outline-none" /><Button type="submit" size="sm" variant="glass" disabled={!newName.trim()}>新建并加入</Button></div></form>
+        <form className="mt-5" onSubmit={(event) => { event.preventDefault(); if (!newName.trim()) return; const created = onCreate(newName); addTo(created.id); }}><label htmlFor="new-local-target-playlist" className="text-sm font-medium">或新建 Aria 歌单</label><div className="mt-2 flex gap-2"><Input id="new-local-target-playlist" value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder="新歌单名称" className="min-w-0 flex-1" /><Button type="submit" size="sm" variant="glass" disabled={!newName.trim()}>新建并加入</Button></div></form>
         <p className="mt-4 text-xs text-neutral-500">歌单仅保存歌曲引用，不会复制或修改音频文件，也不会上传网易云。</p>
       </section>
     </dialog>

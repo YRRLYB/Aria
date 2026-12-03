@@ -375,33 +375,45 @@ export function CopyableTrackText({
       return;
     }
 
+    let cancelled = false;
     const update = () => {
+      if (cancelled) return;
       const available = container.clientWidth;
-      const textWidth = measureRef.current
+      const measured = measureRef.current
         ? Math.ceil(measureRef.current.getBoundingClientRect().width)
-        : container.scrollWidth;
+        : 0;
+      const textWidth = Math.max(container.scrollWidth, measured);
       if (available > 12 && textWidth > available + 2) {
         const travel = textWidth + 44;
-        setScrollDuration(Math.max(20, Math.round(travel / 13)));
+        setScrollDuration(Math.max(12, Math.round(travel / 26)));
       } else {
         setScrollDuration(null);
       }
     };
 
     update();
-    const timer = window.setTimeout(update, 180);
+    const rafId = window.requestAnimationFrame(update);
+    const timer1 = window.setTimeout(update, 180);
+    const timer2 = window.setTimeout(update, 480);
+    void document.fonts?.ready?.then(update).catch(() => {});
     if (typeof ResizeObserver === "function") {
       const observer = new ResizeObserver(update);
       observer.observe(container);
       if (measureRef.current) observer.observe(measureRef.current);
       return () => {
-        window.clearTimeout(timer);
+        cancelled = true;
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timer1);
+        window.clearTimeout(timer2);
         observer.disconnect();
       };
     }
     window.addEventListener("resize", update);
     return () => {
-      window.clearTimeout(timer);
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
       window.removeEventListener("resize", update);
     };
   }, [marqueeEnabled, track.id, track.title, scrollDuration !== null]);
@@ -455,6 +467,10 @@ export function CopyableTrackText({
           <span className="aria-slow-marquee-copy" aria-hidden="true">
             {content}
           </span>
+        </span>
+      ) : marqueeEnabled ? (
+        <span ref={measureRef} className="inline whitespace-nowrap">
+          {content}
         </span>
       ) : (
         content

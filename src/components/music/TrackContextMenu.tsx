@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Copy, Disc3, FolderOpen, ListEnd, ListPlus, Play, UserRound } from "lucide-react";
+import { ArrowLeftRight, Copy, Disc3, FolderOpen, ListEnd, ListPlus, Play, UserRound } from "lucide-react";
 import type { Track } from "@/data/music";
 import { copyTrackTextToClipboard } from "@/lib/clipboard";
 
@@ -29,6 +29,7 @@ export function TrackContextMenuProvider({
   onPlayTrack,
   onPlayNext,
   onAddToPlaylist,
+  onCrossSource,
   onOpenArtist,
   onOpenAlbum,
   onNotify,
@@ -38,6 +39,7 @@ export function TrackContextMenuProvider({
   onPlayTrack: (id: string, queue?: Track[]) => void;
   onPlayNext: (id: string) => void;
   onAddToPlaylist: (track: Track) => void;
+  onCrossSource?: (track: Track) => void;
   onOpenArtist: (track: Track) => void;
   onOpenAlbum: (track: Track) => void;
   onNotify?: (label: string, icon?: "copy" | "lyrics") => void;
@@ -150,6 +152,20 @@ export function TrackContextMenuProvider({
                   <ListPlus className="size-3.5 shrink-0 opacity-75" />
                   <span>加入歌单</span>
                 </button>
+                {onCrossSource && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="aria-context-menu-item"
+                    onClick={() => {
+                      onCrossSource(menu.track);
+                      setMenu(null);
+                    }}
+                  >
+                    <ArrowLeftRight className="size-3.5 shrink-0 opacity-75" />
+                    <span>跨源换源</span>
+                  </button>
+                )}
 
                 <div className="my-1 h-px bg-black/[0.06] dark:bg-white/[0.08]" />
 

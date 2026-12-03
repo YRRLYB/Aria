@@ -9,7 +9,7 @@ button:disabled { cursor: default; }
   position: relative;
   z-index: 30;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) clamp(205px, 22vw, 360px) auto;
+  grid-template-columns: auto minmax(0, 1fr) clamp(176px, 20vw, 320px) auto;
   align-items: center;
   gap: 14px;
   flex-shrink: 0;
@@ -74,7 +74,7 @@ button:disabled { cursor: default; }
 .app-wordmark span { color: var(--accent); }
 .app-nav-slot { grid-column: 2; min-width: 0; -webkit-app-region: drag; }
 .app-navigation { display: flex; align-items: center; gap: 4px; min-width: 0; -webkit-app-region: drag; }
-.app-nav-scroll { display: flex; align-items: center; min-width: 0; overflow: hidden; -webkit-app-region: drag; }
+.app-nav-scroll { display: flex; align-items: center; min-width: 0; overflow-x: auto; overflow-y: hidden; -webkit-app-region: drag; }
 .app-nav-group { display: flex; align-items: center; flex-shrink: 0; gap: 4px; padding: 4px; -webkit-app-region: no-drag; }
 .app-nav-link {
   position: relative;
@@ -480,7 +480,7 @@ button:disabled { cursor: default; }
   .home-hero-copy { padding-left: 34px; }
 }
 @media (max-width: 1250px) {
-  .app-header { gap: 8px; padding-inline: 18px; }
+  .app-header { grid-template-columns: auto minmax(0, 1fr) clamp(150px, 18vw, 240px) auto; gap: 8px; padding-inline: 18px; }
   [data-platform="darwin"] .app-header { padding-left: 92px; }
   .app-brand > button { gap: 8px; }
   .app-wordmark { font-size: 25px; }

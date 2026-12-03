@@ -33,10 +33,10 @@ export const qqProvider: MusicProvider = {
   async getPlaylistTracks(playlistId: string) {
     return getQqPlaylistTracks(playlistId);
   },
-  async getDailyRecommendations() {
+  async getDailyRecommendations(options?: { refresh?: boolean }) {
     return {
       date: new Date().toISOString().slice(0, 10),
-      tracks: await getQqDailyRecommendTracks(),
+      tracks: await getQqDailyRecommendTracks(options),
       reason: "QQ 音乐官方榜单聚合",
     };
   },

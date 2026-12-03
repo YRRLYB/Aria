@@ -792,6 +792,20 @@ function desktopLyricsState() {
   };
 }
 
+const DESKTOP_LYRICS_STYLES = new Set(["glass", "floating", "paper", "vinyl", "minimal"]);
+const DESKTOP_LYRICS_STYLE_CYCLE = ["glass", "floating", "paper", "vinyl", "minimal"];
+const DESKTOP_LYRICS_STYLE_LABELS = {
+  glass: "晶透画框",
+  floating: "无界悬浮",
+  paper: "纸墨书签",
+  vinyl: "黑胶铭牌",
+  minimal: "极简胶囊",
+};
+
+function normalizeDesktopLyricsStyle(style) {
+  return typeof style === "string" && DESKTOP_LYRICS_STYLES.has(style) ? style : "glass";
+}
+
 function getDesktopLyricsPrefsPath() {
   return path.join(app.getPath("userData"), "data", "desktop-lyrics.json");
 }
@@ -803,7 +817,7 @@ function readDesktopLyricsPrefs() {
     return {
       x: typeof parsed?.x === "number" && Number.isFinite(parsed.x) ? Math.round(parsed.x) : null,
       y: typeof parsed?.y === "number" && Number.isFinite(parsed.y) ? Math.round(parsed.y) : null,
-      style: parsed?.style === "floating" ? "floating" : "glass",
+      style: normalizeDesktopLyricsStyle(parsed?.style),
       alwaysOnTop: typeof parsed?.alwaysOnTop === "boolean" ? parsed.alwaysOnTop : true,
     };
   } catch {
@@ -817,7 +831,7 @@ function writeDesktopLyricsPrefs(patch) {
     const next = {
       x: patch.x !== undefined ? Math.round(patch.x) : existing.x,
       y: patch.y !== undefined ? Math.round(patch.y) : existing.y,
-      style: patch.style === "floating" ? "floating" : patch.style === "glass" ? "glass" : existing.style,
+      style: typeof patch.style === "string" && DESKTOP_LYRICS_STYLES.has(patch.style) ? patch.style : existing.style,
       alwaysOnTop: typeof patch.alwaysOnTop === "boolean" ? patch.alwaysOnTop : existing.alwaysOnTop,
     };
     const target = getDesktopLyricsPrefsPath();
@@ -828,7 +842,10 @@ function writeDesktopLyricsPrefs(patch) {
   }
 }
 
-function resolveDesktopLyricsBounds(width = 620, height = 176) {
+const DESKTOP_LYRICS_WIDTH = 620;
+const DESKTOP_LYRICS_HEIGHT = 204;
+
+function resolveDesktopLyricsBounds(width = DESKTOP_LYRICS_WIDTH, height = DESKTOP_LYRICS_HEIGHT) {
   const saved = readDesktopLyricsPrefs();
   if (typeof saved.x === "number" && typeof saved.y === "number") {
     const display = screen.getDisplayNearestPoint({ x: saved.x, y: saved.y });
@@ -886,6 +903,7 @@ function createOrShowDesktopLyricsWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     hasShadow: false,
+    ...(process.platform === "darwin" ? { roundedCorners: false } : {}),
     show: false,
     backgroundColor: "#00000000",
     webPreferences: {
@@ -961,7 +979,7 @@ function setDesktopLyricsLocked(nextLocked) {
 }
 
 function setDesktopLyricsStyle(nextStyle) {
-  desktopLyricsStyle = nextStyle === "floating" ? "floating" : "glass";
+  desktopLyricsStyle = normalizeDesktopLyricsStyle(nextStyle);
   writeDesktopLyricsPrefs({ style: desktopLyricsStyle });
   pushDesktopLyricsStateToRenderer();
   refreshTrayMenu();
@@ -1090,8 +1108,13 @@ function buildTrayMenu() {
     ...(lyricsState.open
       ? [
           {
-            label: `切换歌词样式（${lyricsState.style === "floating" ? "无界悬浮 → 晶透画框" : "晶透画框 → 无界悬浮"}）`,
-            click: () => setDesktopLyricsStyle(lyricsState.style === "floating" ? "glass" : "floating"),
+            label: "桌面歌词款式",
+            submenu: DESKTOP_LYRICS_STYLE_CYCLE.map((styleId) => ({
+              label: DESKTOP_LYRICS_STYLE_LABELS[styleId],
+              type: "radio",
+              checked: lyricsState.style === styleId,
+              click: () => setDesktopLyricsStyle(styleId),
+            })),
           },
         ]
       : []),
@@ -1427,8 +1450,8 @@ ipcMain.on("aria:desktop-lyrics:drag-start", () => {
     cursorY: cursor.y,
     winX: bounds.x,
     winY: bounds.y,
-    width: 620,
-    height: 176,
+    width: DESKTOP_LYRICS_WIDTH,
+    height: DESKTOP_LYRICS_HEIGHT,
   };
 });
 

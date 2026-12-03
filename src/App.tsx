@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Clock3, FastForward, Headphones, Heart, Maximize2, Minus, Moon, Radio, Rewind, Search, Settings2, SlidersHorizontal, Sparkles, Sun, UserRound, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Clock3, FastForward, Headphones, Heart, Maximize2, Minus, Moon, Plus, Radio, Rewind, Search, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, UserRound, Volume2, VolumeX, X } from "lucide-react";
 import { AriaIcon } from "@/components/icons/aria";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -56,12 +56,20 @@ const ListenTogetherExitPromptDialog = lazy(() =>
 const OnboardingDialog = lazy(() =>
   import("@/components/music/SettingsPanels").then((mod) => ({ default: mod.OnboardingDialog })),
 );
+const CrossSourceDialog = lazy(() =>
+  import("@/components/music/CrossSourceDialog").then((mod) => ({ default: mod.CrossSourceDialog })),
+);
 const SettingsPanel = lazy(() =>
   import("@/components/music/SettingsPanels").then((mod) => ({ default: mod.SettingsPanel })),
 );
 import ariaIconUrl from "../build/icon.png";
 import { type Track, type ViewId } from "@/data/music";
-import { isUsableArtistCoverUrl, type ArtistSummary } from "@/lib/artists";
+import {
+  isUsableArtistCoverUrl,
+  trackSourceToArtistChannel,
+  type ArtistSourceChannel,
+  type ArtistSummary,
+} from "@/lib/artists";
 import { useAudioEngine } from "@/hooks/useAudioEngine";
 import type { VideoControl } from "@/hooks/useVideoPlayback";
 import { useCloudLibrary } from "@/hooks/useCloudLibrary";
@@ -72,7 +80,7 @@ import { useAriaRoom } from "@/hooks/useAriaRoom";
 import { useListenTogether } from "@/hooks/useListenTogether";
 import { useLocalPlaylists } from "@/hooks/useLocalPlaylists";
 import { resolveLocalPlaylistTracks, shouldUseLocalPlaylistDialog, type LocalPlaylist } from "@/lib/localPlaylists";
-import type { AriaRoomTrackPayload, UpdateState } from "@/lib/api";
+import type { AriaRoomTrackPayload, DesktopLyricsStyle, UpdateState } from "@/lib/api";
 import {
   buildBackupSnapshot,
   mergeBackupSnapshot,
@@ -120,6 +128,7 @@ import {
 } from "@/lib/dailyActivity";
 import {
   createPlayerCacheSnapshot,
+  MAX_PLAY_HISTORY,
   readPlayHistory,
   writePlayHistory,
   type PlayHistoryEntry,
@@ -173,9 +182,21 @@ import { cachedArtworkUrl, directArtworkUrl } from "@/lib/coverUrl";
 import { sourceLabel } from "@/lib/trackLabels";
 import { updateTracksById } from "@/lib/trackUpdates";
 import { createDebouncedTask } from "@/lib/debouncedTask";
+import {
+  applyCrossSourceBindingToTrack,
+  buildCrossSourceSearchQuery,
+  crossSourceNameLabel,
+  readAutoCrossSourceEnabled,
+  readCrossSourceBindings,
+  writeAutoCrossSourceEnabled,
+  writeCrossSourceBindings,
+  type CrossSourceBinding,
+} from "@/lib/crossSource";
+import { searchCrossSourceCandidates } from "@/lib/crossSourceSearch";
 import { createLibraryWatchPoller, sameLibraryWatchState } from "@/lib/libraryWatch";
 import { getTrackSearchSignature, idleTrack, localTrackToUiTrack, providerTrackToUiTrack } from "@/lib/trackMappers";
-import { getBoundedCoverUrl } from "@/components/music/shared";
+import { CoverArt, getBoundedCoverUrl } from "@/components/music/shared";
+import { SourceLogo } from "@/components/music/SourceLogos";
 import { cn } from "@/lib/utils";
 
 const dragRegionStyle = { WebkitAppRegion: "drag" } as CSSProperties;
@@ -306,6 +327,7 @@ export default function App() {
   const [mediaArtwork, setMediaArtwork] = useState<{ trackId: string; coverUrl: string; data: string | null } | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [listenTogetherReturnView, setListenTogetherReturnView] = useState<ViewId>("home");
+  const [listenTogetherLobbyMode, setListenTogetherLobbyMode] = useState<"aria" | "netease">("aria");
   const [ariaRoomSubPage, setAriaRoomSubPage] = useState<"main" | "info" | "profile" | "network">("main");
   useEffect(() => {
     if (activeView !== "listenTogether") setAriaRoomSubPage("main");
@@ -416,6 +438,7 @@ export default function App() {
   const [privateCloudSearchTracks, setPrivateCloudSearchTracks] = useState<Track[]>([]);
   const [privateCloudLoading, setPrivateCloudLoading] = useState(false);
   const [privateCloudError, setPrivateCloudError] = useState<string | null>(null);
+  const [artistDetailScope, setArtistDetailScope] = useState<"library" | "online">("library");
   const [ariaRoomGuestTracks, setAriaRoomGuestTracks] = useState<Track[]>([]);
   const [exploreStyleCursor, setExploreStyleCursor] = useState<string | null>(null);
   const [exploreStyleMore, setExploreStyleMore] = useState(false);
@@ -437,6 +460,7 @@ export default function App() {
   const hudTimerRef = useRef<number | null>(null);
   const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
   const [desktopLyricsLocked, setDesktopLyricsLocked] = useState(false);
+  const [desktopLyricsStyle, setDesktopLyricsStyle] = useState<DesktopLyricsStyle>("glass");
   const lastDesktopLyricsKeyRef = useRef("");
   const [navDirection, setNavDirection] = useState<-1 | 0 | 1>(0);
   const [fileDropActive, setFileDropActive] = useState(false);
@@ -541,6 +565,35 @@ export default function App() {
   const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null);
   const [fadeVolumeScale, setFadeVolumeScale] = useState(1);
   const [roomSyncActive, setRoomSyncActive] = useState(false);
+  const [roomPlaybackSpeedOverride, setRoomPlaybackSpeedOverride] = useState<number | null>(null);
+  const [crossSourceBindings, setCrossSourceBindings] = useState<Record<string, CrossSourceBinding>>(() =>
+    readCrossSourceBindings(),
+  );
+  const [sessionCrossSourceBindings, setSessionCrossSourceBindings] = useState<Record<string, CrossSourceBinding>>({});
+  const [autoCrossSourceEnabled, setAutoCrossSourceEnabled] = useState<boolean>(() =>
+    readAutoCrossSourceEnabled(),
+  );
+  const [crossSourceDialogTrack, setCrossSourceDialogTrack] = useState<Track | null>(null);
+  const [autoRescueBanner, setAutoRescueBanner] = useState<{
+    originTrackId: string;
+    targetSource: Track["source"];
+    targetQuality: Track["quality"];
+  } | null>(null);
+  const autoRescueAttemptedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    writeCrossSourceBindings(crossSourceBindings);
+  }, [crossSourceBindings]);
+
+  useEffect(() => {
+    writeAutoCrossSourceEnabled(autoCrossSourceEnabled);
+  }, [autoCrossSourceEnabled]);
+
+  useEffect(() => {
+    if (!autoRescueBanner) return;
+    const timer = window.setTimeout(() => setAutoRescueBanner(null), 8_500);
+    return () => window.clearTimeout(timer);
+  }, [autoRescueBanner]);
 
   function updateEqualizer(patch: Partial<typeof equalizer>) {
     setEqualizer((current) => ({ ...current, ...patch }));
@@ -797,12 +850,15 @@ export default function App() {
     setSelectedPlaylist,
     playlistLoading,
     playlistError,
+    dailyRefreshing,
+    dailyError,
     roamRefreshing,
     neteaseLikedIds,
     neteaseWarmupRef,
     applyStreamMetaToTrack,
     warmNeteaseTrackCache,
     refreshNeteaseData,
+    refreshDailyData,
     refreshRoamData,
     openPlaylist,
     closePlaylist,
@@ -953,7 +1009,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeView, exploreSource, youtubeConnected]);
   const cloudLibrary = useCloudLibrary({
-    enabled: activeView === "cloud",
+    enabled: activeView === "cloud" && cloudTab === "netease",
     connected: neteaseConnected,
     accountId: neteaseAccount?.userId ?? null,
   });
@@ -1138,6 +1194,15 @@ export default function App() {
   );
   // Mixed playlists resolve live tracks first, then compact remote snapshots.
   const localPlaylists = useLocalPlaylists(allTracks);
+  const localPlaylistResolvedTracks = useMemo(
+    () =>
+      mergeTracks(
+        localPlaylists.playlists.flatMap((playlist) =>
+          resolveLocalPlaylistTracks(playlist, allTracks),
+        ),
+      ),
+    [allTracks, localPlaylists.playlists],
+  );
   const allTracksById = useMemo(() => {
     const map = new Map<string, Track>();
     for (const track of allTracks) map.set(track.id, track);
@@ -1153,13 +1218,44 @@ export default function App() {
       }),
     [playHistory, allTracksById],
   );
+  const myLibraryTracks = useMemo(
+    () =>
+      mergeTracks([
+        ...localTracks,
+        ...neteaseLikedTracks,
+        ...qqData.likedTracks,
+        ...qqData.playlistTracks,
+        ...cloudTracks,
+        ...privateCloudTracks,
+        ...playlistTracks,
+        ...bilibiliLibraryTracks,
+        ...bilibiliData.playlistTracks,
+        ...youtubeData.likedTracks,
+        ...youtubeData.playlistTracks,
+        ...localPlaylistResolvedTracks,
+        ...displayHistory.map((entry) => entry.track),
+      ]),
+    [
+      localTracks,
+      neteaseLikedTracks,
+      qqData.likedTracks,
+      qqData.playlistTracks,
+      cloudTracks,
+      privateCloudTracks,
+      playlistTracks,
+      bilibiliLibraryTracks,
+      bilibiliData.playlistTracks,
+      youtubeData.likedTracks,
+      youtubeData.playlistTracks,
+      localPlaylistResolvedTracks,
+      displayHistory,
+    ],
+  );
   const artistSummaries = useMemo(() => {
-    if (activeView !== "artists" && !searchActive) return [] as ArtistSummary[];
-    const artists = new Map<string, ArtistSummary & { albums: Set<string>; sources: Set<Track["source"]> }>();
-    for (const track of allTracks) {
-      // Bilibili and YouTube have no shared artist catalogue; keeping their
-      // channel names out avoids sending them through NetEase/QQ lookups.
-      if (track.source === "bilibili" || track.source === "youtube") continue;
+    if (activeView !== "artists" && activeView !== "stats" && !searchActive) return [] as ArtistSummary[];
+    const artists = new Map<string, ArtistSummary & { albums: Set<string>; sourceSet: Set<ArtistSourceChannel> }>();
+    for (const track of myLibraryTracks) {
+      const channel = trackSourceToArtistChannel(track.source);
       for (const [artistIndex, artistName] of splitArtistNames(track.artist).entries()) {
         const key = artistName.toLowerCase();
         const current =
@@ -1167,7 +1263,8 @@ export default function App() {
           ({
             id: `artist:${key}`,
             name: artistName,
-            source: track.source === "netease" ? "netease" : track.source === "qq" ? "qq" : "local",
+            source: channel,
+            sources: [channel],
             avatarUrl: null,
             fallbackCoverUrl: null,
             trackCount: 0,
@@ -1175,19 +1272,14 @@ export default function App() {
             providerId: null,
             providerSource: null,
             albums: new Set<string>(),
-            sources: new Set<Track["source"]>(),
-          } satisfies ArtistSummary & { albums: Set<string>; sources: Set<Track["source"]> });
+            sourceSet: new Set<ArtistSourceChannel>(),
+          } satisfies ArtistSummary & { albums: Set<string>; sourceSet: Set<ArtistSourceChannel> });
         current.trackCount += 1;
         current.albums.add(track.album);
-        current.sources.add(track.source);
-        current.source =
-          current.sources.size > 1
-            ? "mixed"
-            : current.sources.has("netease")
-              ? "netease"
-              : current.sources.has("qq")
-                ? "qq"
-                : "local";
+        current.sourceSet.add(channel);
+        const channels = [...current.sourceSet];
+        current.source = channels.length > 1 ? "mixed" : (channels[0] ?? channel);
+        current.sources = channels;
         if (!current.fallbackCoverUrl && isUsableArtistCoverUrl(track.coverUrl)) {
           current.fallbackCoverUrl = track.coverUrl;
         }
@@ -1201,9 +1293,17 @@ export default function App() {
       }
     }
     return [...artists.values()]
-      .map(({ albums, sources, ...artist }) => ({ ...artist, albumCount: albums.size }))
-      .sort((left, right) => left.name.localeCompare(right.name, "zh-CN", { numeric: true }));
-  }, [activeView, allTracks, searchActive]);
+      .map(({ albums, sourceSet, ...artist }) => ({
+        ...artist,
+        sources: [...sourceSet],
+        albumCount: albums.size,
+      }))
+      .sort((left, right) => {
+        const byCount = (right.trackCount ?? 0) - (left.trackCount ?? 0);
+        if (byCount !== 0) return byCount;
+        return left.name.localeCompare(right.name, "zh-CN", { numeric: true });
+      });
+  }, [activeView, myLibraryTracks, searchActive]);
   const playQueueTracks = useMemo(() => {
     return mergeQueueTrackSources(playQueueIds, allTracks, cachedQueueSnapshots);
   }, [allTracks, cachedQueueSnapshots, playQueueIds]);
@@ -1547,6 +1647,7 @@ export default function App() {
     localSearchSignature,
     allTracks,
     artistSummaries,
+    artistDetailScope,
     onMergeNeteaseTracks: setNeteaseTracks,
     onMergeQqTracks: setQqSearchTracks,
     onMergeBilibiliTracks: setBilibiliSearchTracks,
@@ -1565,6 +1666,14 @@ export default function App() {
     onMergeNeteaseTracks: setNeteaseTracks,
     onMergeQqTracks: setQqSearchTracks,
   });
+
+  const libraryArtistTracks = useMemo(() => {
+    if (!selectedArtist || artistDetailScope !== "library") return [] as Track[];
+    const targetName = selectedArtist.name.toLowerCase();
+    return mergeTracks([...myLibraryTracks, ...privateCloudSearchTracks]).filter((track) =>
+      splitArtistNames(track.artist).some((name) => name.toLowerCase() === targetName),
+    );
+  }, [artistDetailScope, myLibraryTracks, privateCloudSearchTracks, selectedArtist]);
 
   useEffect(() => {
     if (restoringHistoryRef.current) return;
@@ -1691,6 +1800,9 @@ export default function App() {
     setQuery(target.query);
     setSearchDraft(target.query);
     setSearchFocused(false);
+    setArtistDetailScope(
+      target.artist?.id.startsWith("artist:") ? "library" : "online",
+    );
     setSelectedArtist(target.artist);
     setSelectedAlbum(target.album);
     setSelectedUser(target.user);
@@ -1805,17 +1917,22 @@ export default function App() {
     return url ? { trackId: next.id, url } : null;
   });
 
+  const activeCrossSourceBinding =
+    sessionCrossSourceBindings[activeTrack.id] ?? crossSourceBindings[activeTrack.id] ?? null;
+
   const [ariaHostRelayOverride, setAriaHostRelayOverride] = useState<{
     trackId: string;
     streamUrl: string;
   } | null>(null);
-  const effectiveAudioTrack = useMemo(
-    () =>
-      ariaHostRelayOverride && ariaHostRelayOverride.trackId === activeTrack.id
-        ? { ...activeTrack, streamUrl: ariaHostRelayOverride.streamUrl }
-        : activeTrack,
-    [activeTrack, ariaHostRelayOverride],
-  );
+  const effectiveAudioTrack = useMemo(() => {
+    if (ariaHostRelayOverride && ariaHostRelayOverride.trackId === activeTrack.id) {
+      return { ...activeTrack, streamUrl: ariaHostRelayOverride.streamUrl };
+    }
+    if (activeCrossSourceBinding && !roomSyncActive) {
+      return applyCrossSourceBindingToTrack(activeTrack, activeCrossSourceBinding);
+    }
+    return activeTrack;
+  }, [activeCrossSourceBinding, activeTrack, ariaHostRelayOverride, roomSyncActive]);
 
   const seekNativeTrackRef = useRef<(seconds: number) => Promise<unknown> | void>(() => undefined);
   const {
@@ -1858,7 +1975,7 @@ export default function App() {
     equalizerChain: compiledEqualizerChain,
     channelBalance,
     monoAudio,
-    playbackSpeed: roomSyncActive ? 1 : userPlaybackSpeed,
+    playbackSpeed: roomPlaybackSpeedOverride ?? userPlaybackSpeed,
     microFadeEnabled: !exclusiveMode && !roomSyncActive,
     audioOutputMode,
     pageVisible,
@@ -1902,6 +2019,66 @@ export default function App() {
     const timer = window.setTimeout(() => setPlaybackError(null), 8000);
     return () => window.clearTimeout(timer);
   }, [playbackError, setPlaybackError]);
+
+  // Auto-rescue failed/restricted online tracks via high-confidence cross-source matching
+  useEffect(() => {
+    if (
+      !playbackError ||
+      !autoCrossSourceEnabled ||
+      roomSyncActive ||
+      activeTrack.id === idleTrack.id ||
+      activeTrack.source === "local"
+    ) {
+      return;
+    }
+    const attemptKey = `${activeTrack.id}|${effectiveAudioTrack.source}`;
+    if (autoRescueAttemptedRef.current.has(attemptKey)) return;
+    autoRescueAttemptedRef.current.add(attemptKey);
+
+    const controller = new AbortController();
+    void searchCrossSourceCandidates({
+      originTrack: activeTrack,
+      query: buildCrossSourceSearchQuery(activeTrack.title, activeTrack.artist),
+      localTracks,
+      privateCloudTracks,
+      signal: controller.signal,
+    }).then((candidates) => {
+      if (controller.signal.aborted) return;
+      if (activeTrackRef.current.id !== activeTrack.id) return;
+      const best = candidates.find(
+        (c) =>
+          c.confidence === "high" &&
+          !c.track.vip &&
+          c.track.source !== effectiveAudioTrack.source,
+      );
+      if (!best) return;
+      const binding: CrossSourceBinding = {
+        originTrackId: activeTrack.id,
+        target: best.track,
+        boundAt: Date.now(),
+        mode: "auto",
+      };
+      setCrossSourceBindings((prev) => ({ ...prev, [activeTrack.id]: binding }));
+      setPlaybackError(null);
+      setPlaying(true);
+      setAutoRescueBanner({
+        originTrackId: activeTrack.id,
+        targetSource: best.track.source,
+        targetQuality: best.track.quality,
+      });
+    });
+
+    return () => controller.abort();
+  }, [
+    activeTrack,
+    autoCrossSourceEnabled,
+    effectiveAudioTrack.source,
+    localTracks,
+    playbackError,
+    privateCloudTracks,
+    roomSyncActive,
+    setPlaybackError,
+  ]);
 
   // React playback state is authoritative. mpv can keep an active decoder
   // while restoring a paused session, but that must not animate the spectrum.
@@ -2175,6 +2352,10 @@ export default function App() {
       if (action === "add_and_play" && p.track) {
         const added = p.track as AriaRoomTrackPayload;
         void ariaRoomRef.current?.hostPlayRoomPayload(added);
+        return;
+      }
+      if (action === "set_speed" && typeof p.playbackRate === "number") {
+        void ariaRoomRef.current?.setRoomPlaybackRate(p.playbackRate);
       }
     },
     onNotice: (message) => setPlaybackNotice(message),
@@ -2477,7 +2658,10 @@ export default function App() {
   const crossfadeTriggeredTrackRef = useRef<string | null>(null);
   useEffect(() => {
     setRoomSyncActive(ariaRoom.isActive || listenTogether.isActive);
-  }, [ariaRoom.isActive, listenTogether.isActive]);
+    setRoomPlaybackSpeedOverride(
+      listenTogether.isActive ? 1 : ariaRoom.isActive ? ariaRoom.playbackRate : null,
+    );
+  }, [ariaRoom.isActive, ariaRoom.playbackRate, listenTogether.isActive]);
   useEffect(() => {
     crossfadeTriggeredTrackRef.current = null;
     setFadeVolumeScale(1);
@@ -2604,24 +2788,47 @@ export default function App() {
 
   function openArtistForTrack(track: Track) {
     if (immersiveOpen) void closeImmersiveView();
-    const source = track.source === "qq" ? "qq" : track.source === "netease" ? "netease" : "local";
     const artistId = track.artistIds?.[0];
     const name = splitArtistNames(track.artist)[0] ?? track.artist;
-    if ((source === "qq" || source === "netease") && artistId) {
-      setSelectedArtist({
-        id: `${source}:${artistId}`,
-        name,
-        source,
-        providerId: artistId,
-        providerSource: source,
-        trackCount: 0,
-        avatarUrl: null,
-      });
+    if (
+      track.source === "netease" ||
+      track.source === "qq" ||
+      track.source === "bilibili" ||
+      track.source === "youtube"
+    ) {
+      const streamingSource = track.source;
+      setArtistDetailScope("online");
+      if ((streamingSource === "netease" || streamingSource === "qq") && artistId) {
+        setSelectedArtist({
+          id: `${streamingSource}:${artistId}`,
+          name,
+          source: streamingSource,
+          sources: [streamingSource],
+          providerId: artistId,
+          providerSource: streamingSource,
+          trackCount: 0,
+          avatarUrl: null,
+        });
+      } else {
+        setSelectedArtist({
+          id: `${streamingSource}:name:${name.toLowerCase()}`,
+          name,
+          source: streamingSource,
+          sources: [streamingSource],
+          providerId: null,
+          providerSource: null,
+          trackCount: 0,
+          avatarUrl: null,
+        });
+      }
     } else {
+      const channel = trackSourceToArtistChannel(track.source);
+      setArtistDetailScope("library");
       setSelectedArtist({
         id: `artist:${name.toLowerCase()}`,
         name,
-        source: "local",
+        source: channel,
+        sources: [channel],
         providerId: null,
         providerSource: null,
         trackCount: 0,
@@ -2671,11 +2878,13 @@ export default function App() {
       if (!active || !state) return;
       setDesktopLyricsOpen(Boolean(state.open));
       setDesktopLyricsLocked(Boolean(state.locked));
+      if (state.style) setDesktopLyricsStyle(state.style);
     }).catch(() => undefined);
     const unsub = bridge.onStateChange((state) => {
       if (!state) return;
       setDesktopLyricsOpen(Boolean(state.open));
       setDesktopLyricsLocked(Boolean(state.locked));
+      if (state.style) setDesktopLyricsStyle(state.style);
     });
     return () => {
       active = false;
@@ -2740,6 +2949,18 @@ export default function App() {
       const next = await bridge.setLocked(!desktopLyricsLocked);
       setDesktopLyricsLocked(Boolean(next.locked));
       showShortcutHud(next.locked ? "桌面歌词已锁定穿透" : "桌面歌词已解锁", "lyrics");
+    } catch {
+      // Ignore bridge error.
+    }
+  }
+
+  async function changeDesktopLyricsStyle(style: DesktopLyricsStyle) {
+    setDesktopLyricsStyle(style);
+    const bridge = window.ariaDesktop?.desktopLyrics;
+    if (!bridge?.setStyle) return;
+    try {
+      const next = await bridge.setStyle(style);
+      if (next?.style) setDesktopLyricsStyle(next.style);
     } catch {
       // Ignore bridge error.
     }
@@ -4062,7 +4283,7 @@ export default function App() {
         playedAt: Date.now(),
         count: (existing?.count ?? 0) + 1,
       };
-      return [nextEntry, ...current.filter((entry) => entry.track.id !== canonicalActiveId)].slice(0, 80);
+      return [nextEntry, ...current.filter((entry) => entry.track.id !== canonicalActiveId)].slice(0, MAX_PLAY_HISTORY);
     });
   }, [activeTrack, activeTrack.id, activeTrackId, playing]);
 
@@ -4099,6 +4320,7 @@ export default function App() {
         setAddPlaylistRequest({ tracks: [normalized] });
         if (neteaseConnected && normalized.source === "netease") void refreshPlaylistList().catch(() => undefined);
       }}
+      onCrossSource={(track) => setCrossSourceDialogTrack(track)}
       onOpenArtist={openArtistForTrack}
       onOpenAlbum={openAlbumForTrack}
       onNotify={(label) => showShortcutHud(label, "copy")}
@@ -4154,6 +4376,7 @@ export default function App() {
         }}
         onError={handleAudioError}
       />
+      <div className="aria-canvas-ambient" aria-hidden="true" />
       <input
         ref={fileInputRef}
         type="file"
@@ -4221,7 +4444,7 @@ export default function App() {
           </div>
 
           <div className="app-nav-slot">
-            <AppNavigation activeView={activeView} onPick={(id) => { setNavDirection(0); clearSearchState(); setSelectedArtist(null); setSelectedUser(null); setSelectedAlbum(null); if (id === "playlists") { closePlaylist(); localPlaylists.setSelectedId(null); playlistReturnRef.current = null; setPlaylistSourceIntent(null); setPlaylistSourceRequest(null); } setActiveView(id); }} />
+            <AppNavigation activeView={activeView} onPick={(id) => { setNavDirection(0); clearSearchState(); setArtistDetailScope("library"); setSelectedArtist(null); setSelectedUser(null); setSelectedAlbum(null); if (id === "playlists") { closePlaylist(); localPlaylists.setSelectedId(null); playlistReturnRef.current = null; setPlaylistSourceIntent(null); setPlaylistSourceRequest(null); } if (id === "cloud" && !neteaseConnected) setCloudTab("private"); setActiveView(id); }} />
           </div>
 
           <div
@@ -4643,9 +4866,25 @@ export default function App() {
                   visualizerActive={pageVisible && !immersiveOpen && activeView === "player" && !videoMode}
                   lyricDisplayMode={lyricDisplayMode}
                   onLyricDisplayModeChange={setLyricDisplayMode}
-                  playbackSpeed={userPlaybackSpeed}
-                  onPlaybackSpeedChange={setUserPlaybackSpeed}
-                  playbackSpeedLocked={ariaRoom.isActive || listenTogether.isActive}
+                  playbackSpeed={listenTogether.isActive ? 1 : ariaRoom.isActive ? ariaRoom.playbackRate : userPlaybackSpeed}
+                  onPlaybackSpeedChange={
+                    ariaRoom.isActive
+                      ? (speed) => void ariaRoom.setRoomPlaybackRate(speed)
+                      : setUserPlaybackSpeed
+                  }
+                  playbackSpeedLocked={
+                    listenTogether.isActive ||
+                    (ariaRoom.isActive && !ariaRoom.isHost && ariaRoom.snapshot.controlMode !== "collaborative")
+                  }
+                  playbackSpeedHint={
+                    listenTogether.isActive
+                      ? "网易云同听锁定 1.0x"
+                      : ariaRoom.isActive
+                        ? ariaRoom.isHost || ariaRoom.snapshot.controlMode === "collaborative"
+                          ? "房间同步倍速"
+                          : "跟随房主倍速"
+                        : undefined
+                  }
                   sleepTimerMode={sleepTimer.mode}
                   sleepTimerRemainingSec={sleepTimerRemainingSec}
                   onSleepTimerSelect={selectSleepTimer}
@@ -4654,9 +4893,48 @@ export default function App() {
                   crossfadeBypassed={exclusiveMode || ariaRoom.isActive || listenTogether.isActive}
                   desktopLyricsOpen={desktopLyricsOpen}
                   desktopLyricsLocked={desktopLyricsLocked}
+                  desktopLyricsStyle={desktopLyricsStyle}
                   onToggleDesktopLyrics={window.ariaDesktop?.desktopLyrics ? () => void toggleDesktopLyricsWindow() : undefined}
                   onToggleDesktopLyricsLock={window.ariaDesktop?.desktopLyrics ? () => void toggleDesktopLyricsLock() : undefined}
+                  onDesktopLyricsStyleChange={window.ariaDesktop?.desktopLyrics ? (style) => void changeDesktopLyricsStyle(style) : undefined}
                   onSeek={seekTo}
+                  activeStreamUrl={activeStreamUrl ?? undefined}
+                  normalizationEnabled={normalizationEnabled}
+                  crossSourceActive={
+                    activeCrossSourceBinding && !roomSyncActive
+                      ? {
+                          source: activeCrossSourceBinding.target.source,
+                          title: activeCrossSourceBinding.target.title,
+                          quality: activeCrossSourceBinding.target.quality,
+                        }
+                      : null
+                  }
+                  onOpenCrossSource={
+                    !roomSyncActive && activeTrack.id !== idleTrack.id
+                      ? () => setCrossSourceDialogTrack(activeTrack)
+                      : undefined
+                  }
+                  onClearCrossSource={
+                    activeCrossSourceBinding
+                      ? () => {
+                          if (activeTrack.id !== idleTrack.id) {
+                            pendingSeekRef.current = getPlaybackTime();
+                            pendingSeekTrackIdRef.current = activeTrack.id;
+                          }
+                          setSessionCrossSourceBindings((prev) => {
+                            const next = { ...prev };
+                            delete next[activeTrack.id];
+                            return next;
+                          });
+                          setCrossSourceBindings((prev) => {
+                            const next = { ...prev };
+                            delete next[activeTrack.id];
+                            return next;
+                          });
+                          setAutoRescueBanner(null);
+                        }
+                      : undefined
+                  }
                   equalizerEnabled={equalizer.enabled}
                   onOpenEqualizer={() => setEqualizerOpen(true)}
                 />
@@ -4707,6 +4985,7 @@ export default function App() {
                   onPickArtist={(id, name) => {
                     const source = (albumDetail ?? selectedAlbum)?.source === "qq" ? "qq" : "netease";
                     setSelectedAlbum(null);
+                    setArtistDetailScope("online");
                     setSelectedArtist({ id: `${source}:${id}`, providerId: id, providerSource: source, name, source, trackCount: 0 });
                     clearSearchState();
                     setActiveView("artists");
@@ -4749,6 +5028,7 @@ export default function App() {
                     chooseTrack(id, queue);
                   }}
                   onPickArtist={(artist) => {
+                    setArtistDetailScope("online");
                     setSelectedArtist(artist);
                     setActiveView("artists");
                     clearSearchState();
@@ -5037,18 +5317,28 @@ export default function App() {
                       ? qqData.dailyLoading
                       : recommendSource === "youtube"
                         ? youtubeData.dailyLoading
-                        : undefined
+                        : dailyRefreshing
                   }
-                  refreshing={recommendSource === "youtube" ? youtubeData.dailyLoading : false}
+                  refreshing={
+                    recommendSource === "qq"
+                      ? qqData.dailyLoading
+                      : recommendSource === "youtube"
+                        ? youtubeData.dailyLoading
+                        : dailyRefreshing
+                  }
                   onRefresh={
-                    recommendSource === "youtube" ? () => void youtubeData.loadDaily(true) : undefined
+                    recommendSource === "qq"
+                      ? () => void qqData.loadDaily(true)
+                      : recommendSource === "youtube"
+                        ? () => void youtubeData.loadDaily(true)
+                        : () => void refreshDailyData()
                   }
                   error={
                     recommendSource === "qq"
                       ? qqData.dailyError
                       : recommendSource === "youtube"
                         ? youtubeData.dailyError
-                        : undefined
+                        : dailyError
                   }
                   onPickTrack={chooseTrack}
                   sourceToggle={{ value: recommendSource, onChange: setRecommendSource }}
@@ -5159,9 +5449,11 @@ export default function App() {
                 <ArtistsSurface
                   artists={artistSummaries}
                   selectedArtist={selectedArtist}
-                  tracks={artistTracks}
-                  tracksLoading={artistTracksLoading}
-                  tracksError={artistTracksError}
+                  tracks={artistDetailScope === "library" ? libraryArtistTracks : artistTracks}
+                  libraryOnly={artistDetailScope === "library"}
+                  onExploreOnline={(name) => submitSearch(name)}
+                  tracksLoading={artistDetailScope === "online" ? artistTracksLoading : false}
+                  tracksError={artistDetailScope === "online" ? artistTracksError : null}
                   onRetryTracks={retryArtistTracks}
                   artistDetail={artistDetail}
                   artistAlbums={artistAlbums}
@@ -5172,8 +5464,16 @@ export default function App() {
                   onLoadMoreAlbums={() => void loadMoreArtistAlbums()}
                   onPickAlbum={setSelectedAlbum}
                   artistAvatarCache={artistAvatarCache}
-                  onPickArtist={(artist) => setSelectedArtist(artist)}
-                  onBack={() => { if (!navigateHistory(-1)) setSelectedArtist(null); }}
+                  onPickArtist={(artist) => {
+                    setArtistDetailScope("library");
+                    setSelectedArtist(artist);
+                  }}
+                  onBack={() => {
+                    if (!navigateHistory(-1)) {
+                      setArtistDetailScope("library");
+                      setSelectedArtist(null);
+                    }
+                  }}
                   onPickTrack={chooseTrack}
                   onPlayNext={playNextTrack}
                 />
@@ -5182,7 +5482,7 @@ export default function App() {
                 const activeCloudTab: "netease" | "private" =
                   activeView === "privateCloud" ? "private" : cloudTab;
                 const cloudSwitcher = (
-                  <div className="aria-segment inline-flex items-center rounded-full p-0.5 text-xs" role="tablist" aria-label="云盘来源">
+                  <div className="aria-segment inline-flex items-center gap-1 rounded-full p-1 text-xs" role="tablist" aria-label="云盘来源">
                     <button
                       type="button"
                       role="tab"
@@ -5192,10 +5492,8 @@ export default function App() {
                         if (activeView !== "cloud") setActiveView("cloud");
                       }}
                       className={cn(
-                        "rounded-full px-3 py-1 font-medium transition",
-                        activeCloudTab === "netease"
-                          ? "bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-white"
-                          : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white",
+                        "aria-segment-item rounded-full px-3.5 py-1.5 font-medium",
+                        activeCloudTab === "netease" && "is-active",
                       )}
                     >
                       网易云云盘
@@ -5209,10 +5507,8 @@ export default function App() {
                         if (activeView !== "cloud") setActiveView("cloud");
                       }}
                       className={cn(
-                        "rounded-full px-3 py-1 font-medium transition",
-                        activeCloudTab === "private"
-                          ? "bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-white"
-                          : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white",
+                        "aria-segment-item rounded-full px-3.5 py-1.5 font-medium",
+                        activeCloudTab === "private" && "is-active",
                       )}
                     >
                       私有云
@@ -5242,6 +5538,11 @@ export default function App() {
                         activeTrackId={activeTrackId}
                         headerTabs={cloudSwitcher}
                         onPickTrack={chooseTrack}
+                        onPlayNext={playNextTrack}
+                        onOpenPrivateCloud={() => {
+                          setCloudTab("private");
+                          if (activeView !== "cloud") setActiveView("cloud");
+                        }}
                         onRequireLogin={() => {
                           setSettingsReturnView("cloud");
                           setActiveView("settings");
@@ -5256,9 +5557,20 @@ export default function App() {
                   tracks={allTracks}
                   playCounts={playCounts}
                   playHistory={displayHistory}
+                  artistAvatarCache={artistAvatarCache}
                   activeTrackId={activeTrackId}
                   playing={playing}
                   onPickTrack={chooseTrack}
+                  onPickArtistName={(name) => {
+                    const found = artistSummaries.find(
+                      (artist) => artist.name.toLowerCase() === name.toLowerCase(),
+                    );
+                    if (found) {
+                      setArtistDetailScope("library");
+                      setSelectedArtist(found);
+                      setActiveView("artists");
+                    }
+                  }}
                 />
               )}
               {activeView === "settings" && (
@@ -5341,10 +5653,18 @@ export default function App() {
                       setCloudTab("private");
                       setActiveView("cloud");
                     }}
+                    autoCrossSourceEnabled={autoCrossSourceEnabled}
+                    onAutoCrossSourceEnabledChange={setAutoCrossSourceEnabled}
+                    crossSourceBindingCount={Object.keys(crossSourceBindings).length}
+                    onClearCrossSourceBindings={() => {
+                      setCrossSourceBindings({});
+                      setSessionCrossSourceBindings({});
+                      setPlaybackNotice("已清空跨源换源记忆");
+                    }}
                     onBuildBackupSnapshot={(modules: BackupModuleKey[]) =>
                       buildBackupSnapshot(
                         {
-                          appVersion: "0.9.0",
+                          appVersion: "0.9.1",
                           eqPresets: customEqualizerPresets,
                           playlists: localPlaylists.playlists,
                           preferences: {
@@ -5373,7 +5693,7 @@ export default function App() {
                     ) => {
                       const next = mergeBackupSnapshot(
                         {
-                          appVersion: "0.9.0",
+                          appVersion: "0.9.1",
                           eqPresets: customEqualizerPresets,
                           playlists: localPlaylists.playlists,
                           preferences: {
@@ -5502,6 +5822,8 @@ export default function App() {
                         onProbeIps={ariaRoom.probePreferredIps}
                         onUpdateNetworkConfig={ariaRoom.updateNetworkConfig}
                         onSetControlMode={ariaRoom.setControlMode}
+                        playbackRate={ariaRoom.playbackRate}
+                        onSetPlaybackRate={ariaRoom.setRoomPlaybackRate}
                         onImportPlaylistTracks={ariaRoom.importPlaylistTracks}
                         onPickRoomTrack={ariaRoom.requestPickTrack}
                         onOpenPlayer={() => setActiveView("player")}
@@ -5555,9 +5877,16 @@ export default function App() {
                     );
 
                     if (!ariaRoom.isActive && !listenTogether.isActive && ariaRoomSubPage === "main") {
+                      const neteaseLobbyPendingCount =
+                        listenTogether.invites.length + (listenTogether.recoverableRoom ? 1 : 0);
+                      const hasPreviewTrack = activeTrack.id !== idleTrack.id;
+                      const previewTrack = effectiveAudioTrack;
                       return (
-                        <div className="lt-page space-y-4">
-                          <header className="flex flex-wrap items-center justify-between gap-3 pb-1 pt-1">
+                        <section
+                          aria-label="一起听"
+                          className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7"
+                        >
+                          <header className="aria-page-header flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
                             <div className="flex items-center gap-3">
                               <Button
                                 variant="ghost"
@@ -5573,14 +5902,9 @@ export default function App() {
                               >
                                 <ArrowLeft className="size-4" />
                               </Button>
-                              <div>
-                                <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                                  一起听
-                                </h1>
-                                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                                  跨音源同步 · 好友实时同频
-                                </p>
-                              </div>
+                              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                                一起听
+                              </h1>
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
@@ -5604,18 +5928,128 @@ export default function App() {
                           {combinedLobbyError && (
                             <div
                               role="alert"
-                              className="flex items-center gap-2.5 rounded-2xl border border-rose-500/20 bg-rose-500/8 px-4 py-3 text-xs text-rose-600 dark:text-rose-300"
+                              className="mt-4 flex shrink-0 items-center gap-2.5 rounded-2xl border border-rose-500/20 bg-rose-500/8 px-4 py-3 text-xs text-rose-600 dark:text-rose-300"
                             >
                               <AlertTriangle className="size-4 shrink-0" />
                               <span className="min-w-0 flex-1">{combinedLobbyError}</span>
                             </div>
                           )}
 
-                          <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-[minmax(0,1.22fr)_minmax(0,0.98fr)]">
-                            {renderAriaRoomSection(true)}
-                            {renderListenTogetherView(true)}
+                          <div className="no-scrollbar flex min-h-0 flex-1 overflow-y-auto py-4 sm:py-6">
+                            <div className="mx-auto my-auto grid w-full max-w-5xl grid-cols-1 items-center gap-10 px-1 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-14">
+                              {/* Left: Atmospheric Musical Salon Showcase */}
+                              <div className="relative flex flex-col items-start">
+                                <div className="relative flex items-end gap-5">
+                                  <div className="relative size-36 shrink-0 overflow-hidden rounded-[26px] shadow-[0_28px_64px_-16px_rgba(15,18,32,0.28)] sm:size-44">
+                                    {hasPreviewTrack ? (
+                                      <CoverArt track={previewTrack} large className="size-full" />
+                                    ) : (
+                                      <div className="flex size-full items-center justify-center bg-[var(--accent-soft)] text-[var(--accent)]">
+                                        <Headphones className="size-12" />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="pb-1">
+                                    <div className="flex items-center -space-x-2.5">
+                                      <div
+                                        title={ariaRoom.identity.nickname}
+                                        className="flex size-10 items-center justify-center overflow-hidden rounded-full border-2 border-[var(--page,#f7f7f9)] bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)] shadow-sm"
+                                      >
+                                        {ariaRoom.identity.avatarUrl ? (
+                                          <ArtworkImage
+                                            src={ariaRoom.identity.avatarUrl}
+                                            alt={ariaRoom.identity.nickname}
+                                            cacheSize={96}
+                                            className="size-full object-cover"
+                                          />
+                                        ) : (
+                                          ariaRoom.identity.nickname.slice(0, 1).toUpperCase()
+                                        )}
+                                      </div>
+                                      {[0, 1].map((slot) => (
+                                        <span
+                                          key={slot}
+                                          aria-hidden="true"
+                                          className="flex size-10 items-center justify-center rounded-full border border-dashed border-[var(--line-strong,rgba(120,120,140,0.32))] bg-[var(--surface)]/75 text-[var(--text-secondary)]/70"
+                                        >
+                                          <Plus className="size-3.5" />
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <p className="mt-2.5 max-w-[200px] truncate text-xs font-medium text-[var(--text-secondary)]">
+                                      {hasPreviewTrack
+                                        ? `准备共听 · ${previewTrack.title}`
+                                        : "邀请好友同步当前曲目"}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <p className="home-greeting mt-8 !mb-2">
+                                  <span className="home-greeting-mark" aria-hidden="true" />
+                                  LISTEN TOGETHER
+                                </p>
+                                <h2 className="text-3xl font-bold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)] sm:text-[2.35rem]">
+                                  {listenTogetherLobbyMode === "aria"
+                                    ? "同一首歌，同一秒心动。"
+                                    : "网易云好友，双端同频。"}
+                                </h2>
+                                <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--text-secondary)]">
+                                  {listenTogetherLobbyMode === "aria"
+                                    ? "支持本地、网易云、QQ、B站与 YouTube 跨源实时同步，最多 5 人同频共听。"
+                                    : "连接你的网易云音乐账号，手机与桌面端实时同步切歌与播放进度。"}
+                                </p>
+                              </div>
+
+                              {/* Right: Effortless Single-Layer Action Column */}
+                              <div className="w-full max-w-[440px] lg:justify-self-end lg:border-l lg:border-[var(--line)] lg:pl-12">
+                                <div
+                                  role="tablist"
+                                  aria-label="一起听模式"
+                                  className="aria-segment inline-flex items-center gap-1 rounded-full p-1"
+                                >
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={listenTogetherLobbyMode === "aria"}
+                                    onClick={() => setListenTogetherLobbyMode("aria")}
+                                    className={cn(
+                                      "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
+                                      listenTogetherLobbyMode === "aria" && "is-active",
+                                    )}
+                                  >
+                                    <Headphones className="size-3.5 shrink-0" />
+                                    <span>Aria 跨源同听</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={listenTogetherLobbyMode === "netease"}
+                                    onClick={() => setListenTogetherLobbyMode("netease")}
+                                    className={cn(
+                                      "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium",
+                                      listenTogetherLobbyMode === "netease" && "is-active",
+                                    )}
+                                  >
+                                    <SourceLogo source="netease" className="size-3.5 shrink-0" />
+                                    <span>网易云一起听</span>
+                                    {neteaseLobbyPendingCount > 0 && (
+                                      <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.2 text-[10px] font-semibold text-white tabular-nums">
+                                        {neteaseLobbyPendingCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                </div>
+
+                                <div className="mt-6">
+                                  {listenTogetherLobbyMode === "aria"
+                                    ? renderAriaRoomSection(true)
+                                    : renderListenTogetherView(true)}
+                                </div>
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        </section>
                       );
                     }
 
@@ -5653,12 +6087,25 @@ export default function App() {
               onLyricCopied={(msg) => showShortcutHud(msg, "copy")}
             />
           ) : (
-          <aside className="glass hidden min-h-0 flex-col rounded-[1.5rem] p-4 xl:flex">
-            <div className="flex items-center justify-between gap-3 border-b border-neutral-950/6 pb-3">
-              <h2 className="text-base font-semibold tracking-tight">下一首</h2>
-              <Button variant="ghost" size="icon" aria-label="展开队列" onClick={() => setQueueOpen(true)}>
-                <AriaIcon name="queue" className="size-4" />
-              </Button>
+          <aside className="glass aria-canvas-side-panel hidden min-h-0 flex-col rounded-[1.5rem] p-4 xl:flex">
+            <div className="flex items-center justify-between gap-3 border-b border-transparent pb-3">
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-base font-semibold tracking-tight">下一首</h2>
+                <span className="text-xs text-neutral-400 tabular-nums">{effectiveQueueTracks.length}</span>
+              </div>
+              {effectiveQueueTracks.some((track) => track.id !== activeTrackId) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                  aria-label="清空待播队列"
+                  title="清空队列中未播放的歌曲"
+                  onClick={clearQueue}
+                >
+                  <Trash2 className="size-3.5" />
+                  清空
+                </Button>
+              )}
             </div>
 
             <QueueList
@@ -5809,11 +6256,13 @@ export default function App() {
             }
             setNavDirection(0);
             clearSearchState();
+            setArtistDetailScope("library");
             setSelectedArtist(null);
             setSelectedUser(null);
             setSelectedAlbum(null);
             setQueueOpen(false);
             if (id === "playlists") { closePlaylist(); localPlaylists.setSelectedId(null); playlistReturnRef.current = null; setPlaylistSourceIntent(null); setPlaylistSourceRequest(null); }
+            if (id === "cloud" && !neteaseConnected) setCloudTab("private");
             if (id === "settings" && activeView !== "settings") setSettingsReturnView(activeView);
             setActiveView(id);
             setNavOpen(false);
@@ -5922,12 +6371,19 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
-      {(playbackNotice || playbackError || deviceChangePrompt) && (
+      {(playbackNotice || playbackError || deviceChangePrompt || autoRescueBanner) && (
         <div
           role="alert"
-          className="fixed bottom-6 left-1/2 z-[90] flex max-w-[min(92vw,34rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-neutral-950/92 px-4 py-3 text-sm text-white shadow-[0_18px_50px_rgba(20,24,35,0.35)] backdrop-blur"
+          className="fixed bottom-6 left-1/2 z-[90] flex max-w-[min(92vw,38rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-neutral-950/92 px-4 py-3 text-sm text-white shadow-[0_18px_50px_rgba(20,24,35,0.35)] backdrop-blur"
         >
-          <span className="min-w-0 flex-1 leading-6">{playbackNotice ?? playbackError ?? deviceChangePrompt}</span>
+          <span className="min-w-0 flex-1 leading-6">
+            {playbackNotice ??
+              playbackError ??
+              deviceChangePrompt ??
+              (autoRescueBanner
+                ? `原音源受限，已自动换源至 ${crossSourceNameLabel(autoRescueBanner.targetSource)} · ${autoRescueBanner.targetQuality}`
+                : "")}
+          </span>
           {!playbackNotice && !playbackError && deviceChangePrompt && (
             <button
               type="button"
@@ -5937,6 +6393,47 @@ export default function App() {
               恢复输出
             </button>
           )}
+          {!playbackNotice && playbackError && activeTrack.id !== idleTrack.id && !roomSyncActive && (
+            <button
+              type="button"
+              className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/25"
+              onClick={() => {
+                setPlaybackError(null);
+                setCrossSourceDialogTrack(activeTrack);
+              }}
+            >
+              跨源换源
+            </button>
+          )}
+          {!playbackNotice && !playbackError && !deviceChangePrompt && autoRescueBanner && (
+            <>
+              <button
+                type="button"
+                className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/25"
+                onClick={() => {
+                  setCrossSourceDialogTrack(activeTrack);
+                  setAutoRescueBanner(null);
+                }}
+              >
+                换其他源
+              </button>
+              <button
+                type="button"
+                className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white/80 transition hover:bg-white/20 hover:text-white"
+                onClick={() => {
+                  const targetId = autoRescueBanner.originTrackId;
+                  setCrossSourceBindings((prev) => {
+                    const next = { ...prev };
+                    delete next[targetId];
+                    return next;
+                  });
+                  setAutoRescueBanner(null);
+                }}
+              >
+                恢复原源
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="shrink-0 rounded-full px-1 text-white/60 hover:text-white"
@@ -5944,12 +6441,80 @@ export default function App() {
             onClick={() => {
               setPlaybackNotice(null);
               setPlaybackError(null);
+              setAutoRescueBanner(null);
               dismissDeviceChangePrompt();
             }}
           >
             ×
           </button>
         </div>
+      )}
+      {crossSourceDialogTrack && (
+        <Suspense fallback={null}>
+          <CrossSourceDialog
+            originTrack={crossSourceDialogTrack}
+            currentBinding={
+              sessionCrossSourceBindings[crossSourceDialogTrack.id] ??
+              crossSourceBindings[crossSourceDialogTrack.id] ??
+              null
+            }
+            localTracks={localTracks}
+            privateCloudTracks={privateCloudTracks}
+            onPickCandidate={(candidate, remember) => {
+              const origin = crossSourceDialogTrack;
+              const binding: CrossSourceBinding = {
+                originTrackId: origin.id,
+                target: candidate,
+                boundAt: Date.now(),
+                mode: "manual",
+              };
+              if (origin.id === activeTrack.id) {
+                pendingSeekRef.current = getPlaybackTime();
+                pendingSeekTrackIdRef.current = origin.id;
+              }
+              if (remember) {
+                setSessionCrossSourceBindings((prev) => {
+                  const next = { ...prev };
+                  delete next[origin.id];
+                  return next;
+                });
+                setCrossSourceBindings((prev) => ({ ...prev, [origin.id]: binding }));
+              } else {
+                setSessionCrossSourceBindings((prev) => ({ ...prev, [origin.id]: binding }));
+              }
+              setPlaybackError(null);
+              setAutoRescueBanner(null);
+              if (origin.id !== activeTrack.id) {
+                chooseTrack(origin.id);
+              } else {
+                setPlaying(true);
+              }
+              setPlaybackNotice(
+                `已切换至 ${crossSourceNameLabel(candidate.source)} · ${candidate.quality}${remember ? "（已记住）" : ""}`,
+              );
+            }}
+            onClearBinding={() => {
+              const origin = crossSourceDialogTrack;
+              if (origin.id === activeTrack.id) {
+                pendingSeekRef.current = getPlaybackTime();
+                pendingSeekTrackIdRef.current = origin.id;
+              }
+              setSessionCrossSourceBindings((prev) => {
+                const next = { ...prev };
+                delete next[origin.id];
+                return next;
+              });
+              setCrossSourceBindings((prev) => {
+                const next = { ...prev };
+                delete next[origin.id];
+                return next;
+              });
+              setAutoRescueBanner(null);
+              setPlaybackNotice("已恢复原音源");
+            }}
+            onClose={() => setCrossSourceDialogTrack(null)}
+          />
+        </Suspense>
       )}
       {addPlaylistRequest && (shouldUseLocalPlaylistDialog(addPlaylistRequest.tracks) ? (
         <AddToLocalPlaylistDialog

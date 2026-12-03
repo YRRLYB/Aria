@@ -6,6 +6,7 @@ import { useVirtualRows } from "@/lib/virtualRows";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Button } from "@/components/ui/button";
+import { Input, SearchInput, Textarea } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ArtworkImage } from "./ArtworkImage";
 import { CopyableTrackText, CoverArt, EmptyState } from "./shared";
@@ -118,12 +119,12 @@ export function PlaylistDetail({ playlist, tracks, loading, error, connected, sh
     </div>
     <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; if (file.size > 8 * 1024 * 1024) { setActionError("封面图片不能超过 8 MB"); return; } void run(() => onUploadCover(file), "封面已更新"); }} />
     {editing && <form className="aria-flat-well mt-4 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl p-4" onSubmit={(event) => { event.preventDefault(); void run(() => onUpdate({ name: name.trim(), description: description.trim() }), "歌单信息已保存").then((saved) => { if (saved) setEditing(false); }); }}>
-      <div className="space-y-2"><input aria-label="歌单名称" value={name} maxLength={40} required disabled={busy} onChange={(event) => setName(event.target.value)} className="aria-flat-input w-full rounded-lg px-3 py-2 text-sm outline-none" /><textarea aria-label="歌单简介" placeholder="添加歌单简介" value={description} maxLength={1000} disabled={busy} onChange={(event) => setDescription(event.target.value)} rows={2} className="aria-flat-input block w-full resize-none rounded-lg px-3 py-2 text-sm outline-none" /></div><div className="flex flex-col gap-2"><Button type="submit" size="sm" disabled={busy || !name.trim()}><Save />保存</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}><X />取消</Button></div>
+      <div className="space-y-2"><Input aria-label="歌单名称" value={name} maxLength={40} required disabled={busy} onChange={(event) => setName(event.target.value)} /><Textarea aria-label="歌单简介" placeholder="添加歌单简介" value={description} maxLength={1000} disabled={busy} onChange={(event) => setDescription(event.target.value)} rows={2} className="min-h-0 resize-none" /></div><div className="flex flex-col gap-2"><Button type="submit" size="sm" disabled={busy || !name.trim()}><Save />保存</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}><X />取消</Button></div>
     </form>}
     {error && <div role="alert" className="mt-4 flex shrink-0 items-center justify-between gap-3 rounded-xl bg-red-50 p-3 text-sm text-red-600"><p>{error}</p><Button variant="ghost" size="sm" onClick={onRetry}>重试</Button></div>}
     {(actionError || success) && <p role={actionError ? "alert" : "status"} className={`mt-3 shrink-0 text-sm ${actionError ? "text-red-600" : "text-violet-600"}`}>{actionError || success}</p>}
     <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
-      <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="歌单内查找" aria-label="歌单内查找" className="aria-flat-input min-w-0 flex-1 rounded-xl px-3 py-2 text-sm outline-none" />
+      <SearchInput value={filter} onChange={setFilter} placeholder="歌单内查找" ariaLabel="歌单内查找" clearAriaLabel="清空歌单筛选" pill={false} className="min-w-0 flex-1" />
       <AriaSelect
         ariaLabel="歌单显示顺序"
         value={sort}

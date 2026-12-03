@@ -1487,4 +1487,34 @@ describe("AriaRoomManager Direct Port, Bit-Exact Range, Security & 5-Member Cap"
       await manager.leaveRoom();
     }
   });
+
+  it("synchronizes room playbackRate via speed_change broadcast and snapshot state", async () => {
+    const manager = new AriaRoomManager({ localApiPort: 0 });
+    try {
+      const snap = await manager.createRoom({
+        peerId: "host-speed",
+        nickname: "Speed Host",
+        networkMode: "direct",
+        directPort: 0,
+        playbackRate: 1.25,
+        playing: true,
+        positionSec: 12,
+      });
+      expect(snap.playback.playbackRate).toBe(1.25);
+
+      const evt = manager.hostBroadcastPlaybackSync({
+        kind: "speed_change",
+        nonce: null,
+        positionSec: 18,
+        startAtHostMs: Date.now(),
+        playbackRate: 1.5,
+      });
+      expect(evt.kind).toBe("speed_change");
+      expect(evt.playbackRate).toBe(1.5);
+      expect(manager.getSnapshot().playback.playbackRate).toBe(1.5);
+      expect(manager.getSnapshot().playback.positionSec).toBe(18);
+    } finally {
+      await manager.leaveRoom();
+    }
+  });
 });

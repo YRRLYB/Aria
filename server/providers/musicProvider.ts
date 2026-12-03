@@ -30,6 +30,8 @@ export type ProviderTrack = {
   videoQuality?: string | null;
   /** QQ 音乐等源的会员专属标记：true 表示无 VIP 账号大概率拿不到播放地址。 */
   vip?: boolean;
+  /** 私有云实例 ID（用于多 WebDAV / OpenSubsonic 实例精确筛选）。 */
+  privateCloudInstanceId?: string;
 };
 
 export type ProviderPlaylist = {
@@ -132,6 +134,6 @@ export type MusicProvider = {
   getLikedTracks(): Promise<ProviderTrack[]>;
   getPlaylists(): Promise<ProviderPlaylist[]>;
   getPlaylistTracks?(playlistId: string): Promise<ProviderTrack[]>;
-  getDailyRecommendations(): Promise<ProviderDailyBundle>;
+  getDailyRecommendations(options?: { refresh?: boolean }): Promise<ProviderDailyBundle>;
   getPrivateRoaming(limit?: number, options?: ProviderRoamOptions): Promise<ProviderDailyBundle>;
 };

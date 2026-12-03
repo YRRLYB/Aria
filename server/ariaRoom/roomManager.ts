@@ -170,6 +170,12 @@ export function rankRelayCandidates(
     });
 }
 
+export function normalizeAriaPlaybackRate(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(0.5, Math.min(2, Math.round(num * 100) / 100));
+}
+
 export type AriaRoomPlaybackState = {
   nonce: string | null;
   track: AriaRoomTrackPayload | null;
@@ -179,15 +185,17 @@ export type AriaRoomPlaybackState = {
   positionSec: number;
   updatedAtMs: number;
   serverSeq: number;
+  playbackRate?: number;
 };
 
 export type AriaRoomSyncEvent = {
   seq: number;
-  kind: "play_at" | "pause" | "seek" | "track_change";
+  kind: "play_at" | "pause" | "seek" | "track_change" | "speed_change";
   nonce: string | null;
   positionSec: number;
   startAtHostMs: number;
   serverTimeMs: number;
+  playbackRate?: number;
 };
 
 export type AriaRoomConfigSnapshot = {
@@ -260,6 +268,7 @@ type CreateRoomInput = {
   queue?: AriaRoomTrackPayload[];
   playing?: boolean;
   positionSec?: number;
+  playbackRate?: number;
 };
 
 type JoinRoomInput = {
@@ -292,6 +301,7 @@ const EMPTY_PLAYBACK: AriaRoomPlaybackState = {
   positionSec: 0,
   updatedAtMs: 0,
   serverSeq: 0,
+  playbackRate: 1,
 };
 
 function generateRoomCode(): string {
@@ -1088,6 +1098,7 @@ export class AriaRoomManager {
       positionSec: Math.max(0, Number(input.positionSec ?? 0)),
       updatedAtMs: this.getRoomClockNowMs(),
       serverSeq: 1,
+      playbackRate: normalizeAriaPlaybackRate(input.playbackRate ?? 1),
     };
     this.refreshAllowedNonces();
 
@@ -1306,6 +1317,7 @@ export class AriaRoomManager {
     playing?: boolean;
     positionSec?: number;
     controlMode?: AriaRoomControlMode;
+    playbackRate?: number;
   }): Promise<AriaRoomSnapshot> {
     if (!this.active || this.role !== "host") {
       throw new HttpError(409, "当前不在房主房间中", "NOT_ROOM_HOST");
@@ -1360,10 +1372,12 @@ export class AriaRoomManager {
 
     const now = this.getRoomClockNowMs();
     this.playbackAnchorUsesServerClock = this.serverClockSynced;
+    const currentRate = normalizeAriaPlaybackRate(params.playbackRate ?? this.playback.playbackRate);
     const isSameTrack = Boolean(currentTrack?.nonce && currentTrack.nonce === this.playback.nonce);
     const extrapolatedPos =
       isSameTrack && this.playback.playing && this.playback.updatedAtMs > 0
-        ? this.playback.positionSec + Math.max(0, (now - this.playback.updatedAtMs) / 1000)
+        ? this.playback.positionSec +
+          Math.max(0, (now - this.playback.updatedAtMs) / 1000) * normalizeAriaPlaybackRate(this.playback.playbackRate)
         : this.playback.positionSec;
 
     this.playback = {
@@ -1375,6 +1389,7 @@ export class AriaRoomManager {
       positionSec: params.positionSec ?? extrapolatedPos,
       updatedAtMs: now,
       serverSeq: prevSeq + 1,
+      playbackRate: currentRate,
     };
     this.refreshAllowedNonces();
 
@@ -1786,9 +1801,14 @@ export class AriaRoomManager {
         anchorTimeMs = event.startAtHostMs;
       }
     }
+    const nextRate =
+      event.playbackRate !== undefined
+        ? normalizeAriaPlaybackRate(event.playbackRate)
+        : normalizeAriaPlaybackRate(this.playback.playbackRate);
     this.playback.serverSeq = seq;
     this.playback.positionSec = event.positionSec;
     this.playback.updatedAtMs = anchorTimeMs;
+    this.playback.playbackRate = nextRate;
     this.playbackAnchorUsesServerClock = this.serverClockSynced;
     if (event.kind === "play_at") this.playback.playing = true;
     else if (event.kind === "pause") this.playback.playing = false;
@@ -1800,6 +1820,7 @@ export class AriaRoomManager {
       positionSec: event.positionSec,
       startAtHostMs: mappedStartAtHostMs,
       serverTimeMs: roomNow,
+      playbackRate: nextRate,
     };
 
     const envelope = { type: "playback_sync", roomId: this.roomId, event: fullEvent };
@@ -3101,9 +3122,13 @@ export class AriaRoomManager {
             positionSec: this.playback.positionSec,
             updatedAtMs: this.playback.updatedAtMs,
             serverSeq: this.playback.serverSeq,
+            playbackRate: normalizeAriaPlaybackRate(this.playback.playbackRate),
           };
         } else {
-          this.playback = incoming;
+          this.playback = {
+            ...incoming,
+            playbackRate: normalizeAriaPlaybackRate(incoming.playbackRate),
+          };
         }
         this.refreshAllowedNonces();
         if (this.playback.nextTrack) {
@@ -3141,6 +3166,9 @@ export class AriaRoomManager {
       this.playback.serverSeq = event.seq;
       this.playback.positionSec = Math.max(0, event.positionSec);
       this.playback.updatedAtMs = anchorTimeMs;
+      if (event.playbackRate !== undefined) {
+        this.playback.playbackRate = normalizeAriaPlaybackRate(event.playbackRate);
+      }
       if (event.kind === "play_at") this.playback.playing = true;
       else if (event.kind === "pause") this.playback.playing = false;
       this.emitSse("playback_sync", event);

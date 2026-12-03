@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, CheckCircle2, Cloud, Cookie, Copy, Downlo
 import QRCode from "qrcode";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
 import { api, type ApiLibraryWatchState, type NeteaseAccountSummary, type NeteaseQrStart, type PrivateCloudInstancePublic, type SourceAccountSummary, type UpdateState } from "@/lib/api";
 import {
   parseAndValidateBackup,
@@ -249,6 +250,10 @@ export function SettingsPanel({
   onNeteaseAccountChange,
   onSourceAccountChange,
   onOpenPrivateCloud,
+  autoCrossSourceEnabled = true,
+  onAutoCrossSourceEnabledChange,
+  crossSourceBindingCount = 0,
+  onClearCrossSourceBindings,
   onBuildBackupSnapshot,
   onApplyBackupSnapshot,
   onClose,
@@ -300,6 +305,10 @@ export function SettingsPanel({
   /** Fired after a non-NetEase source account changes so the header can refresh. */
   onSourceAccountChange?: () => void;
   onOpenPrivateCloud?: () => void;
+  autoCrossSourceEnabled?: boolean;
+  onAutoCrossSourceEnabledChange?: (enabled: boolean) => void;
+  crossSourceBindingCount?: number;
+  onClearCrossSourceBindings?: () => void;
   onBuildBackupSnapshot?: (modules: BackupModuleKey[]) => AriaBackupSnapshot;
   onApplyBackupSnapshot?: (
     snapshot: AriaBackupSnapshot,
@@ -487,6 +496,30 @@ export function SettingsPanel({
                     ariaLabel="切换无缝衔接"
                   />
                 </SettingRow>
+
+                {onAutoCrossSourceEnabledChange && (
+                  <SettingRow
+                    title="版权或试听受限时自动跨源切换"
+                    description={
+                      crossSourceBindingCount > 0
+                        ? `当歌曲无法播放时自动匹配本地、私有云或高匹配在线源（已记忆 ${crossSourceBindingCount} 首换源绑定）。`
+                        : "当歌曲因 VIP 或版权限制无法播放时，自动检索高匹配度的跨源音源接管。"
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      {crossSourceBindingCount > 0 && onClearCrossSourceBindings && (
+                        <Button size="sm" variant="ghost" onClick={onClearCrossSourceBindings}>
+                          清空记忆
+                        </Button>
+                      )}
+                      <SettingSwitch
+                        checked={autoCrossSourceEnabled}
+                        onToggle={() => onAutoCrossSourceEnabledChange(!autoCrossSourceEnabled)}
+                        ariaLabel="切换自动跨源切换"
+                      />
+                    </div>
+                  </SettingRow>
+                )}
 
                 {(onBilibiliDefaultVideoQnChange || onBilibiliDefaultAudioLevelChange) && (
                   <div className="settings-row-divider border-b py-3.5">
@@ -1234,13 +1267,13 @@ function NeteaseSourceCard({
           <label className="text-xs font-medium text-neutral-600" htmlFor="netease-cookie">
             网易云 Cookie
           </label>
-          <textarea
+          <Textarea
             id="netease-cookie"
             value={cookie}
             onChange={(event) => setCookie(event.target.value)}
             rows={3}
             placeholder="MUSIC_U=...; NMTID=..."
-            className="settings-input mt-2 w-full resize-none rounded-lg p-2.5 text-xs outline-none"
+            className="mt-2 min-h-0 resize-none p-2.5 text-xs"
           />
           <div className="mt-2.5 flex justify-end">
             <Button size="sm" onClick={() => void bindCookie()} disabled={saving}>
@@ -1830,13 +1863,13 @@ function QqSourceCard({ onAccountChange, embedded = false }: { onAccountChange?:
           <label className="text-xs font-medium text-neutral-600" htmlFor="qq-cookie">
             QQ 音乐 Cookie
           </label>
-          <textarea
+          <Textarea
             id="qq-cookie"
             value={cookie}
             onChange={(event) => setCookie(event.target.value)}
             rows={3}
             placeholder="uin=o...; qqmusic_key=...; ..."
-            className="settings-input mt-2 w-full resize-none rounded-lg p-2.5 text-xs outline-none"
+            className="mt-2 min-h-0 resize-none p-2.5 text-xs"
           />
           <div className="mt-2.5 flex justify-end">
             <Button size="sm" onClick={() => void saveCookie()} disabled={saving}>
@@ -2087,13 +2120,13 @@ function BilibiliSourceCard({
           <label className="text-xs font-medium text-neutral-600" htmlFor="bilibili-cookie">
             B站 Cookie
           </label>
-          <textarea
+          <Textarea
             id="bilibili-cookie"
             value={cookie}
             onChange={(event) => setCookie(event.target.value)}
             rows={3}
             placeholder="SESSDATA=...; bili_jct=...; DedeUserID=..."
-            className="settings-input mt-2 w-full resize-none rounded-lg p-2.5 text-xs outline-none"
+            className="mt-2 min-h-0 resize-none p-2.5 text-xs"
           />
           <div className="mt-2.5 flex justify-end">
             <Button size="sm" onClick={() => void saveCookie()} disabled={saving}>
@@ -2384,7 +2417,7 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
             {!embedded && <SourceToggle sourceId="youtube" />}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <input
+            <Input
               value={proxy}
               onChange={(event) => {
                 setProxy(event.target.value);
@@ -2393,7 +2426,7 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
               placeholder="代理端口，如 7890 或 127.0.0.1:7890"
               aria-label="YouTube 代理端口"
               maxLength={200}
-              className="settings-input min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs outline-none"
+              className="h-8 min-w-0 flex-1 text-xs"
             />
             <Button size="sm" onClick={() => void saveProxy(false)} disabled={saving}>
               {saving ? "保存中" : "保存代理"}
@@ -2436,7 +2469,7 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
               <p className="text-xs leading-relaxed text-neutral-500">
                 备用方式：在已登录 YouTube 的浏览器标签页打开开发者工具 → Network，任选一个 music.youtube.com 请求，把完整 Cookie 头粘贴到这里。
               </p>
-              <textarea
+              <Textarea
                 value={cookie}
                 onChange={(event) => {
                   setCookie(event.target.value);
@@ -2446,7 +2479,7 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
                 aria-label="YouTube Cookie"
                 rows={3}
                 maxLength={20_000}
-                className="settings-input mt-2 block w-full resize-none rounded-lg px-3 py-2 text-xs outline-none"
+                className="mt-2 min-h-0 resize-none p-2.5 text-xs"
               />
               <div className="mt-2 flex justify-end gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setShowCookieInput(false)}>取消</Button>
@@ -2681,12 +2714,12 @@ function BackupRoamingCard({
               options={webdavInstances.map((inst) => ({ value: inst.id, label: inst.name }))}
               className="min-w-[150px]"
             />
-            <input
+            <Input
               value={remotePath}
               onChange={(event) => setRemotePath(event.target.value)}
               placeholder="/Aria/.aria-backup.json"
               aria-label="WebDAV 备份路径"
-              className="settings-input min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs outline-none"
+              className="h-8 min-w-0 flex-1 text-xs"
             />
             <Button size="sm" onClick={() => void handleWebdavPush()} disabled={busy}>
               <Cloud />

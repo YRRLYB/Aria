@@ -111,10 +111,22 @@ export function SuperMixLogo({ className }: { className?: string }) {
   );
 }
 
-export type SourceToggleOption = "local" | "netease" | "qq" | "bilibili" | "youtube" | "super-mix";
+export function AllSourcesLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <rect x="2" y="2" width="8.5" height="8.5" rx="2.6" fill="#E60026" />
+      <rect x="13.5" y="2" width="8.5" height="8.5" rx="2.6" fill="#0DAF52" />
+      <rect x="2" y="13.5" width="8.5" height="8.5" rx="2.6" fill="#00AEEC" />
+      <rect x="13.5" y="13.5" width="8.5" height="8.5" rx="2.6" fill="#6E5AD6" />
+    </svg>
+  );
+}
+
+export type SourceToggleOption = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube" | "super-mix";
 export type SourceLogoOption = Track["source"];
 
-const SOURCE_META: Record<SourceLogoOption | "super-mix", { label: string; shortLabel: string }> = {
+const SOURCE_META: Record<SourceLogoOption | "all" | "super-mix", { label: string; shortLabel: string }> = {
+  all: { label: "全部", shortLabel: "全部" },
   local: { label: "本地", shortLabel: "本地" },
   cloud: { label: "云盘", shortLabel: "云盘" },
   netease: { label: "网易云", shortLabel: "网易云" },
@@ -126,7 +138,8 @@ const SOURCE_META: Record<SourceLogoOption | "super-mix", { label: string; short
   "super-mix": { label: "Super混合", shortLabel: "Super" },
 };
 
-export function SourceLogo({ source, className }: { source: SourceLogoOption | "super-mix"; className?: string }) {
+export function SourceLogo({ source, className }: { source: SourceLogoOption | "all" | "super-mix"; className?: string }) {
+  if (source === "all") return <AllSourcesLogo className={className} />;
   if (source === "netease") return <NeteaseLogo className={className} />;
   if (source === "qq") return <QqLogo className={className} />;
   if (source === "bilibili") return <BilibiliLogo className={className} />;
@@ -163,20 +176,30 @@ export function SourceBadge({
   );
 }
 
-export function SourceToggle<T extends SourceToggleOption>({ value, onChange, options, ariaLabel }: {
+const lastIndicatorByGroup = new Map<string, { left: number; width: number }>();
+
+export function SourceToggle<T extends SourceToggleOption>({ value, onChange, options, counts, ariaLabel }: {
   value: T;
   onChange: (source: T) => void;
   options: T[];
+  counts?: Partial<Record<T, number>>;
   ariaLabel: string;
 }) {
   // 滑块式切换：深色滑块在 logo 选项之间平滑滑动（融合界面一次只显示一个源）。
   // 每个选项的文字宽度不同（"网易云" vs "QQ 音乐" vs "本地"），所以不能按
   // 1/n 估算滑块宽度：用真实按钮的 offsetLeft/offsetWidth 定位，滑块才不会被
-  // 拖出胶囊边界。窗口缩放、字体加载或选项变化时重新量一次。
+  // 拖出胶囊边界。为了避免切换标签时子组件卸载/重建导致滑块每次从最左侧
+  // （left = 0）抽搐飞过来，模块级缓存记住上一次的位置作为动画起点。
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef(new Map<SourceToggleOption, HTMLButtonElement>());
-  const [indicator, setIndicator] = useState({ left: 0, width: 0 });
   const optionsKey = options.join("|");
+  const countsKey = counts ? options.map((source) => `${source}:${counts[source] ?? ""}`).join("|") : "";
+  const groupKey = `${ariaLabel}::${optionsKey}`;
+  const initialPreviousRef = useRef(lastIndicatorByGroup.get(groupKey));
+  const [indicator, setIndicator] = useState<{ left: number; width: number }>(
+    () => initialPreviousRef.current ?? { left: 0, width: 0 },
+  );
+  const [animate, setAnimate] = useState(() => Boolean(initialPreviousRef.current));
   // Keep the selected value in a ref so switching sources only re-measures the
   // indicator instead of tearing down and re-creating the ResizeObserver.
   const valueRef = useRef(value);
@@ -186,14 +209,25 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
     const button = buttonRefs.current.get(valueRef.current);
     if (!button) return;
     const next = { left: button.offsetLeft, width: button.offsetWidth };
+    if (next.width > 0) lastIndicatorByGroup.set(groupKey, next);
     setIndicator((current) => (
       current.left === next.left && current.width === next.width ? current : next
     ));
-  }, []);
+  }, [groupKey]);
 
   useLayoutEffect(() => {
+    const previous = initialPreviousRef.current;
+    if (previous) {
+      initialPreviousRef.current = undefined;
+      const frame = window.requestAnimationFrame(() => syncIndicator());
+      return () => window.cancelAnimationFrame(frame);
+    }
     syncIndicator();
-  }, [syncIndicator, value, optionsKey]);
+    if (!animate) {
+      const frame = window.requestAnimationFrame(() => setAnimate(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [animate, syncIndicator, value, optionsKey, countsKey]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -213,7 +247,10 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-neutral-950 shadow-sm transition-[width,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className={cn(
+          "pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-neutral-950 shadow-sm",
+          animate ? "transition-[width,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : "transition-none",
+        )}
         style={{
           width: indicator.width,
           transform: `translateX(${indicator.left}px)`,
@@ -222,6 +259,7 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
       />
       {options.map((source) => {
         const active = value === source;
+        const count = counts?.[source];
         return (
           <button
             key={source}
@@ -239,7 +277,12 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
             onClick={() => onChange(source)}
           >
             <SourceLogo source={source} className="size-4 shrink-0" />
-            {SOURCE_META[source].label}
+            <span>{SOURCE_META[source].label}</span>
+            {count !== undefined && (
+              <span className={cn("text-xs tabular-nums", active ? "text-white/75" : "text-neutral-400")}>
+                {count}
+              </span>
+            )}
           </button>
         );
       })}

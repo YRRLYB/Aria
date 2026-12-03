@@ -1,29 +1,40 @@
 import { useMemo, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowUpDown,
   Cloud,
   Disc3,
   FileText,
-  Globe2,
-  HardDrive,
   LayoutGrid,
   ListMusic,
   Music4,
   Play,
   Search,
+  Shuffle,
   UserRound,
   UsersRound,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { SearchInput } from "@/components/ui/input";
 import { EmptyState, ArtistAvatar } from "@/components/music/shared";
-import { SourceLogo, type SourceToggleOption } from "./SourceLogos";
-import { artistSourceLabel, type ArtistSummary } from "@/lib/artists";
+import { SourceLogo, type SourceLogoOption, type SourceToggleOption } from "./SourceLogos";
+import { artistSourceLabel, type ArtistSourceChannel, type ArtistSummary } from "@/lib/artists";
 import type { ProviderAlbum, ProviderPlaylist, ProviderUser } from "@/lib/api";
 import { mergeTracks } from "@/lib/playerPresentation";
 import { cn } from "@/lib/utils";
 import type { Track } from "@/data/music";
+
+function artistChannelToLogoSource(channel: ArtistSourceChannel | "mixed"): SourceLogoOption | "super-mix" {
+  if (channel === "privateCloud") return "subsonic";
+  if (channel === "mixed") return "super-mix";
+  return channel;
+}
 import type { DiscoverySearchMode } from "@/hooks/useDiscovery";
 import {
   AlbumDiscoveryCard,
+  DiscoveryArtwork,
   DiscoveryError,
   DiscoveryLoadMore,
   DiscoveryTrackRow,
@@ -152,14 +163,6 @@ export function SearchSurface({
     () => tracks.filter((track) => track.source === "subsonic" || track.source === "webdav"),
     [tracks],
   );
-  const descriptions = {
-    tracks: "本地、网易云、QQ 音乐、B站、YouTube 与私有云一起搜，点来源图标切换查看。",
-    artists: "浏览歌手作品、专辑与简介。",
-    playlists: "浏览公开歌单并播放完整曲目。",
-    users: "搜索网易云用户，查看他们的公开歌单。",
-    albums: "按专辑名称搜索，浏览完整曲目。",
-    lyrics: "输入歌词片段，找回那首歌。",
-  };
   const count =
     mode === "tracks" || mode === "lyrics"
       ? filteredTracks.length
@@ -178,7 +181,6 @@ export function SearchSurface({
           <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl" title={query}>
             {query}
           </h1>
-          <p className="mt-1 text-xs text-neutral-500">{descriptions[mode]}</p>
         </div>
         <Search className="size-5 shrink-0 text-neutral-300" />
       </header>
@@ -390,6 +392,8 @@ export function SearchSurface({
 }
 
 type ArtistDetailProps = {
+  libraryOnly?: boolean;
+  onExploreOnline?: (artistName: string) => void;
   artistDetail?: DiscoveryArtistDetail | null;
   artistAlbums?: ProviderAlbum[];
   detailLoading?: boolean;
@@ -422,7 +426,55 @@ export function ArtistsSurface({
   onBack: () => void;
   onPickTrack: (id: string, queue?: Track[]) => void;
 } & ArtistDetailProps) {
-  if (selectedArtist)
+  const [artistQuery, setArtistQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | ArtistSourceChannel>("all");
+  const [sortBy, setSortBy] = useState<"tracks" | "name">("tracks");
+  const [showAllArtists, setShowAllArtists] = useState(false);
+
+  const artistChannels = (artist: ArtistSummary): ArtistSourceChannel[] => {
+    if (artist.sources?.length) return artist.sources;
+    if (artist.source === "mixed") return ["local", "netease"];
+    return [artist.source];
+  };
+
+  const sourceCounts = useMemo(() => {
+    const counts: Record<"all" | ArtistSourceChannel, number> = {
+      all: artists.length,
+      local: 0,
+      netease: 0,
+      qq: 0,
+      cloud: 0,
+      privateCloud: 0,
+      bilibili: 0,
+      youtube: 0,
+    };
+    for (const artist of artists) {
+      for (const ch of artistChannels(artist)) {
+        counts[ch] += 1;
+      }
+    }
+    return counts;
+  }, [artists]);
+
+  const filteredArtists = useMemo(() => {
+    const q = artistQuery.trim().toLowerCase();
+    const list = artists.filter((artist) => {
+      if (sourceFilter !== "all" && !artistChannels(artist).includes(sourceFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      return artist.name.toLowerCase().includes(q);
+    });
+    const sorted = [...list];
+    if (sortBy === "name") {
+      sorted.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+    } else {
+      sorted.sort((a, b) => (b.trackCount ?? 0) - (a.trackCount ?? 0) || a.name.localeCompare(b.name, "zh-CN"));
+    }
+    return sorted;
+  }, [artists, artistQuery, sourceFilter, sortBy]);
+
+  if (selectedArtist) {
     return (
       <ArtistDetailView
         key={selectedArtist.id}
@@ -438,33 +490,119 @@ export function ArtistsSurface({
         {...detailProps}
       />
     );
-  const featuredArtists = artists.slice(0, 80);
+  }
+
+  const visibleLimit = artistQuery.trim() || showAllArtists ? filteredArtists.length : 60;
+  const visibleArtists = filteredArtists.slice(0, visibleLimit);
+  const hasMoreArtists = filteredArtists.length > visibleArtists.length;
+
   return (
     <section className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
-      <header className="aria-page-header flex shrink-0 items-center justify-between pb-4">
+      <header className="aria-page-header flex shrink-0 flex-wrap items-end justify-between gap-4 pb-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">歌手</h1>
-          <p className="mt-1 text-xs text-neutral-500">
-            浏览本地、网易云与 QQ 音乐歌手，探索曲目、专辑和创作者资料。
+          <p className="mt-1 text-xs text-neutral-500 tabular-nums">
+            {artists.length} 位歌手
           </p>
         </div>
-        <UserRound className="size-6 text-neutral-400" />
-      </header>
-      <div className="no-scrollbar mt-5 grid min-h-0 flex-1 auto-rows-min gap-3 overflow-y-auto pr-1 xl:grid-cols-3 2xl:grid-cols-4">
-        {featuredArtists.map((artist) => (
-          <ArtistCard
-            key={artist.id}
-            artist={artist}
-            avatarUrl={
-              artist.avatarUrl ??
-              artistAvatarCache[artist.name.toLowerCase()] ??
-              null
-            }
-            onPick={onPickArtist}
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchInput
+            value={artistQuery}
+            onChange={setArtistQuery}
+            placeholder="筛选歌手…"
+            ariaLabel="筛选歌手"
+            clearAriaLabel="清空歌手筛选"
+            size="sm"
+            className="w-56"
           />
-        ))}
-        {!featuredArtists.length && (
-          <EmptyState text="导入音乐或登录在线音源后会生成歌手页。" />
+          <Button
+            variant="glass"
+            size="sm"
+            onClick={() => setSortBy((current) => (current === "tracks" ? "name" : "tracks"))}
+            title="切换排序方式"
+          >
+            <ArrowUpDown className="size-3.5" />
+            {sortBy === "tracks" ? "按曲目数" : "按名称"}
+          </Button>
+        </div>
+      </header>
+
+      <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="aria-segment inline-flex flex-wrap items-center gap-1 rounded-full p-1">
+          {(
+            [
+              ["all", "全部", sourceCounts.all, true],
+              ["local", "本地", sourceCounts.local, true],
+              ["netease", "网易云", sourceCounts.netease, true],
+              ["qq", "QQ 音乐", sourceCounts.qq, true],
+              ["cloud", "云盘", sourceCounts.cloud, false],
+              ["privateCloud", "私有云", sourceCounts.privateCloud, false],
+              ["bilibili", "B站", sourceCounts.bilibili, false],
+              ["youtube", "YouTube", sourceCounts.youtube, false],
+            ] as const
+          )
+            .filter(([id, _label, count, alwaysShow]) => alwaysShow || count > 0 || sourceFilter === id)
+            .map(([id, label, count]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSourceFilter(id)}
+                className={cn(
+                  "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium tabular-nums",
+                  sourceFilter === id && "is-active",
+                )}
+              >
+                <SourceLogo
+                  source={id === "all" ? "all" : artistChannelToLogoSource(id)}
+                  className="size-3.5 shrink-0"
+                />
+                <span>{label}</span>
+                <span className="opacity-65">{count}</span>
+              </button>
+            ))}
+        </div>
+        {artistQuery.trim() && (
+          <span className="text-xs text-neutral-400 tabular-nums">
+            匹配 {filteredArtists.length} 位歌手
+          </span>
+        )}
+      </div>
+
+      <div className="no-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
+        {visibleArtists.length > 0 ? (
+          <>
+            <div className="grid auto-rows-min grid-cols-2 gap-5 pt-1 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+              {visibleArtists.map((artist) => (
+                <ArtistCard
+                  key={artist.id}
+                  artist={artist}
+                  avatarUrl={
+                    artist.avatarUrl ??
+                    artistAvatarCache[artist.name.toLowerCase()] ??
+                    null
+                  }
+                  onPick={onPickArtist}
+                />
+              ))}
+            </div>
+            {hasMoreArtists && (
+              <div className="flex justify-center pt-5">
+                <Button variant="glass" size="sm" onClick={() => setShowAllArtists(true)}>
+                  显示全部（{filteredArtists.length} 位歌手）
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <EmptyState
+            text={
+              artists.length === 0
+                ? "导入音乐或登录在线音源后会生成歌手页。"
+                : sourceFilter !== "all" && !artistQuery.trim()
+                  ? "该渠道暂无已收录歌手，扫描本地音乐、同步歌单或播放曲目后会自动归类。"
+                  : "没有找到匹配的歌手，试试调整搜索词或音源筛选。"
+            }
+          />
         )}
       </div>
     </section>
@@ -477,6 +615,8 @@ function ArtistDetailView({
   tracks,
   onBack,
   onPickTrack,
+  libraryOnly = false,
+  onExploreOnline,
   artistDetail = null,
   artistAlbums = [],
   detailLoading = false,
@@ -498,19 +638,45 @@ function ArtistDetailView({
 } & ArtistDetailProps) {
   const [tab, setTab] = useState<"tracks" | "albums" | "about">("tracks");
   const [sourceFilter, setSourceFilter] = useState<
-    "all" | "netease" | "qq" | "local"
+    "all" | "netease" | "qq" | "local" | "cloud" | "privateCloud" | "bilibili" | "youtube"
   >("all");
+  const [trackQuery, setTrackQuery] = useState("");
+
+  const filteredByQuery = useMemo(() => {
+    const q = trackQuery.trim().toLowerCase();
+    if (!q) return tracks;
+    return tracks.filter((track) =>
+      `${track.title} ${track.album}`.toLowerCase().includes(q),
+    );
+  }, [tracks, trackQuery]);
+
   const localTracks = useMemo(
-    () => tracks.filter((track) => track.source === "local"),
-    [tracks],
+    () => filteredByQuery.filter((track) => track.source === "local"),
+    [filteredByQuery],
   );
   const neteaseTracks = useMemo(
-    () => tracks.filter((track) => track.source === "netease"),
-    [tracks],
+    () => filteredByQuery.filter((track) => track.source === "netease"),
+    [filteredByQuery],
   );
   const qqTracks = useMemo(
-    () => tracks.filter((track) => track.source === "qq"),
-    [tracks],
+    () => filteredByQuery.filter((track) => track.source === "qq"),
+    [filteredByQuery],
+  );
+  const cloudTracks = useMemo(
+    () => filteredByQuery.filter((track) => track.source === "cloud"),
+    [filteredByQuery],
+  );
+  const privateCloudTracks = useMemo(
+    () => filteredByQuery.filter((track) => track.source === "subsonic" || track.source === "webdav"),
+    [filteredByQuery],
+  );
+  const bilibiliTracks = useMemo(
+    () => filteredByQuery.filter((track) => track.source === "bilibili"),
+    [filteredByQuery],
+  );
+  const youtubeTracks = useMemo(
+    () => filteredByQuery.filter((track) => track.source === "youtube"),
+    [filteredByQuery],
   );
   const playAllQueue =
     sourceFilter === "local"
@@ -519,74 +685,157 @@ function ArtistDetailView({
         ? neteaseTracks
         : sourceFilter === "qq"
           ? qqTracks
-          : tracks;
+          : sourceFilter === "cloud"
+            ? cloudTracks
+            : sourceFilter === "privateCloud"
+              ? privateCloudTracks
+              : sourceFilter === "bilibili"
+                ? bilibiliTracks
+                : sourceFilter === "youtube"
+                  ? youtubeTracks
+                  : filteredByQuery;
+
   const sections = artistDetail?.sections ?? [];
   const description = artistDetail?.description ?? "";
+  const resolvedAvatar = avatarUrl || artistDetail?.artist.avatarUrl || null;
+  const heroFallback =
+    artist.fallbackCoverUrl ??
+    tracks.find((track) => Boolean(track.coverUrl))?.coverUrl ??
+    null;
+  const displayTrackCount = libraryOnly
+    ? tracks.length
+    : artistDetail?.artist.trackCount || tracks.length || artist.trackCount || 0;
+  const displayAlbumCount = libraryOnly
+    ? new Set(tracks.map((track) => track.album).filter(Boolean)).size
+    : artistDetail?.artist.albumCount ?? artist.albumCount ?? artistAlbums.length ?? 0;
+
+  function handleShufflePlay() {
+    if (!playAllQueue.length) return;
+    const shuffled = [...playAllQueue];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+    }
+    if (shuffled[0]) onPickTrack(shuffled[0].id, shuffled);
+  }
+
   return (
     <section className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
-      <button
-        type="button"
-        onClick={onBack}
-        className="aria-chip w-fit shrink-0 rounded-full px-4 py-1.5 text-xs font-medium"
-      >
-        返回歌手列表
-      </button>
-      <header className="my-4 flex shrink-0 items-center gap-5">
-        <ArtistAvatar
-          name={artist.name}
-          avatarUrl={avatarUrl || artistDetail?.artist.avatarUrl || null}
-          fallbackUrl={
-            artist.fallbackCoverUrl ??
-            tracks.find((track) => Boolean(track.coverUrl))?.coverUrl ??
-            null
-          }
-          className="size-20 rounded-2xl"
-        />
-        <div className="min-w-0">
-          <h1
-            className="truncate text-2xl font-semibold sm:text-3xl"
-            title={artist.name}
+      <div className="flex shrink-0 items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          <ArrowLeft />
+          返回歌手列表
+        </Button>
+        {libraryOnly && onExploreOnline && (
+          <Button
+            variant="glass"
+            size="sm"
+            onClick={() => onExploreOnline(artist.name)}
+            title="前往搜索页查看该歌手全部在线专辑与曲目"
           >
-            {artist.name}
-          </h1>
-          <p className="mt-1.5 text-xs text-neutral-500">
-            {artistSourceLabel(artist.source)} ·{" "}
-            {artistDetail?.artist.trackCount ||
-              tracks.length ||
-              artist.trackCount ||
-              0}{" "}
-            首曲目 · {artistDetail?.artist.albumCount ?? artist.albumCount ?? 0}{" "}
-            张专辑
-          </p>
+            <Search className="size-3.5" />
+            搜索全网作品
+          </Button>
+        )}
+      </div>
+
+      <header className="relative mt-2 flex shrink-0 flex-wrap items-end justify-between gap-5 overflow-hidden rounded-3xl px-2 py-5 sm:px-4">
+        {(resolvedAvatar || heroFallback) && (
+          <img
+            src={resolvedAvatar ?? heroFallback ?? ""}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-[0.14] blur-3xl dark:opacity-[0.22]"
+            style={{
+              WebkitMaskImage: "linear-gradient(to bottom, #000 35%, transparent 100%)",
+              maskImage: "linear-gradient(to bottom, #000 35%, transparent 100%)",
+            }}
+          />
+        )}
+        <div className="relative z-10 flex min-w-0 flex-1 items-center gap-5">
+          <ArtistAvatar
+            name={artist.name}
+            avatarUrl={resolvedAvatar}
+            fallbackUrl={heroFallback}
+            className="canvas-art-card-cover size-28 shrink-0 rounded-full ring-1 ring-black/5 sm:size-32 dark:ring-white/10"
+          />
+          <div className="min-w-0">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
+              {libraryOnly ? `${artistSourceLabel(artist.source)} · 我的曲库` : artistSourceLabel(artist.source)}
+            </span>
+            <h1
+              className="mt-1.5 truncate text-3xl font-bold tracking-[-0.03em] leading-[1.12] sm:text-4xl"
+              title={artist.name}
+            >
+              {artist.name}
+            </h1>
+            <p className="mt-2 text-xs text-neutral-500 tabular-nums">
+              {libraryOnly
+                ? `曲库收录 ${displayTrackCount} 首曲目 · ${displayAlbumCount} 张专辑`
+                : `${displayTrackCount} 首曲目 · ${displayAlbumCount} 张专辑`}
+            </p>
+          </div>
+        </div>
+
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            disabled={!playAllQueue.length}
+            onClick={() =>
+              playAllQueue[0] && onPickTrack(playAllQueue[0].id, playAllQueue)
+            }
+          >
+            <Play className="size-3.5 fill-current" />
+            播放全部
+          </Button>
+          <Button
+            size="sm"
+            variant="glass"
+            disabled={playAllQueue.length < 2}
+            onClick={handleShufflePlay}
+          >
+            <Shuffle className="size-3.5" />
+            随机播放
+          </Button>
         </div>
       </header>
-      <div
-        role="tablist"
-        aria-label="歌手内容"
-        className="aria-page-header flex shrink-0 gap-2 pb-3"
-      >
-        {(
-          [
-            ["tracks", "曲目"],
-            ["albums", "专辑"],
-            ["about", "简介"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            role="tab"
-            aria-selected={tab === value}
-            onClick={() => setTab(value)}
-            className={cn(
-              "aria-chip rounded-full px-4 py-1.5 text-xs font-medium",
-              tab === value && "is-active",
-            )}
-          >
-            {label}
-          </button>
-        ))}
+
+      <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-transparent pb-2">
+        <div role="tablist" aria-label="歌手内容" className="aria-segment inline-flex items-center gap-1 rounded-full p-1">
+          {(
+            libraryOnly
+              ? ([["tracks", "已收录曲目"], ["about", "简介"]] as const)
+              : ([["tracks", "曲目"], ["albums", "专辑"], ["about", "简介"]] as const)
+          ).map(([value, label]) => (
+            <button
+              type="button"
+              key={value}
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => setTab(value)}
+              className={cn(
+                "aria-segment-item rounded-full px-4 py-1 text-xs font-medium",
+                tab === value && "is-active",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "tracks" && (
+          <SearchInput
+            value={trackQuery}
+            onChange={setTrackQuery}
+            placeholder="筛选该歌手曲目…"
+            ariaLabel="筛选该歌手曲目"
+            clearAriaLabel="清空曲目筛选"
+            size="sm"
+            className="w-56"
+          />
+        )}
       </div>
+
       <div
         role="tabpanel"
         className="no-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto pr-1"
@@ -594,70 +843,128 @@ function ArtistDetailView({
         {tab === "tracks" && (
           <>
             <DiscoveryError error={tracksError} onRetry={onRetryTracks} />
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div className="aria-segment flex gap-1 rounded-full p-1">
-                {(
-                  [
-                    ["all", "全部", tracks.length],
-                    ["netease", "网易云", neteaseTracks.length],
-                    ["qq", "QQ 音乐", qqTracks.length],
-                    ["local", "本地", localTracks.length],
-                  ] as const
-                ).map(([value, label, count]) => (
-                  <button
-                    type="button"
-                    key={value}
-                    onClick={() => setSourceFilter(value)}
-                    className={cn(
-                      "aria-segment-item rounded-full px-3 py-1 text-xs font-medium",
-                      sourceFilter === value && "is-active",
-                    )}
-                  >
-                    {label} {count}
-                  </button>
-                ))}
+            {(neteaseTracks.length > 0 || qqTracks.length > 0 || localTracks.length > 0 || cloudTracks.length > 0 || privateCloudTracks.length > 0 || bilibiliTracks.length > 0 || youtubeTracks.length > 0) && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="aria-segment inline-flex flex-wrap gap-1 rounded-full p-1">
+                  {(
+                    [
+                      ["all", "全部", filteredByQuery.length],
+                      ["local", "本地", localTracks.length],
+                      ["netease", "网易云", neteaseTracks.length],
+                      ["qq", "QQ 音乐", qqTracks.length],
+                      ["cloud", "云盘", cloudTracks.length],
+                      ["privateCloud", "私有云", privateCloudTracks.length],
+                      ["bilibili", "B站", bilibiliTracks.length],
+                      ["youtube", "YouTube", youtubeTracks.length],
+                    ] as const
+                  )
+                    .filter(([value, _label, count]) => value === "all" || count > 0)
+                    .map(([value, label, count]) => (
+                      <button
+                        type="button"
+                        key={value}
+                        onClick={() => setSourceFilter(value)}
+                        className={cn(
+                          "aria-segment-item inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium tabular-nums",
+                          sourceFilter === value && "is-active",
+                        )}
+                      >
+                        <SourceLogo
+                          source={value === "all" ? "all" : value === "privateCloud" ? "subsonic" : value}
+                          className="size-3.5 shrink-0"
+                        />
+                        <span>{label}</span>
+                        <span className="opacity-65">{count}</span>
+                      </button>
+                    ))}
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={!playAllQueue.length}
-                className="flex items-center gap-2 rounded-full bg-neutral-950 px-4 py-2 text-xs text-white disabled:opacity-40"
-                onClick={() =>
-                  playAllQueue[0] &&
-                  onPickTrack(playAllQueue[0].id, playAllQueue)
-                }
-              >
-                <Play className="size-3.5 fill-current" />
-                播放全部
-              </button>
-            </div>
-            {sourceFilter !== "local" && sourceFilter !== "qq" && (
-              <ArtistTrackGroup
-                title="网易云流媒体"
-                icon={<Globe2 className="size-4" />}
-                tracks={neteaseTracks}
-                onPickTrack={onPickTrack}
-                onPlayNext={onPlayNext}
-                loading={tracksLoading}
-              />
             )}
-            {sourceFilter !== "local" && sourceFilter !== "netease" && (
-              <ArtistTrackGroup
-                title="QQ 音乐"
-                icon={<Music4 className="size-4" />}
-                tracks={qqTracks}
-                onPickTrack={onPickTrack}
-                onPlayNext={onPlayNext}
-                loading={tracksLoading}
-              />
+
+            {!libraryOnly && tracksLoading && filteredByQuery.length === 0 && (
+              <p className="aria-flat-well rounded-xl px-4 py-4 text-xs text-neutral-400">
+                正在加载歌手曲目…
+              </p>
             )}
-            {sourceFilter !== "netease" && sourceFilter !== "qq" && (
+
+            {(sourceFilter === "all" || sourceFilter === "local") && localTracks.length > 0 && (
               <ArtistTrackGroup
                 title="本地文件"
-                icon={<HardDrive className="size-4" />}
+                icon={<SourceLogo source="local" className="size-4" />}
                 tracks={localTracks}
                 onPickTrack={onPickTrack}
                 onPlayNext={onPlayNext}
                 loading={false}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "cloud") && cloudTracks.length > 0 && (
+              <ArtistTrackGroup
+                title="云盘"
+                icon={<SourceLogo source="cloud" className="size-4" />}
+                tracks={cloudTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={false}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "privateCloud") && privateCloudTracks.length > 0 && (
+              <ArtistTrackGroup
+                title="私有云"
+                icon={<SourceLogo source="subsonic" className="size-4" />}
+                tracks={privateCloudTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={false}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "netease") && neteaseTracks.length > 0 && (
+              <ArtistTrackGroup
+                title={libraryOnly ? "网易云收录" : "网易云流媒体"}
+                icon={<SourceLogo source="netease" className="size-4" />}
+                tracks={neteaseTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={!libraryOnly && tracksLoading}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "qq") && qqTracks.length > 0 && (
+              <ArtistTrackGroup
+                title="QQ 音乐"
+                icon={<SourceLogo source="qq" className="size-4" />}
+                tracks={qqTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={!libraryOnly && tracksLoading}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "bilibili") && bilibiliTracks.length > 0 && (
+              <ArtistTrackGroup
+                title="B站"
+                icon={<SourceLogo source="bilibili" className="size-4" />}
+                tracks={bilibiliTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={!libraryOnly && tracksLoading}
+              />
+            )}
+            {(sourceFilter === "all" || sourceFilter === "youtube") && youtubeTracks.length > 0 && (
+              <ArtistTrackGroup
+                title="YouTube"
+                icon={<SourceLogo source="youtube" className="size-4" />}
+                tracks={youtubeTracks}
+                onPickTrack={onPickTrack}
+                onPlayNext={onPlayNext}
+                loading={!libraryOnly && tracksLoading}
+              />
+            )}
+
+            {filteredByQuery.length === 0 && !tracksLoading && !tracksError && (
+              <EmptyState
+                text={
+                  trackQuery.trim()
+                    ? "没有找到匹配该关键字的曲目。"
+                    : "暂未获取到该歌手的可播放曲目。"
+                }
               />
             )}
           </>
@@ -665,13 +972,30 @@ function ArtistDetailView({
         {tab === "albums" && (
           <>
             <DiscoveryError error={detailError} onRetry={onRetryDetail} />
-            <div className="grid gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {artistAlbums.map((album) => (
-                <AlbumDiscoveryCard
+                <button
                   key={album.id}
-                  album={album}
-                  onPick={(selected) => onPickAlbum?.(selected)}
-                />
+                  type="button"
+                  onClick={() => onPickAlbum?.(album)}
+                  className="aria-flat-tile group flex flex-col rounded-2xl p-3 text-left"
+                >
+                  <div className="relative aspect-square w-full overflow-hidden rounded-xl">
+                    <DiscoveryArtwork
+                      src={album.coverUrl}
+                      name={album.name}
+                      className="size-full rounded-xl"
+                      cacheSize={240}
+                    />
+                  </div>
+                  <span className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug group-hover:text-[var(--accent)]">
+                    {album.name}
+                  </span>
+                  <span className="mt-1 block truncate text-xs text-neutral-400 tabular-nums">
+                    {album.publishTime ? new Date(album.publishTime).getFullYear() : "专辑"}
+                    {album.trackCount != null ? ` · ${album.trackCount} 首` : ""}
+                  </span>
+                </button>
               ))}
             </div>
             {!artistAlbums.length && !detailError && (
@@ -693,20 +1017,23 @@ function ArtistDetailView({
           </>
         )}
         {tab === "about" && (
-          <>
+          <div className="max-w-3xl space-y-6 pb-4">
             <DiscoveryError error={detailError} onRetry={onRetryDetail} />
             {description && (
-              <p className="max-w-4xl whitespace-pre-line text-sm leading-8 text-neutral-600">
-                {description}
-              </p>
+              <section className="aria-flat-well rounded-2xl p-5">
+                <h2 className="text-sm font-semibold text-neutral-500">歌手简介</h2>
+                <p className="mt-2.5 whitespace-pre-line text-sm leading-7 text-neutral-700 dark:text-neutral-200">
+                  {description}
+                </p>
+              </section>
             )}
             {sections.map((section, index) => (
               <section
                 key={`${section.title}-${index}`}
-                className="mt-6 max-w-4xl"
+                className="aria-flat-well rounded-2xl p-5"
               >
-                <h2 className="text-lg font-semibold">{section.title}</h2>
-                <p className="mt-3 whitespace-pre-line text-sm leading-8 text-neutral-600">
+                <h2 className="text-base font-semibold">{section.title}</h2>
+                <p className="mt-2.5 whitespace-pre-line text-sm leading-7 text-neutral-600 dark:text-neutral-300">
                   {section.text}
                 </p>
               </section>
@@ -716,7 +1043,7 @@ function ArtistDetailView({
                 text={detailLoading ? "正在加载歌手资料。" : "暂无歌手简介。"}
               />
             )}
-          </>
+          </div>
         )}
       </div>
     </section>
@@ -739,18 +1066,17 @@ function ArtistTrackGroup({
   loading: boolean;
 }) {
   return (
-    <section className="mb-5">
-      <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-neutral-600">
+    <section className="mb-6">
+      <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
         {icon}
-        {title}
-        <span className="text-xs font-normal text-neutral-400">
-          {tracks.length} 首
-        </span>
+        <span>{title}</span>
+        <span className="font-normal text-neutral-400 tabular-nums">· {tracks.length} 首</span>
       </div>
-      <div className="grid gap-2">
-        {tracks.map((track) => (
+      <div className="grid gap-1.5">
+        {tracks.map((track, index) => (
           <DiscoveryTrackRow
             key={track.id}
+            index={index}
             track={track}
             queue={tracks}
             onPickTrack={onPickTrack}
@@ -758,9 +1084,9 @@ function ArtistTrackGroup({
           />
         ))}
       </div>
-      {!tracks.length && (
+      {!tracks.length && loading && (
         <p className="aria-flat-well rounded-xl px-4 py-4 text-xs text-neutral-400">
-          {loading ? "正在加载歌曲…" : "暂无此来源的歌曲"}
+          正在加载歌曲…
         </p>
       )}
     </section>
@@ -776,10 +1102,11 @@ function ArtistCard({
   avatarUrl: string | null;
   onPick: (artist: ArtistSummary) => void;
 }) {
+  const logos = (artist.sources?.length ? artist.sources : [artist.source]).slice(0, 3);
   return (
     <button
       type="button"
-      className="aria-flat-tile group flex min-w-0 items-center gap-3 rounded-2xl p-3 text-left"
+      className="canvas-art-card group flex min-w-0 flex-col items-center p-2 text-center"
       onClick={() =>
         onPick({ ...artist, avatarUrl: artist.avatarUrl ?? avatarUrl })
       }
@@ -788,17 +1115,23 @@ function ArtistCard({
         name={artist.name}
         avatarUrl={avatarUrl}
         fallbackUrl={artist.fallbackCoverUrl ?? null}
-        className="size-16 rounded-xl"
+        className="canvas-art-card-cover size-24 rounded-full ring-1 ring-black/5 sm:size-28 dark:ring-white/10"
       />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold group-hover:text-violet-700">
-          {artist.name}
+      <span className="mt-3 block w-full truncate text-sm font-semibold group-hover:text-[var(--accent)]">
+        {artist.name}
+      </span>
+      <span className="mt-1 inline-flex w-full items-center justify-center gap-1.5 truncate text-xs text-neutral-500 tabular-nums">
+        <span className="inline-flex shrink-0 items-center gap-0.5">
+          {logos.map((ch) => (
+            <SourceLogo
+              key={ch}
+              source={artistChannelToLogoSource(ch)}
+              className="size-3.5 shrink-0"
+            />
+          ))}
         </span>
-        <span className="mt-1 block truncate text-xs text-neutral-500">
+        <span className="truncate">
           {artistSourceLabel(artist.source)} · {artist.trackCount || 0} 首
-        </span>
-        <span className="mt-1 block truncate text-xs text-neutral-400">
-          {artist.albumCount ?? 0} 张专辑
         </span>
       </span>
     </button>

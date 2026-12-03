@@ -78,8 +78,8 @@ export const qqSource: MusicSource = {
     return getQqAlbum(albumId);
   },
 
-  async getDailyRecommendTracks() {
-    return getQqDailyRecommendTracks();
+  async getDailyRecommendTracks(_signal, options) {
+    return getQqDailyRecommendTracks(options);
   },
 
   async getRoamTracks(limit, excludeIds) {

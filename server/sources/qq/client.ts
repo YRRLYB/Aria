@@ -1525,9 +1525,11 @@ async function resolveAlbumSongs(albumMid: string, signal?: AbortSignal): Promis
   return songs;
 }
 
-async function fetchToplistTracks(): Promise<ProviderTrack[]> {
-  const cached = recommendCache.get("toplist");
-  if (cached && cached.expiresAt > Date.now()) return cached.tracks;
+async function fetchToplistTracks(options: { refresh?: boolean } = {}): Promise<ProviderTrack[]> {
+  if (!options.refresh) {
+    const cached = recommendCache.get("toplist");
+    if (cached && cached.expiresAt > Date.now()) return cached.tracks;
+  }
   const data = await musicu<{ group?: Array<{ toplist?: Array<{ topId?: number; title?: string; song?: QqToplistSongRef[] }> }> }>(
     "toplist",
     "music.musicToplist.Toplist",
@@ -1668,9 +1670,14 @@ function findDailyDissId(value: unknown, seen = new Set<object>()): string | nul
  * QQ 版“每日推荐”：优先账号的 RecommendFeed（subtype 510 动态歌单），
  * 未登录/接口降级时回落到官方榜单聚合，保证页面永远有内容。
  */
-export async function getQqDailyRecommendTracks(): Promise<ProviderTrack[]> {
-  const cached = recommendCache.get("daily");
-  if (cached && cached.expiresAt > Date.now()) return cached.tracks;
+export async function getQqDailyRecommendTracks(options: { refresh?: boolean } = {}): Promise<ProviderTrack[]> {
+  if (options.refresh) {
+    recommendCache.delete("daily");
+    recommendCache.delete("toplist");
+  } else {
+    const cached = recommendCache.get("daily");
+    if (cached && cached.expiresAt > Date.now()) return cached.tracks;
+  }
   try {
     const cookie = (await optionalQqCookie())?.cookie;
     const feed = await musicu<Record<string, unknown>>(
@@ -1691,7 +1698,7 @@ export async function getQqDailyRecommendTracks(): Promise<ProviderTrack[]> {
   } catch {
     // 未登录账号会拿不到 subtype 510；继续用榜单兜底。
   }
-  return fetchToplistTracks();
+  return fetchToplistTracks(options);
 }
 
 /** QQ 版“私人漫游”：真实雷达优先，失败时榜单池随机 + 排除最近播放。 */

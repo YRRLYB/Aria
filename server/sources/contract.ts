@@ -292,7 +292,7 @@ export type MusicSource = {
   /** 专辑详情 + 曲目。 */
   getAlbum?(albumId: string): Promise<{ album: ProviderAlbum; tracks: ProviderTrack[] }>;
   /** 每日推荐(源内聚实现;网易云走旧路由,这里服务于新源)。 */
-  getDailyRecommendTracks?(signal?: AbortSignal): Promise<ProviderTrack[]>;
+  getDailyRecommendTracks?(signal?: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderTrack[]>;
   /** 私人漫游:随机发现,excludeIds 为最近播放的 TrackKey。 */
   getRoamTracks?(limit: number, excludeIds: string[], signal?: AbortSignal): Promise<ProviderTrack[]>;
   /** 探索发现聚合（精选推荐、流行榜单、歌单与流派）。 */

@@ -351,9 +351,10 @@ export class NeteaseClient {
     return { ok: true as const };
   }
 
-  async getDailyRecommendations(): Promise<ProviderDailyBundle> {
+  async getDailyRecommendations(options: { refresh?: boolean } = {}): Promise<ProviderDailyBundle> {
     const { cookie, userId } = await this.requireSession();
-    const bundle = await rememberPersistent(`netease:daily:v2:${userId}`, shortTtl, async () => {
+    const cacheKey = `netease:daily:v2:${userId}`;
+    const loadDaily = async (): Promise<ProviderDailyBundle> => {
       const response = await neteaseApi.recommend_songs({ cookie });
       const data = response.body?.data as { dailySongs?: NeteaseSong[] } | undefined;
       return {
@@ -361,7 +362,13 @@ export class NeteaseClient {
         tracks: (data?.dailySongs ?? []).map((song) => normalizeSong(song)),
         reason: "netease-daily-recommendations",
       };
-    });
+    };
+    const bundle = options.refresh
+      ? await loadDaily().then(async (fresh) => {
+          await setPersistent(cacheKey, shortTtl, fresh);
+          return fresh;
+        })
+      : await rememberPersistent(cacheKey, shortTtl, loadDaily);
     return { ...bundle, tracks: await this.attachCachedMetadata(bundle.tracks) };
   }
 
@@ -698,6 +705,17 @@ export class NeteaseClient {
       const album = body.album as NeteaseAlbum | undefined;
       if (!album?.id) throw new HttpError(404, "该专辑暂不可访问", "NETEASE_ALBUM_UNAVAILABLE");
       return { album: normalizeAlbum(album), tracks: ((body.songs as NeteaseSong[] | undefined) ?? []).map((song) => normalizeSong(song)) };
+    });
+  }
+
+  async getTopArtists(limit = 60): Promise<ProviderArtist[]> {
+    const safeLimit = Math.max(12, Math.min(100, Math.floor(limit)));
+    return rememberPersistent(`netease:top-artists:v1:${safeLimit}`, shortTtl, async () => {
+      const body = await callNetease("top_artists", { limit: safeLimit, offset: 0 });
+      const rawArtists = (body.artists as NeteaseArtist[] | undefined) ?? [];
+      return rawArtists
+        .filter((artist) => artist?.id != null && typeof artist.name === "string" && artist.name.trim())
+        .map(normalizeArtist);
     });
   }
 

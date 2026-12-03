@@ -10,6 +10,7 @@ export type PlayHistoryEntry = {
 };
 
 const playHistoryCacheKey = "aria-play-history";
+export const MAX_PLAY_HISTORY = 2000;
 
 export function createPlayerCacheSnapshot(track: Track): Track {
   const snapshot = { ...track };
@@ -19,6 +20,12 @@ export function createPlayerCacheSnapshot(track: Track): Track {
     snapshot.coverUrl = undefined;
   }
   return snapshot;
+}
+
+function compactHistoryTrack(track: Track): Track {
+  const snapshot = createPlayerCacheSnapshot(track);
+  // Lyrics are cached separately per track; omit from history list persistence so 2,000+ entries fit comfortably in localStorage.
+  return snapshot.lyrics?.length ? { ...snapshot, lyrics: [] } : snapshot;
 }
 
 function hydrateHistoryTrack(track: Track): Track {
@@ -53,7 +60,7 @@ export function readPlayHistory(): PlayHistoryEntry[] {
         playedAt: entry.playedAt,
         count: typeof entry.count === "number" && entry.count > 0 ? Math.round(entry.count) : 1,
       }))
-      .slice(0, 80);
+      .slice(0, MAX_PLAY_HISTORY);
   } catch {
     return [];
   }
@@ -61,9 +68,9 @@ export function readPlayHistory(): PlayHistoryEntry[] {
 
 export function writePlayHistory(history: PlayHistoryEntry[]) {
   try {
-    const compactHistory = history.slice(0, 80).map((entry) => ({
+    const compactHistory = history.slice(0, MAX_PLAY_HISTORY).map((entry) => ({
       ...entry,
-      track: createPlayerCacheSnapshot(entry.track),
+      track: compactHistoryTrack(entry.track),
     }));
     window.localStorage.setItem(playHistoryCacheKey, JSON.stringify(compactHistory));
   } catch {

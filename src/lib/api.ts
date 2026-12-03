@@ -2,6 +2,15 @@ import type { LyricCandidate, LyricLine } from "@/data/music";
 import type { KeyboardShortcuts } from "./keyboardShortcuts";
 import type { LocalMetadataApplyOptions, LocalMetadataOverride, LocalMetadataPreview } from "./localMetadata";
 
+export type DesktopLyricsStyle = "glass" | "floating" | "paper" | "vinyl" | "minimal";
+
+export type DesktopLyricsStateSnapshot = {
+  open: boolean;
+  locked: boolean;
+  style?: DesktopLyricsStyle;
+  alwaysOnTop?: boolean;
+};
+
 declare global {
   interface Window {
     ariaDesktop?: {
@@ -108,10 +117,11 @@ declare global {
       getWindowMaterial?: () => Promise<"default" | "translucent">;
       setWindowMaterial?: (mode: "default" | "translucent") => Promise<"default" | "translucent">;
       desktopLyrics?: {
-        getState: () => Promise<{ open: boolean; locked: boolean; style?: "glass" | "floating"; alwaysOnTop?: boolean }>;
-        toggle: () => Promise<{ open: boolean; locked: boolean; style?: "glass" | "floating"; alwaysOnTop?: boolean }>;
-        close: () => Promise<{ open: boolean; locked: boolean; style?: "glass" | "floating"; alwaysOnTop?: boolean }>;
-        setLocked: (locked?: boolean) => Promise<{ open: boolean; locked: boolean; style?: "glass" | "floating"; alwaysOnTop?: boolean }>;
+        getState: () => Promise<DesktopLyricsStateSnapshot>;
+        toggle: () => Promise<DesktopLyricsStateSnapshot>;
+        close: () => Promise<DesktopLyricsStateSnapshot>;
+        setLocked: (locked?: boolean) => Promise<DesktopLyricsStateSnapshot>;
+        setStyle?: (style: DesktopLyricsStyle) => Promise<DesktopLyricsStateSnapshot>;
         update: (payload: {
           title: string;
           artist: string;
@@ -123,7 +133,7 @@ declare global {
           secondary?: string;
           theme?: "light" | "dark";
         }) => Promise<boolean>;
-        onStateChange: (callback: (state: { open: boolean; locked: boolean; style?: "glass" | "floating"; alwaysOnTop?: boolean }) => void) => () => void;
+        onStateChange: (callback: (state: DesktopLyricsStateSnapshot) => void) => () => void;
       };
       qqLoginWindow?: () => Promise<{ ok: boolean; cookie?: string; message?: string }>;
       /** 应用内 YouTube 登录窗口；代理字符串（http://host:port）随窗口会话生效。 */
@@ -327,6 +337,8 @@ export type ProviderTrack = {
   videoQuality?: string | null;
   /** QQ 音乐等源的会员专属标记：true 表示无 VIP 账号大概率拿不到播放地址。 */
   vip?: boolean;
+  /** 私有云实例 ID（用于多 WebDAV / OpenSubsonic 实例精确筛选）。 */
+  privateCloudInstanceId?: string;
 };
 
 export type ProviderStyle = {
@@ -589,15 +601,17 @@ export type AriaRoomPlaybackState = {
   positionSec: number;
   updatedAtMs: number;
   serverSeq: number;
+  playbackRate?: number;
 };
 
 export type AriaRoomSyncEvent = {
   seq: number;
-  kind: "play_at" | "pause" | "seek" | "track_change";
+  kind: "play_at" | "pause" | "seek" | "track_change" | "speed_change";
   nonce: string | null;
   positionSec: number;
   startAtHostMs: number;
   serverTimeMs: number;
+  playbackRate?: number;
 };
 
 export type CloudflareIpProbeResult = {
@@ -1050,8 +1064,9 @@ export const api = {
       method: "POST", body: JSON.stringify({ subscribed }),
     });
   },
-  getProviderDaily(providerId = "netease") {
-    return request<ProviderDailyBundle>(`/api/providers/${providerId}/daily`);
+  getProviderDaily(providerId = "netease", options: { refresh?: boolean } = {}) {
+    const suffix = options.refresh ? "?refresh=1" : "";
+    return request<ProviderDailyBundle>(`/api/providers/${providerId}/daily${suffix}`);
   },
   getProviderRoam(providerId = "netease", limit = 18, options: { refresh?: boolean; excludeIds?: string[] } = {}) {
     const params = new URLSearchParams({ limit: String(limit) });
@@ -1104,6 +1119,10 @@ export const api = {
   },
   getNeteaseAlbum(albumId: string) {
     return request<{ album: ProviderAlbum; tracks: ProviderTrack[] }>(`/api/providers/netease/albums/${encodeURIComponent(albumId)}`);
+  },
+  getNeteaseTopArtists(limit = 60) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    return request<{ items: ProviderArtist[] }>(`/api/providers/netease/top-artists?${params}`);
   },
   getNeteaseArtistDetail(artistId: string) {
     return request<ProviderArtistDetail>(`/api/providers/netease/artists/${encodeURIComponent(artistId)}`);
@@ -1308,8 +1327,9 @@ export const api = {
       { method: "POST", body: JSON.stringify({ liked }) },
     );
   },
-  getSourceDailyTracks(sourceId: string) {
-    return request<{ sourceId: string; tracks: ProviderTrack[] }>(`/api/sources/${encodeURIComponent(sourceId)}/daily`);
+  getSourceDailyTracks(sourceId: string, options: { refresh?: boolean } = {}) {
+    const suffix = options.refresh ? "?refresh=1" : "";
+    return request<{ sourceId: string; tracks: ProviderTrack[] }>(`/api/sources/${encodeURIComponent(sourceId)}/daily${suffix}`);
   },
   getSourceRoamTracks(sourceId: string, limit = 30, excludeIds: string[] = []) {
     const params = new URLSearchParams({ limit: String(limit) });
@@ -1489,6 +1509,7 @@ export const api = {
     queue?: AriaRoomTrackPayload[];
     playing?: boolean;
     positionSec?: number;
+    playbackRate?: number;
   }) {
     return request<AriaRoomSnapshot>("/api/aria-room/rooms/create", {
       method: "POST",
@@ -1536,6 +1557,7 @@ export const api = {
     playing?: boolean;
     positionSec?: number;
     controlMode?: AriaRoomControlMode;
+    playbackRate?: number;
   }) {
     return request<AriaRoomSnapshot>("/api/aria-room/host/prepare", {
       method: "POST",
@@ -1543,10 +1565,11 @@ export const api = {
     });
   },
   syncAriaRoomHostPlayback(body: {
-    kind: "play_at" | "pause" | "seek" | "track_change";
+    kind: "play_at" | "pause" | "seek" | "track_change" | "speed_change";
     nonce: string | null;
     positionSec: number;
     startAtHostMs: number;
+    playbackRate?: number;
   }) {
     return request<AriaRoomSyncEvent>("/api/aria-room/host/sync", {
       method: "POST",

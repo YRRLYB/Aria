@@ -1,0 +1,741 @@
+/* ==========================================================================
+   Aria "Luminous 无界画幅 Canvas" — Full-App Borderless Atmospheric Canvas
+   Luminous cover-tinted translucent whites in light mode (zero muddy grey),
+   rich 3-point cover-driven dynamic room lighting, seamless edge-to-edge player,
+   and true borderless gallery cards across all pages.
+   ========================================================================== */
+
+:root {
+  --canvas-wash: color-mix(in srgb, var(--aria-accent) 8%, rgba(255, 255, 255, 0.72));
+  --canvas-wash-hover: color-mix(in srgb, var(--aria-accent) 14%, rgba(255, 255, 255, 0.92));
+  --canvas-wash-strong: color-mix(in srgb, var(--aria-accent) 20%, rgba(255, 255, 255, 0.96));
+  --canvas-surface-card: color-mix(in srgb, var(--aria-accent) 7%, rgba(255, 255, 255, 0.78));
+  --canvas-border-subtle: rgba(255, 255, 255, 0.72);
+  --canvas-popover-bg: rgba(255, 255, 255, 0.95);
+  --canvas-card-shadow: 0 14px 36px -14px color-mix(in srgb, var(--aria-accent) 22%, rgba(24, 28, 48, 0.14)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --canvas-player-shadow: 0 26px 76px -18px color-mix(in srgb, var(--track-accent, var(--aria-accent)) 36%, transparent),
+    0 14px 36px rgba(18, 22, 38, 0.08);
+}
+
+html.dark {
+  --canvas-wash: color-mix(in srgb, var(--aria-accent) 10%, rgba(255, 255, 255, 0.055));
+  --canvas-wash-hover: color-mix(in srgb, var(--aria-accent) 16%, rgba(255, 255, 255, 0.1));
+  --canvas-wash-strong: color-mix(in srgb, var(--aria-accent) 22%, rgba(255, 255, 255, 0.15));
+  --canvas-surface-card: color-mix(in srgb, var(--aria-accent) 9%, rgba(24, 25, 34, 0.68));
+  --canvas-border-subtle: rgba(255, 255, 255, 0.1);
+  --canvas-popover-bg: rgba(22, 23, 32, 0.95);
+  --canvas-card-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --canvas-player-shadow: 0 30px 88px -18px color-mix(in srgb, var(--track-accent, var(--aria-accent)) 46%, transparent),
+    0 18px 44px rgba(0, 0, 0, 0.48);
+}
+
+/* ---------- Vivid 3-Point Cover-Driven Dynamic Room Lighting ---------- */
+
+.aria-canvas-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  contain: strict;
+  opacity: 1;
+  background:
+    radial-gradient(72% 76% at 14% 16%, color-mix(in srgb, var(--aria-accent) 44%, transparent), transparent 72%),
+    radial-gradient(66% 72% at 86% 78%, color-mix(in srgb, var(--aria-accent-secondary) 34%, transparent), transparent 74%),
+    radial-gradient(56% 60% at 50% 102%, color-mix(in srgb, var(--aria-accent) 22%, transparent), transparent 70%);
+  transition: opacity 400ms var(--ease-out);
+}
+
+html.dark .aria-stage {
+  background: var(--page);
+}
+
+html.dark .aria-canvas-ambient {
+  background:
+    radial-gradient(72% 76% at 14% 16%, color-mix(in srgb, var(--aria-accent) 50%, transparent), transparent 72%),
+    radial-gradient(66% 72% at 86% 78%, color-mix(in srgb, var(--aria-accent-secondary) 38%, transparent), transparent 74%),
+    radial-gradient(56% 60% at 50% 102%, color-mix(in srgb, var(--aria-accent) 24%, transparent), transparent 70%);
+}
+
+[data-ambient-active="false"] .aria-canvas-ambient {
+  opacity: 0.85;
+}
+
+html[data-window-material="translucent"] .aria-canvas-ambient {
+  opacity: 0.58;
+}
+
+html.dark[data-window-material="translucent"] .aria-canvas-ambient {
+  opacity: 0.54;
+}
+
+html[data-platform="darwin"][data-window-material="translucent"] {
+  --canvas-surface-card: color-mix(in srgb, var(--aria-accent) 6%, rgba(255, 255, 255, 0.62));
+  --canvas-wash: color-mix(in srgb, var(--aria-accent) 7%, rgba(255, 255, 255, 0.56));
+}
+
+html.dark[data-platform="darwin"][data-window-material="translucent"] {
+  --canvas-surface-card: color-mix(in srgb, var(--aria-accent) 8%, rgba(20, 21, 30, 0.54));
+  --canvas-wash: color-mix(in srgb, var(--aria-accent) 9%, rgba(255, 255, 255, 0.045));
+}
+
+.app-shell-home,
+.app-shell-standard,
+.home-dashboard,
+html.dark .home-dashboard {
+  background: transparent;
+}
+
+.home-ambient::before,
+html.dark .home-ambient::before {
+  opacity: 0.94;
+  background:
+    radial-gradient(ellipse at 16% 18%, color-mix(in srgb, var(--aria-accent) 36%, transparent) 0 18%, transparent 46%),
+    radial-gradient(ellipse at 84% 76%, color-mix(in srgb, var(--aria-accent-secondary) 28%, transparent) 0 18%, transparent 46%),
+    radial-gradient(ellipse at 52% 96%, color-mix(in srgb, var(--aria-accent) 20%, transparent) 0 16%, transparent 44%);
+}
+
+/* ---------- Borderless Floating Header (macOS traffic-light padding intact) ---------- */
+
+.app-header,
+html.dark .app-header,
+.dark .app-header {
+  border-bottom-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.app-history-controls,
+.app-window-controls {
+  border-left-color: transparent;
+}
+
+.app-history-btn,
+html.dark .app-history-btn {
+  color: var(--text-secondary);
+}
+
+.app-history-btn:hover:not(:disabled),
+html.dark .app-history-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--canvas-wash);
+}
+
+/* ---------- Whisper-Quiet Navigation Tabs ---------- */
+
+.app-nav-link,
+html.dark .app-nav-link {
+  color: var(--text-secondary);
+  opacity: 0.82;
+}
+
+.app-nav-link:hover,
+html.dark .app-nav-link:hover {
+  color: var(--text-primary);
+  opacity: 1;
+  background: var(--canvas-wash);
+}
+
+.app-nav-link.is-active,
+html.dark .app-nav-link.is-active {
+  color: var(--text-primary);
+  opacity: 1;
+  font-weight: 600;
+}
+
+.app-nav-link.is-active:hover,
+html.dark .app-nav-link.is-active:hover {
+  background: transparent;
+}
+
+.app-nav-pill,
+html.dark .app-nav-pill {
+  top: auto;
+  bottom: 2px;
+  left: 50%;
+  right: auto;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 9999px;
+  background: var(--aria-accent, var(--text-primary));
+}
+
+/* ---------- Luminous Search & Header Actions ---------- */
+
+.app-search,
+html.dark .app-search {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  box-shadow: 0 2px 10px rgba(20, 24, 42, 0.04);
+}
+
+.app-search:focus-within,
+html.dark .app-search:focus-within {
+  border-color: transparent;
+  background: var(--canvas-wash-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aria-accent) 28%, transparent);
+}
+
+.app-search input::placeholder,
+html.dark .app-search input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.72;
+}
+
+.app-search > button.app-search-clear:hover,
+html.dark .app-search > button.app-search-clear:hover {
+  background: var(--canvas-wash-hover);
+}
+
+.app-header-actions > .relative > button,
+html.dark .app-header-actions > .relative > button {
+  background: var(--canvas-wash);
+  color: var(--text-primary);
+  border-color: var(--canvas-border-subtle);
+  box-shadow: 0 2px 8px rgba(20, 24, 42, 0.04);
+}
+
+.app-header-actions > .relative > button:hover,
+html.dark .app-header-actions > .relative > button:hover {
+  background: var(--canvas-wash-hover);
+}
+
+.app-header-actions > .relative > button.app-listen-together-btn.is-active,
+html.dark .app-header-actions > .relative > button.app-listen-together-btn.is-active {
+  border-color: color-mix(in srgb, var(--aria-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--aria-accent) 18%, var(--canvas-surface-card));
+  color: var(--text-primary);
+}
+
+/* ---------- Borderless Content Surfaces & Side Panels ---------- */
+
+.aria-page-shell,
+html.dark .aria-page-shell,
+.dark .aria-page-shell {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.aria-page-header,
+html.dark .aria-page-header,
+.dark .aria-page-header {
+  border-bottom-color: transparent;
+}
+
+.aria-section-divider,
+html.dark .aria-section-divider,
+.dark .aria-section-divider {
+  border-color: transparent;
+}
+
+.aria-canvas-side-panel,
+html.dark .aria-canvas-side-panel,
+.dark .aria-canvas-side-panel {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ---------- Full-Bleed Luminous Player Surface ---------- */
+
+.player-surface,
+html.dark .player-surface {
+  border: 1px solid var(--canvas-border-subtle);
+  box-shadow: var(--canvas-player-shadow);
+}
+
+.player-track-title {
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  font-optical-sizing: auto;
+}
+
+.aria-stage .player-controls:not(.aria-immersive .player-controls),
+.aria-stage .player-volume:not(.aria-immersive .player-volume),
+.aria-stage .player-quality {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--canvas-wash) 72%, transparent);
+  box-shadow: none;
+}
+
+html.dark .aria-stage .player-controls:not(.aria-immersive .player-controls),
+html.dark .aria-stage .player-volume:not(.aria-immersive .player-volume),
+html.dark .aria-stage .player-quality {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--canvas-wash) 72%, transparent);
+  box-shadow: none;
+}
+
+.aria-stage .player-quality-group,
+html.dark .aria-stage .player-quality-group {
+  background: color-mix(in srgb, var(--aria-accent) 6%, rgba(255, 255, 255, 0.45));
+}
+
+html.dark .aria-stage .player-quality-group {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ---------- Settings Page ---------- */
+
+.settings-shell,
+html.dark .settings-shell,
+.dark .settings-shell {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-header,
+html.dark .settings-header {
+  border-bottom-color: transparent;
+}
+
+.settings-section,
+.settings-row-divider,
+.settings-divider > :not(:first-child),
+html.dark .settings-section,
+html.dark .settings-row-divider,
+html.dark .settings-divider > :not(:first-child) {
+  border-color: color-mix(in srgb, var(--aria-accent) 14%, rgba(18, 22, 38, 0.06));
+}
+
+html.dark .settings-section,
+html.dark .settings-row-divider,
+html.dark .settings-divider > :not(:first-child) {
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.settings-segment,
+html.dark .settings-segment,
+.settings-inline-well,
+html.dark .settings-inline-well,
+.settings-input,
+html.dark .settings-input {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  box-shadow: none;
+}
+
+.settings-input:focus,
+html.dark .settings-input:focus {
+  border-color: transparent;
+  background: var(--canvas-wash-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aria-accent) 32%, transparent);
+}
+
+.settings-segment-item.is-active {
+  background: #ffffff;
+  color: #17171b;
+  box-shadow: 0 2px 8px rgba(18, 19, 24, 0.08);
+}
+
+html.dark .settings-segment-item.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- Single-Layer Iron Rule: Home & Stats Canvas ---------- */
+
+.home-today,
+html.dark .home-today {
+  border: 1px solid var(--canvas-border-subtle);
+  background: color-mix(in srgb, var(--canvas-surface-card) 78%, transparent);
+  box-shadow: none;
+}
+
+.home-today-primary strong {
+  font-size: clamp(15px, 1.25vw, 17px);
+}
+
+.home-heatmap-card,
+html.dark .home-heatmap-card {
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--aria-accent) 7%, rgba(18, 22, 38, 0.04));
+  box-shadow: none;
+}
+
+html.dark .home-heatmap-card {
+  background: color-mix(in srgb, var(--aria-accent) 10%, rgba(255, 255, 255, 0.04));
+}
+
+.home-heatmap-card:hover,
+html.dark .home-heatmap-card:hover {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash-hover);
+  box-shadow: none;
+}
+
+.stats-kpi-card,
+html.dark .stats-kpi-card,
+.stats-panel,
+html.dark .stats-panel,
+.stats-persona-pill,
+html.dark .stats-persona-pill {
+  border: 1px solid var(--canvas-border-subtle);
+  background: color-mix(in srgb, var(--canvas-wash) 78%, transparent);
+  box-shadow: none;
+}
+
+.stats-surface.glass,
+html.dark .stats-surface.glass,
+.dark .stats-surface.glass {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.lt-page .glass:not(.lt-poster-card),
+html.dark .lt-page .glass:not(.lt-poster-card),
+.dark .lt-page .glass:not(.lt-poster-card) {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-surface-card);
+  box-shadow: none;
+}
+
+.home-hero,
+.home-hero.glass,
+html.dark .home-hero,
+html.dark .home-hero.glass {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.home-song-card .home-song-poster {
+  border-radius: 22px;
+  box-shadow: 0 22px 46px -14px color-mix(in srgb, var(--aria-accent) 34%, rgba(15, 18, 32, 0.24));
+}
+
+.home-song-card .home-song-poster-shade {
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(16, 18, 28, 0.04) 0%, rgba(16, 18, 28, 0.26) 54%, rgba(14, 15, 24, 0.78) 100%);
+}
+
+.home-song-card .home-song-meta > strong {
+  display: block;
+  white-space: nowrap;
+  font-family: inherit;
+  font-style: normal;
+  font-size: clamp(20px, 2vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+}
+
+.home-song-card .home-song-meta > span {
+  margin-top: 4px;
+  font-size: 12.5px;
+  opacity: 0.88;
+}
+
+.home-song-card .home-song-footer {
+  margin-top: 8px;
+}
+
+.home-recent-empty,
+html.dark .home-recent-empty,
+.home-more,
+html.dark .home-more {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  box-shadow: none;
+}
+
+.home-more:hover,
+html.dark .home-more:hover {
+  border-color: transparent;
+  background: var(--canvas-wash-hover);
+  color: var(--text-primary);
+}
+
+.home-greeting-mark {
+  background: var(--aria-accent);
+  box-shadow: 7px 4px 0 color-mix(in srgb, var(--aria-accent-secondary) 72%, transparent);
+}
+
+.home-section-title-block::before,
+html.dark .home-section-title-block::before {
+  background: var(--aria-accent);
+}
+
+.home-hero-title span,
+.home-eyebrow span,
+html.dark .home-eyebrow span,
+.home-today-period svg,
+html.dark .home-today-period svg {
+  color: var(--aria-accent);
+}
+
+.home-activity-bar,
+html.dark .home-activity-bar {
+  background: linear-gradient(
+    180deg,
+    var(--aria-accent),
+    color-mix(in srgb, var(--aria-accent-secondary) 55%, transparent)
+  );
+}
+
+.home-today-primary,
+.home-today-primary > div + div,
+.home-today-note,
+.home-activity-bars {
+  border-color: color-mix(in srgb, var(--aria-accent) 14%, rgba(20, 24, 42, 0.08));
+}
+
+html.dark .home-today-primary,
+html.dark .home-today-primary > div + div,
+html.dark .home-today-note,
+html.dark .home-activity-bars {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Borderless Gallery Cards & Luminous Tonal Rows ---------- */
+
+.canvas-art-card {
+  transition: transform 220ms var(--ease-out);
+}
+
+.canvas-art-card-cover {
+  box-shadow: 0 14px 32px -10px color-mix(in srgb, var(--aria-accent) 26%, rgba(15, 18, 32, 0.22));
+  transition:
+    transform 240ms var(--ease-out),
+    box-shadow 240ms var(--ease-out);
+}
+
+html.dark .canvas-art-card-cover {
+  box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.56);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .canvas-art-card:hover .canvas-art-card-cover,
+  .explore-playlist-card:hover .canvas-art-card-cover {
+    transform: translateY(-4px);
+    box-shadow: 0 22px 44px -12px color-mix(in srgb, var(--aria-accent) 34%, rgba(15, 18, 32, 0.28));
+  }
+  .aria-flat-tile:hover,
+  html.dark .aria-flat-tile:hover {
+    border-color: transparent;
+    background: var(--canvas-wash-hover);
+    transform: translateY(-3px);
+  }
+  .explore-playlist-card:hover,
+  html.dark .explore-playlist-card:hover {
+    background: var(--canvas-wash);
+    transform: translateY(-3px);
+  }
+}
+
+.aria-flat-well,
+html.dark .aria-flat-well,
+.aria-flat-tile,
+html.dark .aria-flat-tile {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  box-shadow: none;
+}
+
+.explore-playlist-card,
+html.dark .explore-playlist-card {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-flat-tile,
+.explore-playlist-card {
+  transition:
+    background-color 180ms var(--ease-out),
+    transform 220ms var(--ease-out);
+}
+
+.aria-flat-row,
+html.dark .aria-flat-row,
+.history-row,
+html.dark .history-row,
+.home-recent-track,
+html.dark .home-recent-track,
+.lt-queue-row,
+html.dark .lt-queue-row {
+  border-bottom-color: transparent;
+  border-radius: 12px;
+}
+
+.aria-flat-row:hover,
+html.dark .aria-flat-row:hover,
+.history-row:hover,
+html.dark .history-row:hover,
+.home-recent-track:hover,
+html.dark .home-recent-track:hover,
+.lt-queue-row:hover,
+html.dark .lt-queue-row:hover {
+  border-color: transparent;
+  background: var(--canvas-wash);
+}
+
+.aria-flat-row.is-current,
+html.dark .aria-flat-row.is-current,
+.history-row.is-current,
+html.dark .history-row.is-current,
+.lt-queue-row.is-current,
+html.dark .lt-queue-row.is-current {
+  border-color: transparent;
+  background: var(--canvas-wash-strong);
+}
+
+/* Segmented controls, search bars & chips */
+.aria-segment,
+html.dark .aria-segment,
+.explore-tablist,
+html.dark .explore-tablist,
+.explore-sort-group,
+html.dark .explore-sort-group {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+}
+
+.aria-segment-item.is-active,
+.explore-tab.is-active,
+.explore-sort-btn.is-active {
+  background: #ffffff;
+  color: #17171b;
+  box-shadow: 0 2px 8px rgba(18, 19, 24, 0.08);
+}
+
+html.dark .aria-segment-item.is-active,
+html.dark .explore-tab.is-active,
+html.dark .explore-sort-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.history-search,
+html.dark .history-search,
+.aria-flat-input,
+html.dark .aria-flat-input {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  box-shadow: none;
+}
+
+.history-search:focus-within,
+html.dark .history-search:focus-within,
+.aria-flat-input:focus,
+html.dark .aria-flat-input:focus {
+  border-color: transparent;
+  background: var(--canvas-wash-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--aria-accent) 32%, transparent);
+}
+
+.history-filter-pill,
+html.dark .history-filter-pill,
+.explore-hot-chip,
+html.dark .explore-hot-chip,
+.explore-style-chip,
+html.dark .explore-style-chip {
+  border-color: var(--canvas-border-subtle);
+  background: var(--canvas-wash);
+  color: var(--text-secondary);
+}
+
+.history-filter-pill:hover,
+html.dark .history-filter-pill:hover,
+.explore-hot-chip:hover,
+html.dark .explore-hot-chip:hover,
+.explore-style-chip:hover,
+html.dark .explore-style-chip:hover {
+  border-color: transparent;
+  background: var(--canvas-wash-hover);
+  color: var(--text-primary);
+}
+
+.history-filter-pill.is-active,
+.explore-style-chip.is-active {
+  border-color: transparent;
+  background: #17171b;
+  color: #ffffff;
+}
+
+html.dark .history-filter-pill.is-active,
+html.dark .explore-style-chip.is-active {
+  border-color: transparent;
+  background: #f2f1f7;
+  color: #121318;
+}
+
+/* Floating Navigation Orbs */
+.floating-nav-orb,
+.floating-nav-node,
+html.dark .floating-nav-orb,
+html.dark .floating-nav-node {
+  border-color: var(--canvas-border-subtle);
+  background-color: var(--canvas-popover-bg);
+  backdrop-filter: blur(18px);
+}
+
+.floating-nav-node.is-active,
+html.dark .floating-nav-node.is-active {
+  border-color: transparent;
+  background-color: var(--text-primary);
+  color: var(--page);
+}
+
+/* ---------- Keep Transient Popovers & Inner Sheets Crisp (NO full-viewport dialog blur) ---------- */
+
+.playback-queue-dialog,
+.aria-eq-sheet,
+.aria-confirm-sheet,
+.aria-canvas-sheet,
+.glass.z-50 {
+  backdrop-filter: blur(22px);
+}
+
+/* ---------- Three Accessibility Signals (DESIGN.md) ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .aria-canvas-ambient,
+  .canvas-art-card,
+  .canvas-art-card-cover,
+  .aria-flat-tile,
+  .explore-playlist-card {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .aria-canvas-ambient {
+    opacity: 0.45;
+  }
+  .playback-queue-dialog,
+  .aria-eq-sheet,
+  .aria-confirm-sheet,
+  .aria-canvas-sheet,
+  .glass.z-50,
+  .floating-nav-orb,
+  .floating-nav-node {
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .player-surface,
+  .aria-page-shell,
+  .settings-shell,
+  .aria-flat-tile,
+  .explore-playlist-card,
+  .home-today,
+  .stats-kpi-card,
+  .stats-panel,
+  .aria-stage .player-controls:not(.aria-immersive .player-controls),
+  .aria-stage .player-volume:not(.aria-immersive .player-volume),
+  .aria-stage .player-quality {
+    border-color: currentColor;
+  }
+}

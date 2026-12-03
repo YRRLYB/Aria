@@ -137,6 +137,7 @@ export function createAriaRoomRouter(options: { localApiPort: number; manager?: 
           queue: z.array(trackPayloadSchema).max(500).optional(),
           playing: z.boolean().optional(),
           positionSec: z.number().min(0).optional(),
+          playbackRate: z.number().min(0.5).max(2).optional(),
         })
         .parse(req.body ?? {});
       res.json(await manager.createRoom(body));
@@ -215,6 +216,7 @@ export function createAriaRoomRouter(options: { localApiPort: number; manager?: 
           playing: z.boolean().optional(),
           positionSec: z.number().min(0).optional(),
           controlMode: z.enum(["host-only", "collaborative"]).optional(),
+          playbackRate: z.number().min(0.5).max(2).optional(),
         })
         .parse(req.body ?? {});
       res.json(await manager.hostPrepareAndUpdateState(body));
@@ -227,10 +229,11 @@ export function createAriaRoomRouter(options: { localApiPort: number; manager?: 
     try {
       const body = z
         .object({
-          kind: z.enum(["play_at", "pause", "seek", "track_change"]),
+          kind: z.enum(["play_at", "pause", "seek", "track_change", "speed_change"]),
           nonce: z.string().max(48).nullable(),
           positionSec: z.number().min(0),
           startAtHostMs: z.number().min(0),
+          playbackRate: z.number().min(0.5).max(2).optional(),
         })
         .parse(req.body ?? {});
       res.json(manager.hostBroadcastPlaybackSync(body));

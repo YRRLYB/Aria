@@ -42,6 +42,8 @@ export function useNeteaseData(options: {
   const [selectedPlaylist, setSelectedPlaylist] = useState<ProviderPlaylist | null>(null);
   const [playlistLoading, setPlaylistLoading] = useState(false);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [dailyRefreshing, setDailyRefreshing] = useState(false);
+  const [dailyError, setDailyError] = useState<string | null>(null);
   const [roamRefreshing, setRoamRefreshing] = useState(false);
   const [providerPlaylists, setProviderPlaylists] = useState<ProviderPlaylist[]>(initialSnapshot?.playlists ?? []);
   const neteaseWarmupRef = useRef<Set<string>>(new Set());
@@ -59,6 +61,8 @@ export function useNeteaseData(options: {
       setSelectedPlaylist(null);
       setPlaylistLoading(false);
       setPlaylistError(null);
+      setDailyRefreshing(false);
+      setDailyError(null);
       setRoamRefreshing(false);
     }
     accountRef.current = next;
@@ -229,6 +233,7 @@ export function useNeteaseData(options: {
       if (!isCurrent()) return [];
       const tracks = daily.tracks.map(providerTrackToUiTrack);
       setDailyTracks(tracks);
+      setDailyError(null);
       appendTracks(tracks);
       warmNeteaseTrackCache(tracks);
       return tracks;
@@ -271,6 +276,27 @@ export function useNeteaseData(options: {
     });
     refreshPromiseRef.current = pending;
     return pending;
+  }
+
+  async function refreshDailyData() {
+    if (dailyRefreshing) return;
+    const generation = sessionGenerationRef.current;
+    setDailyRefreshing(true);
+    setDailyError(null);
+    try {
+      const daily = await api.getProviderDaily("netease", { refresh: true });
+      if (generation !== sessionGenerationRef.current) return;
+      const tracks = daily.tracks.map(providerTrackToUiTrack);
+      setDailyTracks(tracks);
+      setNeteaseTracks((current) => trimTrackCache([...current, ...tracks]));
+      warmNeteaseTrackCache(tracks);
+    } catch (error) {
+      if (generation === sessionGenerationRef.current) {
+        setDailyError(error instanceof Error ? error.message : "网易云每日推荐刷新失败，请稍后重试");
+      }
+    } finally {
+      if (generation === sessionGenerationRef.current) setDailyRefreshing(false);
+    }
   }
 
   async function refreshRoamData() {
@@ -526,12 +552,15 @@ export function useNeteaseData(options: {
     setSelectedPlaylist,
     playlistLoading,
     playlistError,
+    dailyRefreshing,
+    dailyError,
     roamRefreshing,
     neteaseLikedIds,
     neteaseWarmupRef,
     applyStreamMetaToTrack,
     warmNeteaseTrackCache,
     refreshNeteaseData,
+    refreshDailyData,
     refreshRoamData,
     openPlaylist,
     closePlaylist,

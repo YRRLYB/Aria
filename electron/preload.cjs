@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld("ariaDesktop", {
     toggle: () => ipcRenderer.invoke("aria:desktop-lyrics:toggle"),
     close: () => ipcRenderer.invoke("aria:desktop-lyrics:close"),
     setLocked: (locked) => ipcRenderer.invoke("aria:desktop-lyrics:set-locked", locked),
+    setStyle: (style) => ipcRenderer.invoke("aria:desktop-lyrics:set-style", style),
     update: (payload) => ipcRenderer.invoke("aria:desktop-lyrics:update", payload || {}),
     onStateChange: (callback) => {
       const handler = (_event, state) => callback(state);

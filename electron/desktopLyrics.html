@@ -199,6 +199,116 @@
         text-shadow: none;
       }
 
+      /* ── Paper Style ("纸墨书签": warm editorial stationery with accent edge) ── */
+      .plaque.style-paper {
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-left: 4px solid var(--accent);
+        background: linear-gradient(160deg, rgba(28, 27, 32, 0.94), rgba(20, 20, 25, 0.92));
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+
+      .plaque.style-paper.is-light {
+        background: linear-gradient(160deg, #fcfaf4, #f5f1e8);
+        border-color: rgba(24, 24, 30, 0.1);
+        border-left: 4px solid var(--accent);
+        color: #1f1e1c;
+        box-shadow: 0 18px 36px rgba(32, 26, 18, 0.16);
+      }
+
+      .plaque.style-paper::before {
+        opacity: 0;
+      }
+
+      .plaque.style-paper .jewel-box {
+        border-radius: 8px;
+      }
+
+      /* ── Vinyl Style ("黑胶铭牌": studio obsidian lacquer & rotating mini disc) ── */
+      .plaque.style-vinyl {
+        border-radius: 999px;
+        padding: 14px 28px 14px 16px;
+        background:
+          radial-gradient(circle at 8% 50%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 46%),
+          linear-gradient(145deg, #16161d, #0d0d12);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 20px 44px rgba(0, 0, 0, 0.56);
+      }
+
+      .plaque.style-vinyl.is-light {
+        background:
+          radial-gradient(circle at 8% 50%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 46%),
+          linear-gradient(145deg, #21222c, #15161e);
+        border-color: rgba(255, 255, 255, 0.2);
+        color: rgba(255, 255, 255, 0.96);
+      }
+
+      .plaque.style-vinyl.is-light .lyric-main {
+        color: rgba(255, 255, 255, 0.96);
+        text-shadow: none;
+      }
+
+      .plaque.style-vinyl.is-light .lyric-sub,
+      .plaque.style-vinyl.is-light .track-caption {
+        color: rgba(255, 255, 255, 0.65);
+      }
+
+      .plaque.style-vinyl .jewel-box {
+        border-radius: 999px;
+        border: 4px solid #09090d;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 8px 18px rgba(0, 0, 0, 0.45);
+      }
+
+      .plaque.style-vinyl.is-playing .jewel-box {
+        animation: vinyl-spin 12s linear infinite;
+      }
+
+      @keyframes vinyl-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+
+      /* ── Minimal Style ("极简胶囊": sleek compact capsule bar) ── */
+      .plaque.style-minimal {
+        height: 68px;
+        border-radius: 999px;
+        padding: 10px 24px;
+        gap: 12px;
+        background: rgba(18, 19, 26, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+      }
+
+      .plaque.style-minimal.is-light {
+        background: rgba(255, 255, 255, 0.88);
+        border-color: rgba(18, 20, 30, 0.1);
+        box-shadow: 0 12px 28px rgba(18, 22, 36, 0.14);
+      }
+
+      .plaque.style-minimal .jewel-wrap {
+        width: 40px;
+        height: 40px;
+      }
+
+      .plaque.style-minimal .jewel-box {
+        border-radius: 999px;
+      }
+
+      .plaque.style-minimal .jewel-aura,
+      .plaque.style-minimal .track-caption {
+        display: none;
+      }
+
+      .plaque.style-minimal .lyric-main {
+        font-size: 16.5px;
+      }
+
+      .plaque.style-minimal .lyric-sub {
+        font-size: 11px;
+      }
+
       /* ── Album Artwork Jewel ── */
       .jewel-wrap {
         position: relative;
@@ -555,6 +665,47 @@
         stroke-linejoin: round;
       }
 
+      .ctx-styles {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 3px;
+        padding: 3px 2px 5px;
+      }
+
+      .ctx-style-chip {
+        appearance: none;
+        border: 0;
+        height: 24px;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.06);
+        color: rgba(248, 249, 252, 0.78);
+        font-size: 10.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+      }
+
+      .ctx-menu.is-light .ctx-style-chip {
+        background: rgba(15, 23, 42, 0.05);
+        color: rgba(24, 24, 27, 0.72);
+      }
+
+      .ctx-style-chip:hover {
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+      }
+
+      .ctx-menu.is-light .ctx-style-chip:hover {
+        background: rgba(15, 23, 42, 0.1);
+        color: #18181b;
+      }
+
+      .ctx-style-chip.is-active {
+        background: var(--accent);
+        color: #ffffff;
+        font-weight: 600;
+      }
+
       .ctx-sep {
         height: 1px;
         margin: 3px 4px;
@@ -626,6 +777,9 @@
 
       @media (prefers-reduced-motion: reduce) {
         .lyric-wrap.is-updating {
+          animation: none;
+        }
+        .plaque.style-vinyl.is-playing .jewel-box {
           animation: none;
         }
         .plaque,
@@ -700,12 +854,14 @@
           </button>
         </div>
         <div class="ctx-sep"></div>
-        <button id="ctxStyleBtn" class="ctx-item" type="button" role="menuitem">
-          <span class="ctx-item-left">
-            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"></rect><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-            <span id="ctxStyleLabel">切换为无界悬浮</span>
-          </span>
-        </button>
+        <div class="ctx-styles" role="group" aria-label="桌面歌词款式">
+          <button class="ctx-style-chip" type="button" data-style-id="glass">晶透</button>
+          <button class="ctx-style-chip" type="button" data-style-id="floating">悬浮</button>
+          <button class="ctx-style-chip" type="button" data-style-id="paper">纸墨</button>
+          <button class="ctx-style-chip" type="button" data-style-id="vinyl">黑胶</button>
+          <button class="ctx-style-chip" type="button" data-style-id="minimal">胶囊</button>
+        </div>
+        <div class="ctx-sep"></div>
         <button id="ctxTopBtn" class="ctx-item" type="button" role="menuitem">
           <span class="ctx-item-left">
             <svg viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
@@ -739,8 +895,17 @@
       const ctxPlayIcon = document.getElementById("ctxPlayIcon");
       const jewelImg = document.getElementById("jewelImg");
       const ctxMenu = document.getElementById("ctxMenu");
-      const ctxStyleLabel = document.getElementById("ctxStyleLabel");
+      const ctxStyleChips = Array.from(document.querySelectorAll("[data-style-id]"));
       const ctxTopCheck = document.getElementById("ctxTopCheck");
+
+      const STYLE_ORDER = ["glass", "floating", "paper", "vinyl", "minimal"];
+      const STYLE_LABELS = {
+        glass: "晶透画框",
+        floating: "无界悬浮",
+        paper: "纸墨书签",
+        vinyl: "黑胶铭牌",
+        minimal: "极简胶囊",
+      };
 
       let lastLineKey = "";
       let lastCoverUrl = "";
@@ -748,6 +913,11 @@
       let currentAlwaysOnTop = true;
       let isLocked = false;
       let activeDragPointerId = null;
+
+      function nextStyleInCycle(style) {
+        const idx = STYLE_ORDER.indexOf(style);
+        return STYLE_ORDER[(idx + 1) % STYLE_ORDER.length];
+      }
 
       function playIconSvg(playing) {
         return playing
@@ -787,8 +957,8 @@
       function openContextMenu(clientX, clientY) {
         if (isLocked) return;
         const margin = 8;
-        const menuW = 196;
-        const menuH = 156;
+        const menuW = ctxMenu.offsetWidth || 212;
+        const menuH = ctxMenu.offsetHeight || 184;
         const maxX = Math.max(margin, window.innerWidth - menuW - margin);
         const maxY = Math.max(margin, window.innerHeight - menuH - margin);
         ctxMenu.style.left = `${Math.min(Math.max(clientX, margin), maxX)}px`;
@@ -803,19 +973,22 @@
         if (state.secondary) root.style.setProperty("--secondary", state.secondary);
 
         isLocked = Boolean(state.locked);
-        currentStyle = state.style === "floating" ? "floating" : "glass";
+        currentStyle = STYLE_ORDER.includes(state.style) ? state.style : "glass";
         currentAlwaysOnTop = state.alwaysOnTop !== false;
 
         const isLight = state.theme === "light";
         plaque.classList.toggle("is-locked", isLocked);
         plaque.classList.toggle("is-light", isLight);
         plaque.classList.toggle("is-playing", Boolean(state.playing));
-        plaque.classList.toggle("style-floating", currentStyle === "floating");
-        plaque.classList.toggle("style-glass", currentStyle !== "floating");
+        for (const s of STYLE_ORDER) {
+          plaque.classList.toggle(`style-${s}`, currentStyle === s);
+        }
         ctxMenu.classList.toggle("is-light", isLight);
         if (isLocked) closeContextMenu();
 
-        ctxStyleLabel.textContent = currentStyle === "floating" ? "切换为晶透画框" : "切换为无界悬浮";
+        for (const chip of ctxStyleChips) {
+          chip.classList.toggle("is-active", chip.getAttribute("data-style-id") === currentStyle);
+        }
         ctxTopCheck.style.visibility = currentAlwaysOnTop ? "visible" : "hidden";
 
         renderPlayIcons(Boolean(state.playing));
@@ -890,7 +1063,7 @@
       document.getElementById("playBtn").addEventListener("click", () => window.ariaDesktopLyrics?.sendCommand("toggle"));
       document.getElementById("nextBtn").addEventListener("click", () => window.ariaDesktopLyrics?.sendCommand("next"));
       document.getElementById("styleBtn").addEventListener("click", () => {
-        window.ariaDesktopLyrics?.setStyle?.(currentStyle === "floating" ? "glass" : "floating");
+        window.ariaDesktopLyrics?.setStyle?.(nextStyleInCycle(currentStyle));
       });
       document.getElementById("lockBtn").addEventListener("click", () => window.ariaDesktopLyrics?.toggleLock(true));
       document.getElementById("closeBtn").addEventListener("click", () => window.ariaDesktopLyrics?.close());
@@ -907,10 +1080,13 @@
         closeContextMenu();
         window.ariaDesktopLyrics?.sendCommand("next");
       });
-      document.getElementById("ctxStyleBtn").addEventListener("click", () => {
-        closeContextMenu();
-        window.ariaDesktopLyrics?.setStyle?.(currentStyle === "floating" ? "glass" : "floating");
-      });
+      for (const chip of ctxStyleChips) {
+        chip.addEventListener("click", () => {
+          const styleId = chip.getAttribute("data-style-id");
+          closeContextMenu();
+          if (styleId) window.ariaDesktopLyrics?.setStyle?.(styleId);
+        });
+      }
       document.getElementById("ctxTopBtn").addEventListener("click", () => {
         closeContextMenu();
         window.ariaDesktopLyrics?.setAlwaysOnTop?.(!currentAlwaysOnTop);

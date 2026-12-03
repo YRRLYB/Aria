@@ -4,6 +4,7 @@ import { tracks } from "@/data/music";
 import { localDateKey } from "@/lib/dailyActivity";
 import { defaultKeyboardShortcuts, shortcutDefinitions } from "@/lib/keyboardShortcuts";
 import { HomeSurface } from "./HomeDashboard";
+import { ArtistsSurface } from "./DiscoverySurfaces";
 import { FloatingNav } from "./FloatingNav";
 import { ExploreSurface } from "./ExploreSurface";
 import { HistorySurface } from "./HomeSurfaces";
@@ -463,5 +464,47 @@ describe("Aria v0.7.4 surfaces and polish", () => {
     expect(exploreMarkup).toContain("心情与流派");
     expect(exploreMarkup).toContain("YouTube Charts 官方榜单");
     expect(exploreMarkup).toContain("日本热门榜单");
+  });
+
+  it("renders ArtistsSurface detail tracks across all sources without hiding non-NetEase tracks", () => {
+    const baseTrack = tracks[0];
+    const multiSourceTracks = [
+      { ...baseTrack, id: "local:1", source: "local" as const, title: "本地星辰" },
+      { ...baseTrack, id: "netease:1", source: "netease" as const, title: "网易云海" },
+      { ...baseTrack, id: "qq:1", source: "qq" as const, title: "QQ月光" },
+      { ...baseTrack, id: "cloud:1", source: "cloud" as const, title: "云盘晚风" },
+      { ...baseTrack, id: "subsonic:1", source: "subsonic" as const, title: "私有云回响" },
+      { ...baseTrack, id: "bilibili:1", source: "bilibili" as const, title: "B站现场" },
+      { ...baseTrack, id: "youtube:1", source: "youtube" as const, title: "YouTube现场" },
+    ];
+    const artist = {
+      id: "artist:multi",
+      name: baseTrack.artist,
+      source: "mixed" as const,
+      sources: ["local", "netease", "qq", "cloud", "privateCloud", "bilibili", "youtube"] as const,
+      trackCount: multiSourceTracks.length,
+    };
+    const markup = renderToStaticMarkup(
+      <ArtistsSurface
+        artists={[{ ...artist, sources: [...artist.sources] }]}
+        selectedArtist={{ ...artist, sources: [...artist.sources] }}
+        tracks={multiSourceTracks}
+        libraryOnly
+        artistAvatarCache={{}}
+        onPickArtist={vi.fn()}
+        onBack={vi.fn()}
+        onPickTrack={vi.fn()}
+      />,
+    );
+    expect(markup).toContain("本地星辰");
+    expect(markup).toContain("网易云海");
+    expect(markup).toContain("QQ月光");
+    expect(markup).toContain("云盘晚风");
+    expect(markup).toContain("私有云回响");
+    expect(markup).toContain("B站现场");
+    expect(markup).toContain("YouTube现场");
+    expect(markup).toContain("私有云");
+    expect(markup).toContain("B站");
+    expect(markup).toContain("YouTube");
   });
 });

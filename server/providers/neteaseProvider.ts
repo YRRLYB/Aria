@@ -22,8 +22,8 @@ export const neteaseProvider: MusicProvider = {
   async getPlaylistTracks(playlistId: string) {
     return neteaseClient.getPlaylistTracks(playlistId);
   },
-  async getDailyRecommendations() {
-    return neteaseClient.getDailyRecommendations();
+  async getDailyRecommendations(options?: { refresh?: boolean }) {
+    return neteaseClient.getDailyRecommendations(options);
   },
   async getPrivateRoaming(limit?: number, options?: ProviderRoamOptions) {
     return neteaseClient.getPrivateRoaming(limit, options);

@@ -28,6 +28,7 @@ export function mapWebdavRowToProviderTrack(row: WebdavTrackRow): ProviderTrack 
     duration: Math.max(0, Math.round(row.durationMs / 1000)),
     quality,
     source: "webdav",
+    privateCloudInstanceId: row.instanceId,
     streamUrl: `/api/sources/webdav/tracks/${encodeURIComponent(row.id)}/stream`,
     coverUrl: row.coverPath ? `/api/private-cloud/webdav/cover/${encodeURIComponent(row.id)}` : null,
     bitrate: row.bitrateKbps ? row.bitrateKbps * 1000 : null,

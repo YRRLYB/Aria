@@ -50,9 +50,9 @@ export default function SongEncyclopediaDialog({ track, onClose }: { track: Trac
     aria-labelledby="song-encyclopedia-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-    className="fixed inset-0 m-auto flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/25 p-8 backdrop-blur-sm backdrop:bg-transparent"
+    className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-8 backdrop:bg-transparent open:flex dark:bg-black/52"
   >
-    <section className="mx-auto flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/70 bg-[#faf9fd] shadow-2xl">
+    <section className="aria-canvas-sheet mx-auto flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] shadow-2xl">
       <header className="flex shrink-0 items-start gap-4 border-b border-violet-100 px-7 py-5">
         <BookOpen className="mt-1 size-5 shrink-0 text-violet-500" />
         <div className="min-w-0 flex-1">

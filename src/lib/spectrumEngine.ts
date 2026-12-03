@@ -33,6 +33,26 @@ export function configureSpectrumAnalyser(analyser: AnalyserNode) {
   analyser.maxDecibels = -8;
 }
 
+type BandBinPlanEntry =
+  | {
+      interpolated: true;
+      centerHz: number;
+      subPositions: [number, number, number];
+      subWeights: [number, number, number];
+    }
+  | {
+      interpolated: false;
+      centerHz: number;
+      startBin: number;
+      binWeights: Float32Array;
+      weightSum: number;
+    };
+
+type BandBinPlan = {
+  key: string;
+  entries: BandBinPlanEntry[];
+};
+
 export class RealtimeSpectrumEngine {
   private readonly levels = new Float32Array(spectrumBandCount);
   private readonly peaks = new Float32Array(spectrumBandCount);
@@ -43,6 +63,7 @@ export class RealtimeSpectrumEngine {
   private readonly bandVoiceLift = new Float32Array(spectrumBandCount);
   private readonly bandHighLift = new Float32Array(spectrumBandCount);
   private readonly bandLowTrim = new Float32Array(spectrumBandCount);
+  private binPlan: BandBinPlan | null = null;
   private frequencyData = new Float32Array(0);
   private timeData = new Float32Array(0);
   private autoGain = 1.35;
@@ -70,7 +91,7 @@ export class RealtimeSpectrumEngine {
 
   read(options: SpectrumEngineOptions): SpectrumSnapshot {
     const now = options.now;
-    const deltaMs = this.lastNow > 0 ? Math.min(80, Math.max(8, now - this.lastNow)) : 16.7;
+    const deltaMs = this.lastNow > 0 ? Math.min(64, Math.max(4, now - this.lastNow)) : 16.7;
     this.lastNow = now;
 
     if (!options.playing) {
@@ -142,18 +163,17 @@ export class RealtimeSpectrumEngine {
     }
   }
 
-  private mapFrequencyBands(analyser: AnalyserNode, options: SpectrumEngineOptions) {
-    const bands = this.targetBands;
-    bands.fill(0);
-    const sampleRate = analyser.context.sampleRate || 44100;
-    const binHz = sampleRate / analyser.fftSize;
+  private getBinPlan(sampleRate: number, fftSize: number, binCount: number): BandBinPlan {
+    const key = `${sampleRate}|${fftSize}|${binCount}`;
+    if (this.binPlan && this.binPlan.key === key) {
+      return this.binPlan;
+    }
+    const binHz = sampleRate / fftSize;
     const maxHz = Math.min(maxVisualHz, sampleRate / 2);
     const pMin = hzToPerceptual(minHz);
     const pMax = hzToPerceptual(maxHz);
-    const minDb = analyser.minDecibels;
-    const maxDb = analyser.maxDecibels;
-    const dbSpan = Math.max(1, maxDb - minDb);
-    let signal = 0;
+    const maxBinIdx = Math.max(2, binCount - 1);
+    const entries: BandBinPlanEntry[] = [];
 
     for (let band = 0; band < spectrumBandCount; band += 1) {
       const startHz = perceptualToHz(pMin + (pMax - pMin) * (band / spectrumBandCount));
@@ -161,37 +181,79 @@ export class RealtimeSpectrumEngine {
       const centerHz = (startHz + endHz) * 0.5;
       const binWidthCount = (endHz - startHz) / binHz;
 
+      if (binWidthCount < 2) {
+        const p0 = clamp((startHz + (endHz - startHz) * 0.22) / binHz, 1, Math.max(1, binCount - 2));
+        const p1 = clamp((startHz + (endHz - startHz) * 0.5) / binHz, 1, Math.max(1, binCount - 2));
+        const p2 = clamp((startHz + (endHz - startHz) * 0.78) / binHz, 1, Math.max(1, binCount - 2));
+        entries.push({
+          interpolated: true,
+          centerHz,
+          subPositions: [p0, p1, p2],
+          subWeights: [
+            frequencyWeight(startHz + (endHz - startHz) * 0.22),
+            frequencyWeight(startHz + (endHz - startHz) * 0.5),
+            frequencyWeight(startHz + (endHz - startHz) * 0.78),
+          ],
+        });
+      } else {
+        const startBin = Math.max(1, Math.floor(startHz / binHz));
+        const endBin = Math.min(maxBinIdx, Math.ceil(endHz / binHz));
+        const count = Math.max(1, endBin - startBin + 1);
+        const binWeights = new Float32Array(count);
+        let weightSum = 0;
+        for (let i = 0; i < count; i += 1) {
+          const w = frequencyWeight((startBin + i) * binHz);
+          binWeights[i] = w;
+          weightSum += w;
+        }
+        entries.push({
+          interpolated: false,
+          centerHz,
+          startBin,
+          binWeights,
+          weightSum,
+        });
+      }
+    }
+
+    this.binPlan = { key, entries };
+    return this.binPlan;
+  }
+
+  private mapFrequencyBands(analyser: AnalyserNode, options: SpectrumEngineOptions) {
+    const bands = this.targetBands;
+    bands.fill(0);
+    const sampleRate = analyser.context.sampleRate || 44100;
+    const plan = this.getBinPlan(sampleRate, analyser.fftSize, this.frequencyData.length);
+    const minDb = analyser.minDecibels;
+    const maxDb = analyser.maxDecibels;
+    const dbSpan = Math.max(1, maxDb - minDb);
+    let signal = 0;
+
+    for (let band = 0; band < spectrumBandCount; band += 1) {
+      const entry = plan.entries[band];
+      const centerHz = entry.centerHz;
       let raw = 0;
       let bandPeak = 0;
-      if (binWidthCount < 2) {
-        // Low/mid bands span < 2 FFT bins: use sub-bin cubic interpolation at
-        // 3 sub-positions so adjacent bass bars never snap to the same bin.
+      if (entry.interpolated) {
         let sum = 0;
-        for (const offset of [0.22, 0.5, 0.78]) {
-          const sampleHz = startHz + (endHz - startHz) * offset;
-          const pos = clamp(sampleHz / binHz, 1, this.frequencyData.length - 2);
-          const normalizedDb = sampleInterpolatedBin(this.frequencyData, pos, minDb, dbSpan);
-          const perceptual = Math.pow(normalizedDb, 1.56) * frequencyWeight(sampleHz);
+        for (let i = 0; i < 3; i += 1) {
+          const normalizedDb = sampleInterpolatedBin(this.frequencyData, entry.subPositions[i], minDb, dbSpan);
+          const perceptual = Math.pow(normalizedDb, 1.56) * entry.subWeights[i];
           sum += perceptual;
           bandPeak = Math.max(bandPeak, perceptual);
         }
         raw = sum / 3;
       } else {
-        const startBin = Math.max(1, Math.floor(startHz / binHz));
-        const endBin = Math.min(this.frequencyData.length - 1, Math.ceil(endHz / binHz));
         let weighted = 0;
-        let weight = 0;
-
-        for (let bin = startBin; bin <= endBin; bin += 1) {
-          const frequency = bin * binHz;
-          const normalizedDb = clamp((this.frequencyData[bin] - minDb) / dbSpan, 0, 1);
+        const binWeights = entry.binWeights;
+        for (let i = 0; i < binWeights.length; i += 1) {
+          const normalizedDb = clamp((this.frequencyData[entry.startBin + i] - minDb) / dbSpan, 0, 1);
           const perceptual = Math.pow(normalizedDb, 1.52);
-          const binWeight = frequencyWeight(frequency);
-          weighted += perceptual * binWeight;
-          weight += binWeight;
+          weighted += perceptual * binWeights[i];
           bandPeak = Math.max(bandPeak, perceptual);
         }
-        raw = weight > 0 ? weighted / weight : 0;
+        raw = entry.weightSum > 0 ? weighted / entry.weightSum : 0;
       }
 
       const noise = this.noiseFloor[band];
