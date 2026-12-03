@@ -99,6 +99,80 @@ export function createPluginsRouter(
     }
   });
 
+  router.get("/community", async (_req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        res.json({ scripts: [] });
+        return;
+      }
+      res.json({ scripts: await runtimeHost.community.listScripts() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/community/install", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "CommunityRuntime 未挂载", "COMMUNITY_NOT_AVAILABLE");
+      }
+      const body = z
+        .object({
+          filename: z.string().trim().min(1).max(160),
+          code: z.string().min(1).max(524_288),
+          allowedHosts: z.array(z.string().trim().min(1).max(255)).optional(),
+          protocol: z.enum(["lx", "musicfree"]).optional(),
+        })
+        .parse(req.body);
+      const script = await runtimeHost.community.installScript(body);
+      res.status(201).json({ script });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put("/community/:scriptId/enabled", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "CommunityRuntime 未挂载", "COMMUNITY_NOT_AVAILABLE");
+      }
+      const body = z.object({ enabled: z.boolean() }).parse(req.body);
+      res.json({ script: await runtimeHost.community.setEnabled(req.params.scriptId, body.enabled) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put("/community/:scriptId/hosts", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "CommunityRuntime 未挂载", "COMMUNITY_NOT_AVAILABLE");
+      }
+      const body = z
+        .object({ allowedHosts: z.array(z.string().trim().min(1).max(255)) })
+        .parse(req.body);
+      res.json({
+        script: await runtimeHost.community.updateAllowedHosts(
+          req.params.scriptId,
+          body.allowedHosts,
+        ),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete("/community/:scriptId", async (req, res, next) => {
+    try {
+      if (!runtimeHost) {
+        throw new HttpError(501, "CommunityRuntime 未挂载", "COMMUNITY_NOT_AVAILABLE");
+      }
+      res.json(await runtimeHost.community.removeScript(req.params.scriptId));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post(
     "/install",
     express.raw({ type: ["application/zip", "application/octet-stream"], limit: "32mb" }),

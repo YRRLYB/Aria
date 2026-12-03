@@ -127,6 +127,8 @@ export type SourceCapabilities = {
   directShareable?: boolean;
   /** Whether requests use an isolated per-source proxy configuration. */
   usesDedicatedProxy?: boolean;
+  /** True for untrusted community scripts executed inside QuickJS-WASM (triggers AriaRoom 320kbps default cap). */
+  communitySandboxed?: boolean;
 };
 
 export type SourceSearchQuery = {

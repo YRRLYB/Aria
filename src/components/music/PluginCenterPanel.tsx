@@ -19,6 +19,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import {
   pluginsApi,
+  type UiCommunityScript,
   type UiKillSwitchState,
   type UiPluginConfigField,
   type UiPluginHealth,
@@ -234,6 +235,7 @@ function PluginConfigForm({
 
 export type PluginCenterPanelProps = {
   initialPlugins?: UiPluginSummary[];
+  initialCommunityScripts?: UiCommunityScript[];
   initialKillSwitch?: UiKillSwitchState | null;
   initialPendingExpansion?: PendingPermissionExpansion | null;
   initialExpandedConfigId?: string | null;
@@ -241,11 +243,15 @@ export type PluginCenterPanelProps = {
 
 export function PluginCenterPanel({
   initialPlugins,
+  initialCommunityScripts,
   initialKillSwitch = null,
   initialPendingExpansion = null,
   initialExpandedConfigId = null,
 }: PluginCenterPanelProps = {}) {
   const [plugins, setPlugins] = useState<UiPluginSummary[]>(initialPlugins ?? []);
+  const [communityScripts, setCommunityScripts] = useState<UiCommunityScript[]>(
+    initialCommunityScripts ?? [],
+  );
   const [killSwitch, setKillSwitch] = useState<UiKillSwitchState | null>(initialKillSwitch);
   const [loading, setLoading] = useState(initialPlugins === undefined);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
@@ -258,22 +264,50 @@ export function PluginCenterPanel({
     initialPendingExpansion,
   );
   const [dragActive, setDragActive] = useState(false);
+  const [hostDrafts, setHostDrafts] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scriptInputRef = useRef<HTMLInputElement | null>(null);
   const confirm = useConfirm();
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await pluginsApi.list();
+      const [data, comm] = await Promise.all([
+        pluginsApi.list(),
+        pluginsApi.listCommunityScripts().catch(() => ({ scripts: [] as UiCommunityScript[] })),
+      ]);
       setPlugins(data.plugins);
       setKillSwitch(data.killSwitch);
+      setCommunityScripts(comm.scripts);
     } catch (err) {
       setError(err instanceof Error ? err.message : "无法读取插件列表");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  async function handleInstallCommunityScriptFile(file: File) {
+    setInstalling(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const code = await file.text();
+      const res = await pluginsApi.installCommunityScript({
+        filename: file.name,
+        code,
+      });
+      setCommunityScripts((prev) => [
+        ...prev.filter((item) => item.id !== res.script.id),
+        res.script,
+      ]);
+      setNotice(`已导入社区脚本 ${res.script.name}（请在下方确认允许访问的外网域名）`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导入社区脚本失败");
+    } finally {
+      setInstalling(false);
+    }
+  }
 
   useEffect(() => {
     if (initialPlugins !== undefined) return;
@@ -693,6 +727,170 @@ export function PluginCenterPanel({
           })}
         </div>
       )}
+
+      <div className="settings-row-divider border-t pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-950">
+              社区脚本（QuickJS-WASM 零信任沙箱）
+            </h3>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              兼容单文件 `.js`（洛雪 LX 换源解析 / MusicFree 独立音源）。Aria 不内置、不推荐任何第三方源；沙箱零磁盘权限、拦截内网 SSRF，仅放行下方显式授权的域名。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={scriptInputRef}
+              type="file"
+              accept=".js"
+              aria-label="选择社区 .js 脚本"
+              className="hidden"
+              onChange={(e) => {
+                const selected = e.target.files?.[0];
+                e.target.value = "";
+                if (selected) void handleInstallCommunityScriptFile(selected);
+              }}
+            />
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={installing}
+              onClick={() => scriptInputRef.current?.click()}
+            >
+              <Upload className="size-3.5" />
+              导入 .js 脚本
+            </Button>
+          </div>
+        </div>
+
+        {communityScripts.length === 0 ? (
+          <p className="settings-inline-well mt-3 rounded-xl px-3.5 py-3 text-xs text-neutral-500">
+            尚未导入社区脚本。点击「导入 .js 脚本」即可在隔离的 QuickJS-WASM 沙箱中加载（MusicFree 音源默认在「一起听」限流 320kbps）。
+          </p>
+        ) : (
+          <div className="mt-3 space-y-2.5">
+            {communityScripts.map((script) => {
+              const hostInputValue =
+                hostDrafts[script.id] ?? script.allowedHosts.join(", ");
+              const busy = busyPluginId === script.id;
+              return (
+                <div key={script.id} className="settings-inline-well rounded-2xl p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-neutral-950">
+                          {script.name}
+                        </span>
+                        <span className="font-mono text-xs text-neutral-500">
+                          v{script.version}
+                        </span>
+                        <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                          {script.protocol === "lx" ? "LX 换源解析" : "MusicFree 独立音源"}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[11px] text-neutral-500">
+                        {script.id}
+                        {script.sourceId ? ` → ${script.sourceId}` : ""}
+                      </p>
+                      {script.detectedHosts.length > 0 && (
+                        <p className="text-[11px] text-neutral-500">
+                          脚本内检测域名（需手动授权才会放行）：{script.detectedHosts.join(", ")}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={script.enabled}
+                      aria-label={`切换启用社区脚本 ${script.name}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void runPluginAction(script.id, async () => {
+                          const res = await pluginsApi.setCommunityScriptEnabled(
+                            script.id,
+                            !script.enabled,
+                          );
+                          setCommunityScripts((prev) =>
+                            prev.map((item) => (item.id === script.id ? res.script : item)),
+                          );
+                        })
+                      }
+                      className={cn(
+                        "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:opacity-45",
+                        script.enabled ? "bg-neutral-950" : "bg-neutral-200",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-5 rounded-full bg-white shadow-sm transition",
+                          script.enabled && "translate-x-5",
+                        )}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Input
+                      type="text"
+                      aria-label={`${script.name} 授权域名白名单`}
+                      placeholder="授权外网域名，逗号分隔（例如 api.example.com）"
+                      value={hostInputValue}
+                      onChange={(e) =>
+                        setHostDrafts((prev) => ({
+                          ...prev,
+                          [script.id]: e.target.value,
+                        }))
+                      }
+                      className="min-w-[14rem] flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      disabled={busy}
+                      onClick={() =>
+                        void runPluginAction(script.id, async () => {
+                          const hosts = hostInputValue
+                            .split(/[,\s]+/)
+                            .map((h) => h.trim())
+                            .filter(Boolean);
+                          const res = await pluginsApi.updateCommunityScriptHosts(
+                            script.id,
+                            hosts,
+                          );
+                          setCommunityScripts((prev) =>
+                            prev.map((item) => (item.id === script.id ? res.script : item)),
+                          );
+                          setNotice(`已更新 ${script.name} 的外网白名单`);
+                        })
+                      }
+                    >
+                      保存白名单
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      className="text-rose-600 hover:bg-rose-500/10"
+                      onClick={() =>
+                        void runPluginAction(script.id, async () => {
+                          await pluginsApi.removeCommunityScript(script.id);
+                          setCommunityScripts((prev) =>
+                            prev.filter((item) => item.id !== script.id),
+                          );
+                        })
+                      }
+                    >
+                      <Trash2 className="size-3.5" />
+                      删除
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

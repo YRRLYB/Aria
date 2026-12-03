@@ -293,8 +293,11 @@ export async function resolveExternalUpstream(
     const externalId = parsed?.externalId ?? (track.providerId || track.id);
     try {
       const source = await getSource(track.source);
+      const communityCapped =
+        source.manifest.capabilities.communitySandboxed === true &&
+        process.env.ARIA_ROOM_ALLOW_COMMUNITY_LOSSLESS !== "1";
       const targetLevel: AriaLevel =
-        track.source === "youtube"
+        communityCapped || track.source === "youtube"
           ? "exhigh"
           : track.source === "netease" && track.currentLevel === "jymaster"
             ? "jymaster"

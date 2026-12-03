@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pluginsApi, type UiKillSwitchState, type UiPluginSummary } from "@/lib/pluginsApi";
+import {
+  pluginsApi,
+  type UiCommunityScript,
+  type UiKillSwitchState,
+  type UiPluginSummary,
+} from "@/lib/pluginsApi";
 import {
   buildConfigDraft,
   coerceConfigDraftForSubmit,
@@ -203,5 +208,56 @@ describe("PluginCenterPanel, ConfigSchema form helpers & pluginsApi", () => {
 
     const rolled = await pluginsApi.rollback("aria.source.demo", "user requested");
     expect(rolled.plugin.currentVersion).toBe("1.0.0");
+  });
+
+  it("renders CommunityRuntime QuickJS-WASM scripts section with compliance notice & host allowlist", () => {
+    const sampleScripts: UiCommunityScript[] = [
+      {
+        id: "community.lx-demo-1234",
+        name: "社区 LX 解析",
+        version: "1.0.0",
+        description: "LX resolver",
+        author: "Community",
+        protocol: "lx",
+        sourceId: null,
+        enabled: true,
+        allowedHosts: ["api.lx.test"],
+        detectedHosts: ["api.lx.test", "cdn.lx.test"],
+        filename: "lx-demo.js",
+        installedAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+      {
+        id: "community.mf-demo-5678",
+        name: "MF 独立音源",
+        version: "2.1.0",
+        description: "MF source",
+        author: "Community",
+        protocol: "musicfree",
+        sourceId: "plugin:mf-demo",
+        enabled: true,
+        allowedHosts: ["api.mf.test"],
+        detectedHosts: ["api.mf.test"],
+        filename: "mf-demo.js",
+        installedAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+    ];
+
+    const markup = renderToStaticMarkup(
+      <PluginCenterPanel
+        initialPlugins={[samplePlugin]}
+        initialCommunityScripts={sampleScripts}
+      />,
+    );
+
+    expect(markup).toContain("社区脚本（QuickJS-WASM 零信任沙箱）");
+    expect(markup).toContain("Aria 不内置、不推荐任何第三方源");
+    expect(markup).toContain("社区 LX 解析");
+    expect(markup).toContain("LX 换源解析");
+    expect(markup).toContain("MF 独立音源");
+    expect(markup).toContain("MusicFree 独立音源");
+    expect(markup).toContain("plugin:mf-demo");
+    expect(markup).toContain("api.lx.test");
   });
 });

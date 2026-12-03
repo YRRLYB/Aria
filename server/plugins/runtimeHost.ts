@@ -22,6 +22,7 @@ import {
 } from "./manager";
 import { resolvePluginRelativePath, type AriaPluginManifest } from "./manifest";
 import { OfficialRuntime, type OfficialRuntimeOptions, type WorkerTarget } from "./officialRuntime";
+import { CommunityScriptManager } from "./communityRuntime";
 import type { KillSwitchState } from "./security";
 
 function resolvePluginSourceId(manifest: AriaPluginManifest): SourceId | null {
@@ -87,6 +88,7 @@ function resolveOfficialOverrideSourceId(plugin: PluginSummary): BuiltinSourceId
 export class PluginRuntimeHost {
   readonly manager: PluginManager;
   readonly runtime: OfficialRuntime;
+  readonly community: CommunityScriptManager;
   private readonly registeredSourceIds = new Map<string, SourceId>();
   private readonly officialOverrideIds = new Map<string, BuiltinSourceId>();
 
@@ -100,6 +102,9 @@ export class PluginRuntimeHost {
       onWorkerCrash: async (pluginId, reason) => {
         await this.handleWorkerCrash(pluginId, reason);
       },
+    });
+    this.community = new CommunityScriptManager(this.manager.dataDir, {
+      httpFetcher: runtimeOptions.httpFetcher,
     });
   }
 
@@ -251,6 +256,7 @@ export class PluginRuntimeHost {
     for (const plugin of plugins) {
       this.syncPluginSummary(plugin, plugin.id);
     }
+    await this.community.init();
   }
 
   async listPlugins(): Promise<PluginSummary[]> {
@@ -422,6 +428,10 @@ export class PluginRuntimeHost {
         // Ignore single resolver errors and try the next enabled resolver.
       }
     }
+    const lxMatch = await this.community.resolveStreamViaLxScripts(meta, preferredQuality);
+    if (lxMatch) {
+      return { pluginId: lxMatch.scriptId, streamMeta: lxMatch.streamMeta };
+    }
     return null;
   }
 
@@ -497,6 +507,7 @@ export class PluginRuntimeHost {
   }
 
   async disposeAll(): Promise<void> {
+    this.community.disposeAll();
     await this.runtime.disposeAll();
     for (const overrideId of this.officialOverrideIds.values()) {
       clearOfficialSourceOverride(overrideId);

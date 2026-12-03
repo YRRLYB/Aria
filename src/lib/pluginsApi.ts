@@ -101,6 +101,22 @@ export type PluginInstallResult =
       addedPermissions: string[];
     };
 
+export type UiCommunityScript = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  protocol: "lx" | "musicfree";
+  sourceId: string | null;
+  enabled: boolean;
+  allowedHosts: string[];
+  detectedHosts: string[];
+  filename: string;
+  installedAt: number;
+  updatedAt: number;
+};
+
 async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...init,
@@ -210,6 +226,48 @@ export const pluginsApi = {
 
   uninstall(pluginId: string): Promise<{ removed: boolean }> {
     return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  listCommunityScripts(): Promise<{ scripts: UiCommunityScript[] }> {
+    return jsonRequest("/api/plugins/community");
+  },
+
+  installCommunityScript(payload: {
+    filename: string;
+    code: string;
+    allowedHosts?: string[];
+    protocol?: "lx" | "musicfree";
+  }): Promise<{ script: UiCommunityScript }> {
+    return jsonRequest("/api/plugins/community/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  setCommunityScriptEnabled(
+    scriptId: string,
+    enabled: boolean,
+  ): Promise<{ script: UiCommunityScript }> {
+    return jsonRequest(`/api/plugins/community/${encodeURIComponent(scriptId)}/enabled`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+  },
+
+  updateCommunityScriptHosts(
+    scriptId: string,
+    allowedHosts: string[],
+  ): Promise<{ script: UiCommunityScript }> {
+    return jsonRequest(`/api/plugins/community/${encodeURIComponent(scriptId)}/hosts`, {
+      method: "PUT",
+      body: JSON.stringify({ allowedHosts }),
+    });
+  },
+
+  removeCommunityScript(scriptId: string): Promise<{ removed: boolean }> {
+    return jsonRequest(`/api/plugins/community/${encodeURIComponent(scriptId)}`, {
       method: "DELETE",
     });
   },
