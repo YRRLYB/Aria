@@ -368,6 +368,7 @@ const lx = {
     }
   }
 };
+globalThis.lx = lx;
 `;
 
 export async function runInCommunitySandbox<T = unknown>(

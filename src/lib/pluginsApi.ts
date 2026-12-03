@@ -117,6 +117,30 @@ export type UiCommunityScript = {
   updatedAt: number;
 };
 
+export type UiResolvedStreamMatch = {
+  pluginId: string;
+  streamUrl: string;
+  mimeType: string | null;
+  bitrate: number | null;
+  sampleRate: number | null;
+  currentLevel: string | null;
+};
+
+export type UiPlaybackBusEvent = {
+  type: "track_start" | "track_progress" | "track_end";
+  track: {
+    title: string;
+    artist: string;
+    album?: string;
+    durationSec?: number;
+    source?: string;
+    externalId?: string;
+  };
+  positionSec: number;
+  durationSec: number;
+  scrobbleEligible: boolean;
+};
+
 async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...init,
@@ -269,6 +293,30 @@ export const pluginsApi = {
   removeCommunityScript(scriptId: string): Promise<{ removed: boolean }> {
     return jsonRequest(`/api/plugins/community/${encodeURIComponent(scriptId)}`, {
       method: "DELETE",
+    });
+  },
+
+  resolveStream(params: {
+    title: string;
+    artist: string;
+    album?: string;
+    durationSec?: number;
+    source?: string;
+    externalId?: string;
+    preferredQuality?: string;
+  }): Promise<{ match: UiResolvedStreamMatch | null }> {
+    return jsonRequest("/api/plugins/resolve-stream", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  },
+
+  emitPlaybackEvent(
+    event: UiPlaybackBusEvent,
+  ): Promise<{ delivered: string[]; failed: string[] }> {
+    return jsonRequest("/api/plugins/playback-event", {
+      method: "POST",
+      body: JSON.stringify(event),
     });
   },
 };

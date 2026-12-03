@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import { HttpError } from "../utils/httpError";
@@ -6,6 +7,52 @@ import {
   PluginPermissionExpansionError,
 } from "../plugins/manager";
 import { getDefaultPluginRuntimeHost, PluginRuntimeHost } from "../plugins/runtimeHost";
+import { proxyAudioStream, type UpstreamStream } from "../sources/streamProxy";
+import type { StreamEgress } from "../sources/contract";
+
+const RESOLVED_STREAM_TTL_MS = 20 * 60_000;
+const RESOLVED_STREAM_MAX = 64;
+
+type CachedResolvedStream = {
+  upstream: UpstreamStream;
+  expiresAt: number;
+};
+
+function sanitizeHeadersRecord(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string") out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeEgress(raw: unknown): StreamEgress | undefined {
+  if (raw === "direct" || raw === "system") return raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const proxyUrl = (raw as { proxyUrl?: unknown }).proxyUrl;
+    if (typeof proxyUrl === "string" && proxyUrl.trim()) {
+      return { proxyUrl: proxyUrl.trim() };
+    }
+  }
+  return undefined;
+}
+
+function buildUpstreamStream(meta: Record<string, unknown>, url: string): UpstreamStream {
+  return {
+    url,
+    headers: sanitizeHeadersRecord(meta.headers),
+    mimeType: typeof meta.mimeType === "string" ? meta.mimeType : null,
+    bitrate: typeof meta.bitrate === "number" && Number.isFinite(meta.bitrate) ? meta.bitrate : null,
+    sampleRate:
+      typeof meta.sampleRate === "number" && Number.isFinite(meta.sampleRate) ? meta.sampleRate : null,
+    currentLevel: typeof meta.currentLevel === "string" ? meta.currentLevel : null,
+    egress: sanitizeEgress(meta.egress),
+    allowInsecureTls: typeof meta.allowInsecureTls === "boolean" ? meta.allowInsecureTls : undefined,
+    stripAuthOnRedirect:
+      typeof meta.stripAuthOnRedirect === "boolean" ? meta.stripAuthOnRedirect : undefined,
+  };
+}
 
 export function createPluginsRouter(
   target: PluginManager | PluginRuntimeHost = getDefaultPluginRuntimeHost(),
@@ -13,6 +60,20 @@ export function createPluginsRouter(
   const router = express.Router();
   const runtimeHost = target instanceof PluginRuntimeHost ? target : null;
   const controller = target;
+  const resolvedStreamCache = new Map<string, CachedResolvedStream>();
+
+  function pruneResolvedStreams(now = Date.now()) {
+    for (const [token, entry] of resolvedStreamCache) {
+      if (entry.expiresAt <= now) {
+        resolvedStreamCache.delete(token);
+      }
+    }
+    while (resolvedStreamCache.size >= RESOLVED_STREAM_MAX) {
+      const oldestKey = resolvedStreamCache.keys().next().value;
+      if (!oldestKey) break;
+      resolvedStreamCache.delete(oldestKey);
+    }
+  }
 
   router.get("/", async (_req, res, next) => {
     try {
@@ -65,7 +126,41 @@ export function createPluginsRouter(
       }
       const { preferredQuality, ...meta } = body;
       const match = await runtimeHost.resolveStreamViaPlugins(meta, preferredQuality);
-      res.json({ match });
+      if (!match || typeof match.streamMeta.url !== "string" || !match.streamMeta.url) {
+        res.json({ match: null });
+        return;
+      }
+      const upstream = buildUpstreamStream(match.streamMeta, match.streamMeta.url);
+      pruneResolvedStreams();
+      const token = crypto.randomBytes(16).toString("hex");
+      resolvedStreamCache.set(token, {
+        upstream,
+        expiresAt: Date.now() + RESOLVED_STREAM_TTL_MS,
+      });
+      res.json({
+        match: {
+          pluginId: match.pluginId,
+          streamUrl: `/api/plugins/resolved-stream/${token}`,
+          mimeType: upstream.mimeType ?? null,
+          bitrate: upstream.bitrate ?? null,
+          sampleRate: upstream.sampleRate ?? null,
+          currentLevel: upstream.currentLevel ?? null,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/resolved-stream/:token", async (req, res, next) => {
+    try {
+      const token = req.params.token;
+      const entry = resolvedStreamCache.get(token);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        resolvedStreamCache.delete(token);
+        throw new HttpError(404, "解析音频链接已过期，请重新换源", "RESOLVED_STREAM_EXPIRED");
+      }
+      await proxyAudioStream(req, res, async () => entry.upstream);
     } catch (error) {
       next(error);
     }

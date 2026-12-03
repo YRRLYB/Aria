@@ -33,6 +33,22 @@ import { readStore, updateStore } from "../../store";
 
 const SEARCH_TIMEOUT_MS = 10_000;
 const PLAYER_TIMEOUT_MS = 12_000;
+
+export type YoutubeStateStore = {
+  readProxy(): Promise<string | null>;
+  readAuth(): Promise<{ cookie: string; oauth: StoredYoutubeOauth | null }>;
+  writeCookie(cookie: string): Promise<void>;
+  writeOauth(oauth: StoredYoutubeOauth | null, cookie?: string | null): Promise<void>;
+  clearAuth(): Promise<void>;
+};
+
+let customYoutubeStore: YoutubeStateStore | null = null;
+
+export function configureYoutubeStateStore(store: YoutubeStateStore | null) {
+  customYoutubeStore = store;
+  authStateCache = null;
+  proxyState.fetchedAt = 0;
+}
 const STREAM_META_TTL_MS = 30 * 60_000;
 const CONTINUATION_TTL_MS = 5 * 60_000;
 const MAX_CONTINUATION_CACHE = 64;
@@ -194,8 +210,10 @@ async function currentProxyDispatcher(): Promise<Dispatcher | null> {
   proxyState.fetchedAt = now;
   let raw: string | null = null;
   try {
-    const store = await readStore();
-    raw = normalizeYoutubeProxyInput(store.youtubeProxy ?? null);
+    const rawFromStore = customYoutubeStore
+      ? await customYoutubeStore.readProxy()
+      : await readStore().then((store) => store.youtubeProxy ?? null);
+    raw = normalizeYoutubeProxyInput(rawFromStore ?? null);
   } catch {
     raw = null;
   }
@@ -331,12 +349,22 @@ async function readStoredYoutubeAuth(): Promise<{ cookie: string; oauth: StoredY
     return { cookie: authStateCache.cookie, oauth: authStateCache.oauth };
   }
   try {
-    const store = await readStore();
-    authStateCache = {
-      cookie: (store.youtubeCookie ?? "").trim(),
-      oauth: store.youtubeOauth?.accessToken || store.youtubeOauth?.refreshToken ? store.youtubeOauth : null,
-      at: Date.now(),
-    };
+    if (customYoutubeStore) {
+      const auth = await customYoutubeStore.readAuth();
+      authStateCache = {
+        cookie: (auth.cookie ?? "").trim(),
+        oauth:
+          auth.oauth?.accessToken || auth.oauth?.refreshToken ? auth.oauth : null,
+        at: Date.now(),
+      };
+    } else {
+      const store = await readStore();
+      authStateCache = {
+        cookie: (store.youtubeCookie ?? "").trim(),
+        oauth: store.youtubeOauth?.accessToken || store.youtubeOauth?.refreshToken ? store.youtubeOauth : null,
+        at: Date.now(),
+      };
+    }
   } catch {
     authStateCache = { cookie: "", oauth: null, at: Date.now() };
   }
@@ -372,7 +400,11 @@ async function ensureFreshYoutubeAccessToken(oauth: StoredYoutubeOauth | null): 
       const refreshedToken = typeof json.access_token === "string" ? json.access_token : "";
       if (!refreshedToken) {
         if (json.error === "invalid_grant") {
-          await updateStore((store) => ({ ...store, youtubeOauth: null })).catch(() => undefined);
+          if (customYoutubeStore) {
+            await customYoutubeStore.writeOauth(null).catch(() => undefined);
+          } else {
+            await updateStore((store) => ({ ...store, youtubeOauth: null })).catch(() => undefined);
+          }
           authStateCache = null;
           return null;
         }
@@ -385,7 +417,11 @@ async function ensureFreshYoutubeAccessToken(oauth: StoredYoutubeOauth | null): 
         expiresAt: Date.now() + expiresIn * 1000,
         ...(typeof json.token_type === "string" && json.token_type ? { tokenType: json.token_type } : {}),
       };
-      await updateStore((store) => ({ ...store, youtubeOauth: updatedOauth })).catch(() => undefined);
+      if (customYoutubeStore) {
+        await customYoutubeStore.writeOauth(updatedOauth).catch(() => undefined);
+      } else {
+        await updateStore((store) => ({ ...store, youtubeOauth: updatedOauth })).catch(() => undefined);
+      }
       authStateCache = {
         cookie: authStateCache?.cookie ?? "",
         oauth: updatedOauth,
@@ -682,7 +718,11 @@ export async function saveYoutubeCookie(cookie: string): Promise<YoutubeAccountS
       { source: "youtube" },
     );
   }
-  await updateStore((store) => ({ ...store, youtubeCookie: trimmed }));
+  if (customYoutubeStore) {
+    await customYoutubeStore.writeCookie(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, youtubeCookie: trimmed }));
+  }
   clearYoutubeAuthCaches();
   // 保存后立刻探测一次；探测不了也保持“已保存”，与其它源的措辞一致。
   return getYoutubeAccount();
@@ -703,10 +743,11 @@ export async function saveYoutubeOauthSession(input: {
   }
   const expiresIn = typeof input.expiresIn === "number" && input.expiresIn > 0 ? input.expiresIn : 3600;
   const mintedCookie = typeof input.cookie === "string" && /SID=/.test(input.cookie) ? input.cookie.trim() : null;
-  await updateStore((store) => {
+  if (customYoutubeStore) {
+    const current = await customYoutubeStore.readAuth().catch(() => ({ cookie: "", oauth: null }));
     const preservedRefresh =
       (typeof input.refreshToken === "string" && input.refreshToken.trim()) ||
-      store.youtubeOauth?.refreshToken ||
+      current.oauth?.refreshToken ||
       "";
     const nextOauth: StoredYoutubeOauth = {
       accessToken,
@@ -716,18 +757,38 @@ export async function saveYoutubeOauthSession(input: {
       clientSecret: input.clientSecret,
       ...(input.tokenType ? { tokenType: input.tokenType } : {}),
     };
-    return {
-      ...store,
-      youtubeOauth: nextOauth,
-      ...(mintedCookie ? { youtubeCookie: mintedCookie } : {}),
-    };
-  });
+    await customYoutubeStore.writeOauth(nextOauth, mintedCookie);
+  } else {
+    await updateStore((store) => {
+      const preservedRefresh =
+        (typeof input.refreshToken === "string" && input.refreshToken.trim()) ||
+        store.youtubeOauth?.refreshToken ||
+        "";
+      const nextOauth: StoredYoutubeOauth = {
+        accessToken,
+        refreshToken: preservedRefresh,
+        expiresAt: Date.now() + expiresIn * 1000,
+        clientId: input.clientId,
+        clientSecret: input.clientSecret,
+        ...(input.tokenType ? { tokenType: input.tokenType } : {}),
+      };
+      return {
+        ...store,
+        youtubeOauth: nextOauth,
+        ...(mintedCookie ? { youtubeCookie: mintedCookie } : {}),
+      };
+    });
+  }
   clearYoutubeAuthCaches();
   return getYoutubeAccount();
 }
 
 export async function clearYoutubeCookie(): Promise<YoutubeAccountState> {
-  await updateStore((store) => ({ ...store, youtubeCookie: null, youtubeOauth: null }));
+  if (customYoutubeStore) {
+    await customYoutubeStore.clearAuth();
+  } else {
+    await updateStore((store) => ({ ...store, youtubeCookie: null, youtubeOauth: null }));
+  }
   clearYoutubeAuthCaches();
   return { connected: false, nickname: null, userId: null, avatarUrl: null };
 }

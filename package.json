@@ -20,11 +20,13 @@
     "dist:linux": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --linux --x64",
     "test": "vitest run",
     "start:server": "node dist-server/index.cjs",
+    "start:server:pure": "node -e \"process.env.ARIA_PURE_CORE='1'; require('./dist-server/index.cjs')\"",
     "preview": "vite preview --host 127.0.0.1",
     "dist:mac:x64": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --mac dmg --x64",
     "dist:mac:arm64": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never --mac dmg --arm64",
     "build:updater": "node scripts/build-updater.cjs",
-    "build:plugin:bilibili": "node scripts/build-plugin-bilibili.mjs"
+    "build:plugin:bilibili": "node scripts/build-plugin-bilibili.mjs",
+    "build:plugins": "node scripts/build-official-plugins.mjs --all"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.3",

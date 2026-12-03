@@ -254,12 +254,27 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export type QqCookieStore = {
+  read(): Promise<string | null>;
+  write(cookie: string): Promise<void>;
+  clear(): Promise<void>;
+};
+
+let customCookieStore: QqCookieStore | null = null;
+
+export function configureQqCookieStore(store: QqCookieStore | null) {
+  customCookieStore = store;
+  accountCache = null;
+}
+
 async function optionalQqCookie(): Promise<{ cookie: string; parsed: QqSessionIdentity } | null> {
-  const store = await readStore();
-  if (!store.qqCookie) return null;
-  const parsed = parseQqCookie(store.qqCookie);
+  const cookie = customCookieStore
+    ? await customCookieStore.read()
+    : await readStore().then((store) => store.qqCookie ?? null);
+  if (!cookie) return null;
+  const parsed = parseQqCookie(cookie);
   if (!parsed) return null;
-  return { cookie: store.qqCookie, parsed };
+  return { cookie, parsed };
 }
 
 // Search results carry the file metadata needed to resolve streams later; the
@@ -1089,14 +1104,22 @@ export async function saveQqCookie(cookie: string): Promise<SourceAccount> {
       "QQ_COOKIE_INVALID",
     );
   }
-  await updateStore((store) => ({ ...store, qqCookie: trimmed }));
+  if (customCookieStore) {
+    await customCookieStore.write(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, qqCookie: trimmed }));
+  }
   clearQqReadCaches();
   return getQqAccount();
 }
 
 /** Sign out of QQ Music: drop the stored cookie and every cached URL. */
 export async function clearQqCookie(): Promise<SourceAccount> {
-  await updateStore((store) => ({ ...store, qqCookie: null }));
+  if (customCookieStore) {
+    await customCookieStore.clear();
+  } else {
+    await updateStore((store) => ({ ...store, qqCookie: null }));
+  }
   clearQqReadCaches();
   return getQqAccount();
 }

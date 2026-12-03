@@ -64,7 +64,7 @@ export type Track = {
 
 export type LyricCandidate = {
   id: string;
-  source: "网易云" | "QQ音乐" | "酷狗";
+  source: "网易云" | "QQ音乐" | "酷狗" | (string & {});
   title: string;
   artist: string;
   album: string;

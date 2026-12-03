@@ -198,6 +198,8 @@ import { createLibraryWatchPoller, sameLibraryWatchState } from "@/lib/libraryWa
 import { getTrackSearchSignature, idleTrack, localTrackToUiTrack, providerTrackToUiTrack } from "@/lib/trackMappers";
 import { CoverArt, getBoundedCoverUrl } from "@/components/music/shared";
 import { SourceLogo } from "@/components/music/SourceLogos";
+import { PlaybackScrobbleBus, type PlaybackTrackRef } from "@/lib/playbackBus";
+import { pluginsApi } from "@/lib/pluginsApi";
 import { cn } from "@/lib/utils";
 
 const dragRegionStyle = { WebkitAppRegion: "drag" } as CSSProperties;
@@ -2718,6 +2720,45 @@ export default function App() {
   }, [exclusiveMode, sleepTimer]);
 
   const crossfadeTriggeredTrackRef = useRef<string | null>(null);
+  const playbackBusRef = useRef<PlaybackScrobbleBus | null>(null);
+  function getPlaybackBus() {
+    if (!playbackBusRef.current) {
+      playbackBusRef.current = new PlaybackScrobbleBus((event) =>
+        pluginsApi.emitPlaybackEvent(event),
+      );
+    }
+    return playbackBusRef.current;
+  }
+  function toPlaybackTrackRef(track: Track, durSec: number): PlaybackTrackRef {
+    const parts = (track.duration ?? "").split(":").map((n) => Number(n));
+    const parsedDur =
+      parts.length === 2 && parts.every((n) => Number.isFinite(n))
+        ? parts[0] * 60 + parts[1]
+        : undefined;
+    return {
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album || undefined,
+      durationSec: durSec > 0 ? durSec : parsedDur,
+      source: track.source,
+      externalId: track.providerId ?? track.id,
+    };
+  }
+  useEffect(() => {
+    if (!playing || activeTrack.id === idleTrack.id) return;
+    getPlaybackBus().onTrackStart(toPlaybackTrackRef(activeTrack, durationSeconds), durationSeconds);
+  }, [activeTrack, playing, durationSeconds]);
+  useEffect(() => {
+    if (!playing || activeTrack.id === idleTrack.id) return;
+    return subscribePlaybackTime(() => {
+      getPlaybackBus().onTrackProgress(
+        toPlaybackTrackRef(activeTrack, durationSeconds),
+        getPlaybackTime(),
+        durationSeconds,
+      );
+    });
+  }, [activeTrack, playing, durationSeconds]);
   useEffect(() => {
     setRoomSyncActive(ariaRoom.isActive || listenTogether.isActive);
     setRoomPlaybackSpeedOverride(
@@ -2774,6 +2815,13 @@ export default function App() {
 
   function handleTrackEnded() {
     if (ariaRoom.isGuest) return;
+    if (activeTrack.id !== idleTrack.id) {
+      getPlaybackBus().onTrackEnd(
+        toPlaybackTrackRef(activeTrack, durationSeconds),
+        Math.max(getPlaybackTime(), durationSeconds),
+        durationSeconds,
+      );
+    }
     if (activeTrack.source === "subsonic" && activeTrack.providerId) {
       const sep = activeTrack.providerId.indexOf(":");
       if (sep > 0) {
