@@ -35,6 +35,7 @@ import {
 } from "@/lib/keyboardShortcuts";
 import { cn } from "@/lib/utils";
 import { ArtworkImage } from "./ArtworkImage";
+import { PluginCenterPanel } from "./PluginCenterPanel";
 
 function UpdateCard() {
   const [state, setState] = useState<UpdateState | null>(null);
@@ -143,12 +144,13 @@ function UpdateCard() {
   );
 }
 
-type SettingsSection = "all" | "audio" | "sources" | "shortcuts" | "system";
+type SettingsSection = "all" | "audio" | "sources" | "plugins" | "shortcuts" | "system";
 
 const settingsSections: Array<{ id: SettingsSection; label: string }> = [
   { id: "all", label: "全部" },
   { id: "audio", label: "音频与音质" },
   { id: "sources", label: "播放源与账号" },
+  { id: "plugins", label: "插件中心" },
   { id: "shortcuts", label: "快捷键与曲库" },
   { id: "system", label: "系统与外观" },
 ];
@@ -689,6 +691,12 @@ export function SettingsPanel({
                   )}
                 </div>
               </div>
+            </section>
+          )}
+
+          {showSection("plugins") && (
+            <section className="settings-section pb-7">
+              <PluginCenterPanel />
             </section>
           )}
 

@@ -1,0 +1,698 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { AriaSelect } from "@/components/ui/aria-select";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import {
+  pluginsApi,
+  type UiKillSwitchState,
+  type UiPluginConfigField,
+  type UiPluginHealth,
+  type UiPluginSummary,
+} from "@/lib/pluginsApi";
+import { cn } from "@/lib/utils";
+
+export type PendingPermissionExpansion = {
+  file: Blob;
+  fileName: string;
+  message: string;
+  addedPermissions: string[];
+};
+
+export function buildConfigDraft(
+  schema: UiPluginConfigField[] = [],
+  savedConfig: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const draft: Record<string, unknown> = {};
+  for (const field of schema) {
+    const existing = savedConfig[field.key];
+    if (existing !== undefined) {
+      draft[field.key] = existing;
+    } else if (field.default !== undefined) {
+      draft[field.key] = field.default;
+    } else if (field.type === "boolean") {
+      draft[field.key] = false;
+    } else if (field.type === "number") {
+      draft[field.key] = "";
+    } else if (field.type === "select") {
+      draft[field.key] = field.options?.[0]?.value ?? "";
+    } else {
+      draft[field.key] = "";
+    }
+  }
+  return draft;
+}
+
+export function coerceConfigDraftForSubmit(
+  schema: UiPluginConfigField[] = [],
+  draft: Record<string, unknown>,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  for (const field of schema) {
+    const raw = draft[field.key];
+    if (field.type === "number") {
+      if (raw === "" || raw === undefined || raw === null) {
+        patch[field.key] = null;
+      } else {
+        const num = Number(raw);
+        if (!Number.isFinite(num)) {
+          throw new Error(`配置项「${field.label}」必须为有效数字`);
+        }
+        patch[field.key] = num;
+      }
+      continue;
+    }
+    if (field.type === "boolean") {
+      patch[field.key] = Boolean(raw);
+      continue;
+    }
+    if (raw === undefined || raw === "") {
+      patch[field.key] = field.default !== undefined ? field.default : null;
+    } else {
+      patch[field.key] = String(raw);
+    }
+  }
+  return patch;
+}
+
+function statusBadgeProps(plugin: UiPluginSummary): {
+  label: string;
+  className: string;
+} {
+  if (plugin.state === "revoked") {
+    return { label: "已安全吊销", className: "bg-rose-500/12 text-rose-600 border-rose-500/20" };
+  }
+  if (plugin.state === "failed") {
+    return { label: "启动异常", className: "bg-amber-500/12 text-amber-700 border-amber-500/20" };
+  }
+  if (!plugin.enabled || plugin.state === "disabled") {
+    return { label: "已停用", className: "bg-neutral-500/10 text-neutral-600 border-neutral-500/15" };
+  }
+  return { label: "已启用", className: "bg-emerald-500/12 text-emerald-700 border-emerald-500/20" };
+}
+
+function PluginConfigForm({
+  plugin,
+  busy,
+  onSave,
+}: {
+  plugin: UiPluginSummary;
+  busy: boolean;
+  onSave: (patch: Record<string, unknown>) => Promise<void>;
+}) {
+  const schema = plugin.manifest.configSchema ?? [];
+  const [draft, setDraft] = useState<Record<string, unknown>>(() =>
+    buildConfigDraft(schema, plugin.config),
+  );
+  const [formError, setFormError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setDraft(buildConfigDraft(schema, plugin.config));
+  }, [plugin.currentVersion, plugin.updatedAt]);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setFormError(null);
+    setSavedNotice(false);
+    try {
+      const patch = coerceConfigDraftForSubmit(schema, draft);
+      await onSave(patch);
+      setSavedNotice(true);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className="mt-3 space-y-3 rounded-xl border border-black/[0.06] bg-white/55 p-3.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-neutral-800">插件参数配置</p>
+        {savedNotice && <span className="text-xs text-emerald-600">已保存</span>}
+      </div>
+      <div className="space-y-3">
+        {schema.map((field) => {
+          const val = draft[field.key];
+          return (
+            <div key={field.key} className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <label className="block text-xs font-medium text-neutral-800">
+                  {field.label}
+                  {field.required && <span className="ml-0.5 text-rose-500">*</span>}
+                </label>
+                {field.description && (
+                  <p className="mt-0.5 text-[11px] text-neutral-500">{field.description}</p>
+                )}
+              </div>
+              <div className="w-56 shrink-0">
+                {field.type === "boolean" ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(val)}
+                      aria-label={field.label}
+                      onClick={() =>
+                        setDraft((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                      }
+                      className={cn(
+                        "relative flex h-6 w-11 items-center rounded-full p-0.5 transition",
+                        val ? "bg-neutral-950" : "bg-neutral-200",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-5 rounded-full bg-white shadow-sm transition",
+                          Boolean(val) && "translate-x-5",
+                        )}
+                      />
+                    </button>
+                  </div>
+                ) : field.type === "select" ? (
+                  <AriaSelect
+                    ariaLabel={field.label}
+                    value={String(val ?? "")}
+                    options={(field.options ?? []).map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                    }))}
+                    onChange={(nextValue: string) =>
+                      setDraft((prev) => ({ ...prev, [field.key]: nextValue }))
+                    }
+                  />
+                ) : field.type === "number" ? (
+                  <Input
+                    type="number"
+                    aria-label={field.label}
+                    value={val === null || val === undefined ? "" : String(val)}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                  />
+                ) : (
+                  <Input
+                    type="text"
+                    aria-label={field.label}
+                    value={val === null || val === undefined ? "" : String(val)}
+                    placeholder={field.description ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {formError && <p className="text-xs text-rose-600">{formError}</p>}
+      <div className="flex justify-end">
+        <Button type="submit" size="sm" disabled={busy}>
+          保存配置
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export type PluginCenterPanelProps = {
+  initialPlugins?: UiPluginSummary[];
+  initialKillSwitch?: UiKillSwitchState | null;
+  initialPendingExpansion?: PendingPermissionExpansion | null;
+  initialExpandedConfigId?: string | null;
+};
+
+export function PluginCenterPanel({
+  initialPlugins,
+  initialKillSwitch = null,
+  initialPendingExpansion = null,
+  initialExpandedConfigId = null,
+}: PluginCenterPanelProps = {}) {
+  const [plugins, setPlugins] = useState<UiPluginSummary[]>(initialPlugins ?? []);
+  const [killSwitch, setKillSwitch] = useState<UiKillSwitchState | null>(initialKillSwitch);
+  const [loading, setLoading] = useState(initialPlugins === undefined);
+  const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [expandedConfigId, setExpandedConfigId] = useState<string | null>(initialExpandedConfigId);
+  const [healthMap, setHealthMap] = useState<Record<string, UiPluginHealth>>({});
+  const [pendingExpansion, setPendingExpansion] = useState<PendingPermissionExpansion | null>(
+    initialPendingExpansion,
+  );
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const confirm = useConfirm();
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await pluginsApi.list();
+      setPlugins(data.plugins);
+      setKillSwitch(data.killSwitch);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "无法读取插件列表");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialPlugins !== undefined) return;
+    void refresh();
+  }, [initialPlugins, refresh]);
+
+  async function handleInstallFile(file: Blob, fileName: string, allowPermissionExpansion = false) {
+    setInstalling(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await pluginsApi.installZip(file, { allowPermissionExpansion });
+      if (!result.ok && result.kind === "permission_expansion") {
+        setPendingExpansion({
+          file,
+          fileName,
+          message: result.message,
+          addedPermissions: result.addedPermissions,
+        });
+        return;
+      }
+      if (result.ok) {
+        setPendingExpansion(null);
+        setNotice(`已安装 ${result.plugin.manifest.name} v${result.plugin.currentVersion}`);
+        await refresh();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "安装插件失败");
+    } finally {
+      setInstalling(false);
+    }
+  }
+
+  async function runPluginAction(pluginId: string, action: () => Promise<void>) {
+    setBusyPluginId(pluginId);
+    setError(null);
+    setNotice(null);
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setBusyPluginId(null);
+    }
+  }
+
+  return (
+    <div
+      className="space-y-4"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragActive(true);
+      }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        const dropped = e.dataTransfer.files?.[0];
+        if (dropped) void handleInstallFile(dropped, dropped.name);
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold tracking-tight text-neutral-950">插件中心</h2>
+            {killSwitch && (
+              <Badge className="h-6 px-2.5 text-[11px] font-normal">
+                <ShieldCheck className="mr-1 size-3 text-emerald-600" />
+                安全吊销表 rev.{killSwitch.revision}
+              </Badge>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-neutral-500">
+            安装经 Ed25519 签名的 `.ariaplugin` 扩展包；支持双版本热更新、10 秒启动崩坏自动回滚与按源参数自动表单。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".ariaplugin,.zip"
+            aria-label="选择 .ariaplugin 插件包"
+            className="hidden"
+            onChange={(e) => {
+              const selected = e.target.files?.[0];
+              e.target.value = "";
+              if (selected) void handleInstallFile(selected, selected.name);
+            }}
+          />
+          <Button
+            size="sm"
+            variant="subtle"
+            disabled={loading}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            disabled={installing}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload className="size-3.5" />
+            {installing ? "安装中…" : "安装 .ariaplugin"}
+          </Button>
+        </div>
+      </div>
+
+      {dragActive && (
+        <div className="rounded-xl border-2 border-dashed border-sky-500/50 bg-sky-500/10 px-4 py-3 text-center text-xs font-medium text-sky-700">
+          松开鼠标以校验并安装 `.ariaplugin` 插件包
+        </div>
+      )}
+
+      {pendingExpansion && (
+        <div
+          role="alertdialog"
+          aria-label="插件权限升级确认"
+          className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-950"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="font-semibold">
+                {pendingExpansion.fileName} 请求新增权限
+              </p>
+              <p className="text-amber-900/80">{pendingExpansion.message}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {pendingExpansion.addedPermissions.map((perm) => (
+                  <span
+                    key={perm}
+                    className="rounded-md bg-amber-950/10 px-2 py-0.5 font-mono text-[11px]"
+                  >
+                    {perm}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button
+                  size="sm"
+                  disabled={installing}
+                  onClick={() =>
+                    void handleInstallFile(
+                      pendingExpansion.file,
+                      pendingExpansion.fileName,
+                      true,
+                    )
+                  }
+                >
+                  确认授权并升级
+                </Button>
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  disabled={installing}
+                  onClick={() => setPendingExpansion(null)}
+                >
+                  取消
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600">
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p className="flex items-center gap-1.5 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700">
+          <CheckCircle2 className="size-3.5 shrink-0" />
+          {notice}
+        </p>
+      )}
+
+      {plugins.length === 0 ? (
+        <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
+          <Package className="size-7 text-neutral-400" />
+          <p className="text-sm font-medium text-neutral-800">
+            {loading ? "正在读取已安装插件…" : "尚未安装外部插件"}
+          </p>
+          <p className="max-w-md text-xs leading-5 text-neutral-500">
+            可将官方或经签名的 `.ariaplugin` 包拖拽到此处，或点击右上角「安装 .ariaplugin」。安装后即在独立 Worker 中运行。
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {plugins.map((plugin) => {
+            const badge = statusBadgeProps(plugin);
+            const busy = busyPluginId === plugin.id;
+            const health = healthMap[plugin.id];
+            const configOpen = expandedConfigId === plugin.id;
+            const hasConfig = Boolean(plugin.manifest.configSchema?.length);
+
+            return (
+              <div
+                key={plugin.id}
+                className="settings-inline-well rounded-2xl p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-neutral-950">
+                        {plugin.manifest.name}
+                      </p>
+                      <span className="font-mono text-xs text-neutral-500">
+                        v{plugin.currentVersion}
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                          badge.className,
+                        )}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] text-neutral-600">
+                        {plugin.manifest.runtime === "official-worker" ? "官方 Worker" : "社区沙箱"}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-neutral-500">
+                      {plugin.id}
+                      {plugin.manifest.sourceMeta?.sourceId
+                        ? ` → plugin:${plugin.manifest.sourceMeta.sourceId}`
+                        : ""}
+                    </p>
+                    {plugin.manifest.description && (
+                      <p className="text-xs text-neutral-600">{plugin.manifest.description}</p>
+                    )}
+                    {plugin.manifest.traits && plugin.manifest.traits.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {plugin.manifest.traits.map((trait) => (
+                          <span
+                            key={trait}
+                            className="rounded-md bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600"
+                          >
+                            {trait}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={plugin.enabled}
+                      aria-label={`切换启用 ${plugin.manifest.name}`}
+                      disabled={busy || plugin.state === "revoked"}
+                      onClick={() =>
+                        void runPluginAction(plugin.id, async () => {
+                          const res = await pluginsApi.setEnabled(plugin.id, !plugin.enabled);
+                          setPlugins((prev) =>
+                            prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                          );
+                        })
+                      }
+                      className={cn(
+                        "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:cursor-not-allowed disabled:opacity-45",
+                        plugin.enabled ? "bg-neutral-950" : "bg-neutral-200",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-5 rounded-full bg-white shadow-sm transition",
+                          plugin.enabled && "translate-x-5",
+                        )}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {plugin.lastError && (
+                  <p className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    {plugin.lastError}
+                  </p>
+                )}
+
+                {health && (
+                  <p
+                    className={cn(
+                      "mt-2 text-xs",
+                      health.ok ? "text-emerald-700" : "text-rose-600",
+                    )}
+                  >
+                    健康检测：{health.ok ? "正常" : "异常"} · {health.latencyMs}ms · Worker{" "}
+                    {health.workerActive ? "运行中" : "已休眠"}
+                    {health.reason ? ` (${health.reason})` : ""}
+                  </p>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2.5">
+                  <p className="text-[11px] text-neutral-500">
+                    网络白名单：
+                    {plugin.manifest.permissions.network.length
+                      ? plugin.manifest.permissions.network.join(", ")
+                      : "无"}
+                    {" · "}配额 {plugin.manifest.permissions.storageQuotaMb} MB
+                    {plugin.manifest.permissions.secrets ? " · 密钥隔离" : ""}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      disabled={busy}
+                      onClick={() =>
+                        void runPluginAction(plugin.id, async () => {
+                          const res = await pluginsApi.healthCheck(plugin.id);
+                          setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
+                        })
+                      }
+                    >
+                      <Activity className="size-3.5" />
+                      健康检测
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      disabled={busy}
+                      onClick={() =>
+                        void runPluginAction(plugin.id, async () => {
+                          const res = await pluginsApi.reload(plugin.id);
+                          setPlugins((prev) =>
+                            prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                          );
+                          setNotice(`${plugin.manifest.name} 已热重载`);
+                        })
+                      }
+                    >
+                      <RefreshCw className="size-3.5" />
+                      热重载
+                    </Button>
+                    {plugin.canRollback && plugin.previousVersion && (
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={busy}
+                        onClick={() =>
+                          void runPluginAction(plugin.id, async () => {
+                            const res = await pluginsApi.rollback(plugin.id, "用户在插件中心回滚");
+                            setPlugins((prev) =>
+                              prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                            );
+                            setNotice(
+                              `${plugin.manifest.name} 已回滚至 v${res.plugin.currentVersion}`,
+                            );
+                          })
+                        }
+                      >
+                        <RotateCcw className="size-3.5" />
+                        回滚至 v{plugin.previousVersion}
+                      </Button>
+                    )}
+                    {hasConfig && (
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={busy}
+                        onClick={() =>
+                          setExpandedConfigId((cur) => (cur === plugin.id ? null : plugin.id))
+                        }
+                      >
+                        <Settings2 className="size-3.5" />
+                        配置
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
+                      onClick={() =>
+                        void runPluginAction(plugin.id, async () => {
+                          const ok = await confirm({
+                            title: `卸载插件「${plugin.manifest.name}」？`,
+                            description: "卸载后将删除插件文件、私有数据与加密凭据，老歌单曲目将保留元数据快照。",
+                            confirmLabel: "确认卸载",
+                            tone: "danger",
+                          });
+                          if (!ok) return;
+                          await pluginsApi.uninstall(plugin.id);
+                          setPlugins((prev) => prev.filter((item) => item.id !== plugin.id));
+                          setNotice(`已卸载 ${plugin.manifest.name}`);
+                        })
+                      }
+                    >
+                      <Trash2 className="size-3.5" />
+                      卸载
+                    </Button>
+                  </div>
+                </div>
+
+                {configOpen && hasConfig && (
+                  <PluginConfigForm
+                    plugin={plugin}
+                    busy={busy}
+                    onSave={async (patch) => {
+                      await runPluginAction(plugin.id, async () => {
+                        const res = await pluginsApi.updateConfig(plugin.id, patch);
+                        setPlugins((prev) =>
+                          prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
+                        );
+                      });
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

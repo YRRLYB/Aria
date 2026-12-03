@@ -1,0 +1,216 @@
+import { apiUrl } from "./api";
+
+export type UiPluginRuntime = "official-worker" | "community-sandbox";
+export type UiPluginDomain =
+  | "source"
+  | "stream-resolver"
+  | "lyrics"
+  | "scraper"
+  | "http-integration";
+export type UiPluginLifecycleState =
+  | "installed"
+  | "active"
+  | "disabled"
+  | "revoked"
+  | "failed";
+
+export type UiPluginConfigField = {
+  key: string;
+  type: "string" | "boolean" | "number" | "select";
+  label: string;
+  description?: string;
+  default?: string | boolean | number;
+  required?: boolean;
+  options?: Array<{ label: string; value: string }>;
+};
+
+export type UiPluginPermissions = {
+  network: string[];
+  secrets: boolean;
+  storageQuotaMb: number;
+  playbackEvents: boolean;
+  webviewLogin: boolean;
+};
+
+export type UiPluginManifest = {
+  schemaVersion: 1;
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  engines: { aria: string };
+  runtime: UiPluginRuntime;
+  domains: UiPluginDomain[];
+  entry: string;
+  sourceMeta?: {
+    sourceId: string;
+    shortLabel: string;
+    accentColor?: string;
+    iconSvg?: string;
+  };
+  traits?: string[];
+  permissions: UiPluginPermissions;
+  configSchema?: UiPluginConfigField[];
+};
+
+export type UiPluginSummary = {
+  id: string;
+  manifest: UiPluginManifest;
+  enabled: boolean;
+  state: UiPluginLifecycleState;
+  currentVersion: string;
+  previousVersion: string | null;
+  installedAt: number;
+  updatedAt: number;
+  activatedAt: number | null;
+  lastError: string | null;
+  crashTimestamps: number[];
+  config: Record<string, unknown>;
+  unsignedDev?: boolean;
+  canRollback: boolean;
+  installPath: string;
+};
+
+export type UiKillSwitchState = {
+  revision: number;
+  issuedAt: string | null;
+  updatedAt: number | null;
+  revoked: Array<{
+    pluginId: string;
+    versions?: string[];
+    reason: string;
+  }>;
+};
+
+export type UiPluginHealth = {
+  ok: boolean;
+  latencyMs: number;
+  workerActive: boolean;
+  version: string;
+  state: UiPluginLifecycleState;
+  reason?: string;
+};
+
+export type PluginInstallResult =
+  | { ok: true; plugin: UiPluginSummary }
+  | {
+      ok: false;
+      kind: "permission_expansion";
+      message: string;
+      addedPermissions: string[];
+    };
+
+async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(apiUrl(path), {
+    ...init,
+    headers: {
+      ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const data = (await response.json()) as { error?: string };
+      if (typeof data.error === "string" && data.error) message = data.error;
+    } catch {
+      // keep fallback message
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const pluginsApi = {
+  list(): Promise<{ plugins: UiPluginSummary[]; killSwitch: UiKillSwitchState }> {
+    return jsonRequest("/api/plugins");
+  },
+
+  async installZip(
+    file: Blob | ArrayBuffer,
+    options: { allowPermissionExpansion?: boolean } = {},
+  ): Promise<PluginInstallResult> {
+    const query = options.allowPermissionExpansion ? "?allowPermissionExpansion=true" : "";
+    const response = await fetch(apiUrl(`/api/plugins/install${query}`), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/zip",
+      },
+      body: file,
+    });
+
+    if (response.status === 409) {
+      let body: { code?: string; error?: string; addedPermissions?: string[] } = {};
+      try {
+        body = (await response.json()) as typeof body;
+      } catch {
+        // fallback below
+      }
+      if (body.code === "PLUGIN_PERMISSION_EXPANSION") {
+        return {
+          ok: false,
+          kind: "permission_expansion",
+          message: body.error ?? "插件请求新增权限，需要确认后升级",
+          addedPermissions: Array.isArray(body.addedPermissions) ? body.addedPermissions : [],
+        };
+      }
+      throw new Error(body.error ?? "安装冲突 (409)");
+    }
+
+    if (!response.ok) {
+      let message = `安装失败 (${response.status})`;
+      try {
+        const body = (await response.json()) as { error?: string };
+        if (typeof body.error === "string" && body.error) message = body.error;
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(message);
+    }
+
+    const payload = (await response.json()) as { plugin: UiPluginSummary };
+    return { ok: true, plugin: payload.plugin };
+  },
+
+  setEnabled(pluginId: string, enabled: boolean): Promise<{ plugin: UiPluginSummary }> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}/enabled`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+  },
+
+  rollback(pluginId: string, reason?: string): Promise<{ plugin: UiPluginSummary }> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}/rollback`, {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+    });
+  },
+
+  reload(pluginId: string): Promise<{ plugin: UiPluginSummary; restarted: boolean }> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}/reload`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  healthCheck(pluginId: string): Promise<UiPluginHealth> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}/health`);
+  },
+
+  updateConfig(
+    pluginId: string,
+    patch: Record<string, unknown>,
+  ): Promise<{ plugin: UiPluginSummary; config: Record<string, unknown> }> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}/config`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  uninstall(pluginId: string): Promise<{ removed: boolean }> {
+    return jsonRequest(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+      method: "DELETE",
+    });
+  },
+};
