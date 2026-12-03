@@ -31,6 +31,7 @@ import { getSource } from "./sources/registry";
 import { proxyAudioStream } from "./sources/streamProxy";
 import { createSourcesRouter } from "./routes/sources";
 import { createPluginsRouter } from "./routes/plugins";
+import { getDefaultPluginRuntimeHost } from "./plugins/runtimeHost";
 import { normalizeYoutubeProxyInput, youtubeCoverFetcher } from "./sources/youtube/client";
 import { HttpError } from "./utils/httpError";
 import { RemoteCoverCache } from "./remoteCoverCache";
@@ -131,7 +132,7 @@ app.use(
   "/api/sources",
   createSourcesRouter({ coverCaches: { netease: remoteCoverCache, qq: qqCoverCache, bilibili: bilibiliCoverCache, youtube: youtubeCoverCache } }),
 );
-app.use("/api/plugins", createPluginsRouter());
+app.use("/api/plugins", createPluginsRouter(getDefaultPluginRuntimeHost()));
 
 app.get("/api/settings", async (_req, res, next) => {
   try {
@@ -830,6 +831,9 @@ export async function restartAriaServer(): Promise<void> {
       if (!watchersStarted) {
         watchersStarted = true;
         startLibraryWatchers();
+        void getDefaultPluginRuntimeHost()
+          .bootAll()
+          .catch((error) => console.warn("[plugins] boot failed:", error));
       }
       resolve();
     });

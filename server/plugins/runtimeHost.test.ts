@@ -1,0 +1,159 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { SourceError } from "../sources/contract";
+import { getSource, listSourceManifests } from "../sources/registry";
+import { PluginManager } from "./manager";
+import { PluginRuntimeHost } from "./runtimeHost";
+import { generateEd25519KeyPairForTests, packSignedPluginZip, signKillSwitchPayload } from "./security";
+
+describe("PluginRuntimeHost end-to-end registry, worker hot-upgrade & auto-rollback", () => {
+  const hosts: PluginRuntimeHost[] = [];
+  const dirsToClean: string[] = [];
+
+  afterEach(async () => {
+    while (hosts.length) {
+      await hosts.pop()!.disposeAll();
+    }
+    while (dirsToClean.length) {
+      await rm(dirsToClean.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function manifestJson(version: string) {
+    return JSON.stringify({
+      schemaVersion: 1,
+      id: "aria.source.demo-worker",
+      name: "Demo Worker Source",
+      version,
+      engines: { aria: ">=0.9.2 <2.0.0" },
+      runtime: "official-worker",
+      domains: ["source"],
+      entry: "dist/index.mjs",
+      sourceMeta: {
+        sourceId: "demo-worker",
+        shortLabel: "DemoW",
+      },
+      traits: ["source.core", "media.lyrics"],
+      permissions: {
+        network: ["cdn.demo.test"],
+        secrets: false,
+        storageQuotaMb: 8,
+        playbackEvents: false,
+        webviewLogin: false,
+      },
+    });
+  }
+
+  it("installs signed worker plugin into registry, serves live calls, auto-rolls back crashing upgrade, and enforces Kill Switch", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-rt-host-"));
+    dirsToClean.push(dataDir);
+    const keys = generateEd25519KeyPairForTests();
+    const manager = new PluginManager({ dataDir, ariaVersion: "0.9.2", publicKeyPem: keys.publicKeyPem });
+    const host = new PluginRuntimeHost(manager, { reapIntervalMs: 0 });
+    hosts.push(host);
+
+    const v1Zip = packSignedPluginZip(
+      {
+        "aria-plugin.json": manifestJson("1.0.0"),
+        "dist/index.mjs": `
+          export default async function activate() {
+            return {
+              source: {
+                async healthCheck() {
+                  return { ok: true };
+                },
+                async search(q) {
+                  return {
+                    tracks: [{
+                      id: "plugin:demo-worker:t1",
+                      title: "v1-" + q.query,
+                      artist: "DemoArtist",
+                      album: "DemoAlbum",
+                      duration: 200,
+                      quality: "FLAC",
+                      source: "plugin:demo-worker"
+                    }],
+                    artists: [],
+                    playlists: []
+                  };
+                },
+                async resolveStreamMeta(trackId) {
+                  return {
+                    url: "https://cdn.demo.test/" + trackId + ".flac",
+                    mimeType: "audio/flac",
+                    egress: "direct"
+                  };
+                },
+                async invokeExtension(action, payload) {
+                  return { action, echoed: payload, version: "1.0.0" };
+                }
+              }
+            };
+          }
+        `,
+      },
+      keys.privateKeyPem,
+    );
+
+    const summaryV1 = await host.installFromZip(v1Zip);
+    expect(summaryV1.currentVersion).toBe("1.0.0");
+    expect(listSourceManifests().some((m) => m.id === "plugin:demo-worker")).toBe(true);
+
+    // Execute live source calls through sources/registry.ts -> worker thread.
+    const sourceV1 = await getSource("plugin:demo-worker");
+    const pageV1 = await sourceV1.search({ query: "Aria", mode: "tracks", limit: 10, offset: 0 });
+    expect(pageV1.tracks[0]?.title).toBe("v1-Aria");
+
+    const streamMeta = await sourceV1.resolveStreamMeta("t1", { level: "lossless" });
+    expect(streamMeta).toMatchObject({
+      url: "https://cdn.demo.test/t1.flac",
+      egress: "direct",
+    });
+
+    const extResult = await sourceV1.invokeExtension?.("ping", { n: 42 });
+    expect(extResult).toEqual({ action: "ping", echoed: { n: 42 }, version: "1.0.0" });
+
+    const health = await host.healthCheck("aria.source.demo-worker");
+    expect(health).toMatchObject({ ok: true, workerActive: true, version: "1.0.0" });
+
+    // Hot-upgrade to v1.1.0 whose worker terminates on startup; two boot failures auto-rollback to 1.0.0.
+    const v2CrashZip = packSignedPluginZip(
+      {
+        "aria-plugin.json": manifestJson("1.1.0"),
+        "dist/index.mjs": `process.exit(1);\n`,
+      },
+      keys.privateKeyPem,
+    );
+    const summaryV2 = await host.installFromZip(v2CrashZip);
+    expect(summaryV2.currentVersion).toBe("1.1.0");
+    expect(summaryV2.previousVersion).toBe("1.0.0");
+
+    const sourceV2 = await getSource("plugin:demo-worker");
+    await expect(sourceV2.search({ query: "boom1", mode: "tracks", limit: 5, offset: 0 })).rejects.toBeInstanceOf(SourceError);
+    await expect(sourceV2.search({ query: "boom2", mode: "tracks", limit: 5, offset: 0 })).rejects.toBeInstanceOf(SourceError);
+
+    // Watchdog has automatically rolled back registry + disk state to 1.0.0!
+    const afterCrash = await host.getPlugin("aria.source.demo-worker");
+    expect(afterCrash?.currentVersion).toBe("1.0.0");
+    expect(afterCrash?.previousVersion).toBeNull();
+
+    const recoveredSource = await getSource("plugin:demo-worker");
+    const recoveredPage = await recoveredSource.search({ query: "Back", mode: "tracks", limit: 5, offset: 0 });
+    expect(recoveredPage.tracks[0]?.title).toBe("v1-Back");
+
+    // Kill Switch terminates worker and removes dynamic source from registry.
+    const ks = signKillSwitchPayload(
+      {
+        revision: 1,
+        issuedAt: "2026-12-03T18:00:00Z",
+        revoked: [{ pluginId: "aria.source.demo-worker", reason: "test revoke" }],
+      },
+      keys.privateKeyPem,
+    );
+    await host.applyKillSwitch(ks);
+    expect(host.runtime.getActiveWorkerInfo("aria.source.demo-worker")).toBeNull();
+    expect(listSourceManifests().some((m) => m.id === "plugin:demo-worker")).toBe(false);
+  });
+});

@@ -1,0 +1,355 @@
+import {
+  isBuiltinSourceId,
+  isPluginSourceId,
+  SourceError,
+  type MusicSource,
+  type SourceId,
+  type SourceManifest,
+  type SourceTrait,
+} from "../sources/contract";
+import { registerDynamicSource, unregisterDynamicSource } from "../sources/registry";
+import { HttpError } from "../utils/httpError";
+import {
+  getDefaultPluginManager,
+  type PluginManager,
+  type PluginSummary,
+} from "./manager";
+import { resolvePluginRelativePath, type AriaPluginManifest } from "./manifest";
+import { OfficialRuntime, type OfficialRuntimeOptions, type WorkerTarget } from "./officialRuntime";
+import type { KillSwitchState } from "./security";
+
+function resolvePluginSourceId(manifest: AriaPluginManifest): SourceId | null {
+  if (!manifest.domains.includes("source")) return null;
+  const candidate = manifest.sourceMeta?.sourceId ?? manifest.id.replace(/[^a-z0-9._-]/g, "-");
+  if (isBuiltinSourceId(candidate)) {
+    return null;
+  }
+  const normalized = isPluginSourceId(candidate) ? candidate : `plugin:${candidate}`;
+  return isPluginSourceId(normalized) ? normalized : null;
+}
+
+function buildSourceManifestFromPlugin(
+  plugin: PluginSummary,
+  sourceId: SourceId,
+): SourceManifest {
+  const traits: SourceTrait[] = plugin.manifest.traits ?? ["source.core"];
+  const domains = plugin.manifest.domains;
+  const hasTrait = (t: SourceTrait) => traits.includes(t);
+
+  return {
+    id: sourceId,
+    name: plugin.manifest.name,
+    shortName: plugin.manifest.sourceMeta?.shortLabel ?? plugin.manifest.name,
+    version: plugin.currentVersion,
+    artworkHosts: [...plugin.manifest.permissions.network],
+    traits,
+    capabilities: {
+      searchModes: ["tracks"],
+      playback: true,
+      lyrics: hasTrait("media.lyrics") || domains.includes("lyrics"),
+      wordLyrics: false,
+      account:
+        hasTrait("auth.qr") ||
+        hasTrait("auth.cookie") ||
+        hasTrait("auth.credentials"),
+      liked: hasTrait("collection.liked"),
+      playlistsRead: hasTrait("collection.playlists"),
+      playlistsWrite: false,
+      recommendations:
+        hasTrait("discovery.daily") ||
+        hasTrait("discovery.explore") ||
+        hasTrait("discovery.radar"),
+      artistDetail: false,
+      albumDetail: false,
+      qualitySelection: true,
+      videoPlayback: hasTrait("source.video"),
+      directShareable: true,
+    },
+  };
+}
+
+export class PluginRuntimeHost {
+  readonly manager: PluginManager;
+  readonly runtime: OfficialRuntime;
+  private readonly registeredSourceIds = new Map<string, SourceId>();
+
+  constructor(
+    manager: PluginManager = getDefaultPluginManager(),
+    runtimeOptions: Omit<OfficialRuntimeOptions, "onWorkerCrash"> = {},
+  ) {
+    this.manager = manager;
+    this.runtime = new OfficialRuntime(this.manager, {
+      ...runtimeOptions,
+      onWorkerCrash: async (pluginId, reason) => {
+        await this.handleWorkerCrash(pluginId, reason);
+      },
+    });
+  }
+
+  private async resolveWorkerTarget(pluginId: string): Promise<WorkerTarget> {
+    const plugin = await this.manager.getPlugin(pluginId);
+    if (!plugin) {
+      throw new HttpError(404, `未找到插件: ${pluginId}`, "PLUGIN_NOT_FOUND");
+    }
+    if (!plugin.enabled || plugin.state === "revoked" || plugin.state === "failed") {
+      throw new SourceError("UNAVAILABLE", `插件 ${pluginId} 当前不可用 (${plugin.state})`, {
+        source: this.registeredSourceIds.get(pluginId),
+      });
+    }
+    const entryPath = resolvePluginRelativePath(plugin.installPath, plugin.manifest.entry);
+    return {
+      pluginId: plugin.id,
+      version: plugin.currentVersion,
+      entryPath,
+      manifest: plugin.manifest,
+    };
+  }
+
+  private createWorkerMusicSourceAdapter(
+    pluginId: string,
+    sourceManifest: SourceManifest,
+  ): MusicSource {
+    const callSource = async <T>(
+      method: string,
+      args: unknown[],
+      signal?: AbortSignal,
+    ): Promise<T> => {
+      const target = await this.resolveWorkerTarget(pluginId);
+      return (await this.runtime.call(target, `source.${method}`, args, {
+        signal,
+        sourceId: sourceManifest.id,
+      })) as T;
+    };
+
+    return {
+      manifest: sourceManifest,
+      healthCheck: (instanceId) =>
+        callSource("healthCheck", instanceId ? [instanceId] : []),
+      search: (query, signal) => callSource("search", [query], signal),
+      resolveStreamMeta: async (trackId, options, signal) => {
+        this.runtime.markPlaybackActive(pluginId, true);
+        return callSource("resolveStreamMeta", [trackId, options], signal);
+      },
+      resolveVideoMeta: (trackId, options, signal) =>
+        callSource("resolveVideoMeta", [trackId, options], signal),
+      getLyrics: (trackId, signal) => callSource("getLyrics", [trackId], signal),
+      getAccount: (signal) => callSource("getAccount", [], signal),
+      getLikedTracks: () => callSource("getLikedTracks", []),
+      getPlaylists: () => callSource("getPlaylists", []),
+      getPlaylistTracks: (playlistId) => callSource("getPlaylistTracks", [playlistId]),
+      resolveLink: (url) => callSource("resolveLink", [url]),
+      setLike: (trackId, liked) => callSource("setLike", [trackId, liked]),
+      getArtistDetail: (artistId) => callSource("getArtistDetail", [artistId]),
+      getArtistAlbums: (artistId, limit, offset) =>
+        callSource("getArtistAlbums", [artistId, limit, offset]),
+      getArtistTracks: (artistId, limit, offset) =>
+        callSource("getArtistTracks", [artistId, limit, offset]),
+      getAlbum: (albumId) => callSource("getAlbum", [albumId]),
+      getDailyRecommendTracks: (_signal, options) =>
+        callSource("getDailyRecommendTracks", [options], _signal),
+      getRoamTracks: (limit, excludeIds, signal) =>
+        callSource("getRoamTracks", [limit, excludeIds], signal),
+      getDiscovery: (signal) => callSource("getDiscovery", [], signal),
+      saveCookie: (cookie) => callSource("saveCookie", [cookie]),
+      clearCookie: () => callSource("clearCookie", []),
+      startQrLogin: () => callSource("startQrLogin", []),
+      checkQrLogin: (key) => callSource("checkQrLogin", [key]),
+      invokeExtension: (action, payload) =>
+        callSource("invokeExtension", [action, payload]),
+    };
+  }
+
+  private syncPluginSummary(plugin: PluginSummary | null, pluginId: string): void {
+    const prevSourceId = this.registeredSourceIds.get(pluginId);
+
+    const canServeSource =
+      plugin !== null &&
+      plugin.enabled &&
+      plugin.state !== "revoked" &&
+      plugin.state !== "failed" &&
+      plugin.manifest.runtime === "official-worker";
+
+    const nextSourceId = canServeSource ? resolvePluginSourceId(plugin.manifest) : null;
+
+    if (prevSourceId && prevSourceId !== nextSourceId) {
+      unregisterDynamicSource(prevSourceId);
+      this.registeredSourceIds.delete(pluginId);
+    }
+
+    if (!canServeSource || !nextSourceId || !plugin) {
+      return;
+    }
+
+    const sourceManifest = buildSourceManifestFromPlugin(plugin, nextSourceId);
+    registerDynamicSource(
+      sourceManifest,
+      async () => this.createWorkerMusicSourceAdapter(plugin.id, sourceManifest),
+      { replace: true },
+    );
+    this.registeredSourceIds.set(plugin.id, nextSourceId);
+  }
+
+  async syncPlugin(pluginId: string): Promise<void> {
+    const plugin = await this.manager.getPlugin(pluginId);
+    if (!plugin || !plugin.enabled || plugin.state === "revoked" || plugin.state === "failed") {
+      await this.runtime.terminateWorker(pluginId);
+    }
+    this.syncPluginSummary(plugin, pluginId);
+  }
+
+  private async handleWorkerCrash(pluginId: string, reason: string): Promise<void> {
+    await this.manager.reportRuntimeCrash(pluginId, reason);
+    await this.syncPlugin(pluginId);
+  }
+
+  async bootAll(): Promise<void> {
+    await this.manager.init();
+    const plugins = await this.manager.listPlugins();
+    for (const plugin of plugins) {
+      this.syncPluginSummary(plugin, plugin.id);
+    }
+  }
+
+  async listPlugins(): Promise<PluginSummary[]> {
+    return this.manager.listPlugins();
+  }
+
+  async getPlugin(pluginId: string): Promise<PluginSummary | null> {
+    return this.manager.getPlugin(pluginId);
+  }
+
+  getKillSwitchSummary(): KillSwitchState {
+    return this.manager.getKillSwitchSummary();
+  }
+
+  async installFromZip(
+    zipBuffer: Buffer,
+    options: { allowPermissionExpansion?: boolean; allowUnsignedDev?: boolean } = {},
+  ): Promise<PluginSummary> {
+    const summary = await this.manager.installFromZip(zipBuffer, options);
+    await this.runtime.terminateWorker(summary.id);
+    this.syncPluginSummary(summary, summary.id);
+    return summary;
+  }
+
+  async setEnabled(pluginId: string, enabled: boolean): Promise<PluginSummary> {
+    const summary = await this.manager.setEnabled(pluginId, enabled);
+    if (!enabled) {
+      await this.runtime.terminateWorker(pluginId);
+    }
+    this.syncPluginSummary(summary, pluginId);
+    return summary;
+  }
+
+  async rollback(pluginId: string, reason?: string): Promise<PluginSummary> {
+    await this.runtime.terminateWorker(pluginId);
+    const summary = await this.manager.rollback(pluginId, reason);
+    this.syncPluginSummary(summary, pluginId);
+    return summary;
+  }
+
+  async reload(pluginId: string): Promise<{ plugin: PluginSummary; restarted: boolean }> {
+    const plugin = await this.manager.getPlugin(pluginId);
+    if (!plugin) {
+      throw new HttpError(404, `未找到插件: ${pluginId}`, "PLUGIN_NOT_FOUND");
+    }
+    const wasRunning = this.runtime.getActiveWorkerInfo(pluginId) !== null;
+    await this.runtime.terminateWorker(pluginId);
+    this.syncPluginSummary(plugin, pluginId);
+    return { plugin, restarted: wasRunning };
+  }
+
+  async healthCheck(pluginId: string): Promise<{
+    ok: boolean;
+    latencyMs: number;
+    workerActive: boolean;
+    version: string;
+    state: PluginSummary["state"];
+    reason?: string;
+  }> {
+    const plugin = await this.manager.getPlugin(pluginId);
+    if (!plugin) {
+      throw new HttpError(404, `未找到插件: ${pluginId}`, "PLUGIN_NOT_FOUND");
+    }
+    if (!plugin.enabled || plugin.state === "revoked" || plugin.state === "failed") {
+      return {
+        ok: false,
+        latencyMs: 0,
+        workerActive: false,
+        version: plugin.currentVersion,
+        state: plugin.state,
+        reason: plugin.lastError ?? `plugin state=${plugin.state}`,
+      };
+    }
+
+    const started = Date.now();
+    const target = await this.resolveWorkerTarget(pluginId);
+    const caps = await this.runtime.ensureStarted(target);
+    if (caps.sourceMethods.includes("healthCheck")) {
+      const result = (await this.runtime.call(target, "source.healthCheck", [])) as {
+        ok?: boolean;
+        reason?: string;
+      };
+      return {
+        ok: result?.ok !== false,
+        latencyMs: Date.now() - started,
+        workerActive: true,
+        version: plugin.currentVersion,
+        state: plugin.state,
+        ...(result?.reason ? { reason: result.reason } : {}),
+      };
+    }
+
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      workerActive: true,
+      version: plugin.currentVersion,
+      state: plugin.state,
+    };
+  }
+
+  async getPluginConfig(pluginId: string): Promise<Record<string, unknown>> {
+    return this.manager.getPluginConfig(pluginId);
+  }
+
+  async updatePluginConfig(
+    pluginId: string,
+    patch: Record<string, unknown>,
+  ): Promise<PluginSummary> {
+    return this.manager.updatePluginConfig(pluginId, patch);
+  }
+
+  async applyKillSwitch(
+    payload: unknown,
+  ): Promise<{ updated: boolean; state: KillSwitchState; revokedPlugins: string[] }> {
+    const res = await this.manager.applyKillSwitch(payload);
+    for (const pluginId of res.revokedPlugins) {
+      await this.syncPlugin(pluginId);
+    }
+    return res;
+  }
+
+  async uninstall(pluginId: string): Promise<{ removed: boolean }> {
+    await this.runtime.terminateWorker(pluginId);
+    this.syncPluginSummary(null, pluginId);
+    return this.manager.uninstall(pluginId);
+  }
+
+  async disposeAll(): Promise<void> {
+    await this.runtime.disposeAll();
+    for (const sourceId of this.registeredSourceIds.values()) {
+      unregisterDynamicSource(sourceId);
+    }
+    this.registeredSourceIds.clear();
+  }
+}
+
+let defaultRuntimeHost: PluginRuntimeHost | null = null;
+
+export function getDefaultPluginRuntimeHost(): PluginRuntimeHost {
+  if (!defaultRuntimeHost) {
+    defaultRuntimeHost = new PluginRuntimeHost(getDefaultPluginManager());
+  }
+  return defaultRuntimeHost;
+}
