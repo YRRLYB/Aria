@@ -30,6 +30,7 @@ import { SourceError } from "./sources/contract";
 import { getSource } from "./sources/registry";
 import { proxyAudioStream } from "./sources/streamProxy";
 import { createSourcesRouter } from "./routes/sources";
+import { createPluginsRouter } from "./routes/plugins";
 import { normalizeYoutubeProxyInput, youtubeCoverFetcher } from "./sources/youtube/client";
 import { HttpError } from "./utils/httpError";
 import { RemoteCoverCache } from "./remoteCoverCache";
@@ -130,6 +131,7 @@ app.use(
   "/api/sources",
   createSourcesRouter({ coverCaches: { netease: remoteCoverCache, qq: qqCoverCache, bilibili: bilibiliCoverCache, youtube: youtubeCoverCache } }),
 );
+app.use("/api/plugins", createPluginsRouter());
 
 app.get("/api/settings", async (_req, res, next) => {
   try {
