@@ -4,12 +4,18 @@ import { youtubeSource } from "../../../server/sources/youtube/source";
 import type { StoredYoutubeOauth } from "../../../server/types";
 
 export default defineAriaPlugin(async (ctx) => {
+  (
+    globalThis as { __ariaEnsureYoutubeProxyRelay?: (uri: string) => Promise<string | null> }
+  ).__ariaEnsureYoutubeProxyRelay = async (uri: string) =>
+    (await ctx.host?.resolveYoutubeProxyRelay(uri)) ?? null;
+
   configureYoutubeStateStore({
     readProxy: async () => {
       const config = await ctx.getConfig();
-      return typeof config.proxyUrl === "string" && config.proxyUrl.trim()
-        ? config.proxyUrl.trim()
-        : null;
+      if (typeof config.proxyUrl === "string" && config.proxyUrl.trim()) {
+        return config.proxyUrl.trim();
+      }
+      return (await ctx.host?.getYoutubeProxy()) ?? null;
     },
     readAuth: async () => {
       const [cookieRaw, oauthRaw] = await Promise.all([
@@ -24,13 +30,24 @@ export default defineAriaPlugin(async (ctx) => {
           oauth = null;
         }
       }
+      let cookie = cookieRaw ?? "";
+      if (!cookie || !oauth) {
+        const hostAuth = await ctx.host?.getSourceAuth().catch(() => null);
+        if (!cookie && typeof hostAuth?.youtubeCookie === "string" && hostAuth.youtubeCookie.trim()) {
+          cookie = hostAuth.youtubeCookie.trim();
+        }
+        if (!oauth && hostAuth?.youtubeOauth && typeof hostAuth.youtubeOauth === "object") {
+          oauth = hostAuth.youtubeOauth as StoredYoutubeOauth;
+        }
+      }
       return {
-        cookie: cookieRaw ?? "",
+        cookie,
         oauth,
       };
     },
     writeCookie: async (cookie: string) => {
       await ctx.secrets.set("cookie", cookie);
+      await ctx.host?.setSourceAuth({ youtubeCookie: cookie });
     },
     writeOauth: async (oauth: StoredYoutubeOauth | null, cookie?: string | null) => {
       if (oauth) {
@@ -38,12 +55,21 @@ export default defineAriaPlugin(async (ctx) => {
       } else {
         await ctx.secrets.delete("oauth");
       }
-      if (typeof cookie === "string" && cookie.trim()) {
-        await ctx.secrets.set("cookie", cookie.trim());
+      const nextCookie = typeof cookie === "string" && cookie.trim() ? cookie.trim() : null;
+      if (nextCookie) {
+        await ctx.secrets.set("cookie", nextCookie);
       }
+      await ctx.host?.setSourceAuth({
+        youtubeOauth: oauth,
+        ...(nextCookie ? { youtubeCookie: nextCookie } : {}),
+      });
     },
     clearAuth: async () => {
-      await Promise.all([ctx.secrets.delete("cookie"), ctx.secrets.delete("oauth")]);
+      await Promise.all([
+        ctx.secrets.delete("cookie"),
+        ctx.secrets.delete("oauth"),
+        ctx.host?.setSourceAuth({ youtubeCookie: null, youtubeOauth: null }),
+      ]);
     },
   });
 

@@ -9,6 +9,8 @@ import {
 import { getDefaultPluginRuntimeHost, PluginRuntimeHost } from "../plugins/runtimeHost";
 import { getCommunityShowcaseById, listCommunityShowcase } from "../plugins/communityShowcase";
 import { proxyAudioStream, type UpstreamStream } from "../sources/streamProxy";
+import { normalizeYoutubeProxyInput } from "../sources/youtube/client";
+import { updateStore } from "../store";
 import type { StreamEgress } from "../sources/contract";
 
 const RESOLVED_STREAM_TTL_MS = 20 * 60_000;
@@ -575,6 +577,19 @@ export function createPluginsRouter(
   router.put("/:pluginId/config", async (req, res, next) => {
     try {
       const patch = z.record(z.string(), z.unknown()).parse(req.body);
+      if (req.params.pluginId === "aria.source.youtube" && typeof patch.proxyUrl === "string") {
+        const rawProxy = patch.proxyUrl.trim();
+        const normalized = normalizeYoutubeProxyInput(rawProxy);
+        if (rawProxy && !normalized) {
+          throw new HttpError(
+            400,
+            "代理格式不正确：请填写端口（如 7890）、host:port 或 http:// 地址；目前仅支持 HTTP 代理",
+            "YOUTUBE_PROXY_INVALID",
+          );
+        }
+        patch.proxyUrl = normalized ?? "";
+        await updateStore((store) => ({ ...store, youtubeProxy: normalized }));
+      }
       const plugin = await controller.updatePluginConfig(req.params.pluginId, patch);
       res.json({ plugin, config: plugin.config });
     } catch (error) {

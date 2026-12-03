@@ -95,6 +95,7 @@ import {
   type BackupModuleKey,
 } from "@/lib/configBackup";
 import { canonicalTrackId, canonicalizeTrackForLibrary } from "@/lib/ariaRoomSync";
+import { formatPluginSourceDisplayName, setDynamicSourceLabels } from "@/lib/trackLabels";
 import { useLyricsSync } from "@/hooks/useLyricsSync";
 import { useNeteaseData } from "@/hooks/useNeteaseData";
 import { useQqData } from "@/hooks/useQqData";
@@ -328,6 +329,7 @@ export default function App() {
     return seeded;
   });
   const [likedTrackIds, setLikedTrackIds] = useState<Record<string, true>>({});
+  const [likedPluginTracks, setLikedPluginTracks] = useState<Record<string, Track>>({});
   const [activePalette, setActivePalette] = useState<CoverPalette>({ primary: idleTrack.accent, secondary: "#aeb7c6" });
   const [qualityLevel, setQualityLevel] = useState<QualityLevel>(
     initialPlayerCache.qualityLevel === "jymaster" ? "hires" : initialPlayerCache.qualityLevel ?? "hires",
@@ -597,6 +599,7 @@ export default function App() {
   );
   const [crossSourceDialogTrack, setCrossSourceDialogTrack] = useState<Track | null>(null);
   const [enabledOnlineSources, setEnabledOnlineSources] = useState<ReadonlySet<string> | null>(null);
+  const [enabledSourceLabels, setEnabledSourceLabels] = useState<Record<string, string>>({});
   const [batchRescueBusy, setBatchRescueBusy] = useState(false);
   const [batchRescueSummary, setBatchRescueSummary] = useState<string | null>(null);
   const [autoRescueBanner, setAutoRescueBanner] = useState<{
@@ -610,9 +613,15 @@ export default function App() {
     void api
       .listSources()
       .then((res) => {
-        setEnabledOnlineSources(
-          new Set(res.sources.filter((s) => s.enabled !== false).map((s) => s.id)),
-        );
+        const enabledList = res.sources.filter((s) => s.enabled !== false);
+        setEnabledOnlineSources(new Set(enabledList.map((s) => s.id)));
+        const nextLabels: Record<string, string> = {};
+        for (const item of enabledList) {
+          const clean = formatPluginSourceDisplayName(item.name);
+          if (clean) nextLabels[item.id] = clean;
+        }
+        setDynamicSourceLabels(nextLabels);
+        setEnabledSourceLabels(nextLabels);
       })
       .catch(() => undefined);
   }, []);
@@ -641,6 +650,11 @@ export default function App() {
     () => new Set(enabledOnlineSources ?? []),
     [enabledOnlineSources],
   );
+  const installedPluginSourceIds = useMemo(
+    () =>
+      [...installedOnlineSources].filter((id): id is `plugin:${string}` => id.startsWith("plugin:")),
+    [installedOnlineSources],
+  );
   const availableRecommendSources = useMemo(
     () =>
       (["netease", "qq", "youtube"] as const).filter((source) =>
@@ -655,15 +669,18 @@ export default function App() {
       ),
     [hasNetease, hasYoutube],
   );
-  const availableLikedSources = useMemo<Array<"local" | "netease" | "qq" | "bilibili" | "youtube">>(
+  const availableLikedSources = useMemo<
+    Array<"local" | "netease" | "qq" | "bilibili" | "youtube" | `plugin:${string}`>
+  >(
     () => [
       "local",
       ...(hasNetease ? (["netease"] as const) : []),
       ...(hasQq ? (["qq"] as const) : []),
       ...(hasBilibili ? (["bilibili"] as const) : []),
       ...(hasYoutube ? (["youtube"] as const) : []),
+      ...installedPluginSourceIds,
     ],
-    [hasNetease, hasQq, hasBilibili, hasYoutube],
+    [hasNetease, hasQq, hasBilibili, hasYoutube, installedPluginSourceIds],
   );
   const availablePlaylistSources = useMemo<Array<"super-mix" | "netease" | "qq" | "bilibili" | "youtube" | "local">>(
     () => [
@@ -1385,6 +1402,13 @@ export default function App() {
     [hasQq, qqData.likedTracks, qqData.playlistTracks, qqData.dailyTracks, qqData.roamTracks],
   );
   const bilibiliLibraryTracks = effectiveBilibiliLikedTracks;
+  const effectiveLikedPluginTracks = useMemo(
+    () =>
+      Object.values(likedPluginTracks).filter(
+        (track) => track.source.startsWith("plugin:") && installedOnlineSources.has(track.source),
+      ),
+    [installedOnlineSources, likedPluginTracks],
+  );
   const allTracks = useMemo(
     () =>
       mergeTracks([
@@ -1396,6 +1420,7 @@ export default function App() {
         ...effectiveBilibiliSearchTracks,
         ...effectiveYoutubeSearchTracks,
         ...effectivePluginSearchTracks,
+        ...effectiveLikedPluginTracks,
         ...privateCloudTracks,
         ...privateCloudSearchTracks,
         ...qqLibraryTracks,
@@ -1429,6 +1454,7 @@ export default function App() {
       effectiveYoutubeLikedTracks,
       effectiveYoutubePlaylistTracks,
       effectivePluginSearchTracks,
+      effectiveLikedPluginTracks,
       hasYoutube,
       youtubeData.dailyTracks,
       youtubeData.roamTracks,
@@ -1826,6 +1852,16 @@ export default function App() {
         : [],
     [hasNetease, neteaseLikedTracks],
   );
+  const pluginLikedTracksBySource = useMemo(() => {
+    const grouped: Record<string, Track[]> = {};
+    for (const pluginSourceId of installedPluginSourceIds) {
+      grouped[pluginSourceId] = [];
+    }
+    for (const track of effectiveLikedPluginTracks) {
+      (grouped[track.source] ??= []).push(track);
+    }
+    return grouped;
+  }, [effectiveLikedPluginTracks, installedPluginSourceIds]);
   const likedDisplayTracks = useMemo(
     () =>
       mergeTracks([
@@ -1834,6 +1870,7 @@ export default function App() {
         ...effectiveQqLikedTracks,
         ...effectiveBilibiliLikedTracks,
         ...effectiveYoutubeLikedTracks,
+        ...Object.values(pluginLikedTracksBySource).flat(),
       ]),
     [
       localLikedTracks,
@@ -1841,6 +1878,7 @@ export default function App() {
       effectiveQqLikedTracks,
       effectiveBilibiliLikedTracks,
       effectiveYoutubeLikedTracks,
+      pluginLikedTracksBySource,
     ],
   );
   const linkedLyricCount = useMemo(
@@ -3407,6 +3445,17 @@ export default function App() {
       return;
     }
     const likeKey = rawTrack ? canonicalTrackId(rawTrack) : trackId;
+    if (track?.source.startsWith("plugin:")) {
+      setLikedPluginTracks((current) => {
+        if (current[likeKey] || current[track.id]) {
+          const next = { ...current };
+          delete next[likeKey];
+          delete next[track.id];
+          return next;
+        }
+        return { ...current, [likeKey]: track };
+      });
+    }
     setLikedTrackIds((current) => {
       if (current[likeKey]) {
         const next = { ...current };
@@ -4329,6 +4378,13 @@ export default function App() {
       if (raw) {
         setLikedTrackIds(JSON.parse(raw) as Record<string, true>);
       }
+      const rawPluginLiked = window.localStorage.getItem("aria-liked-plugin-tracks");
+      if (rawPluginLiked) {
+        const parsed = JSON.parse(rawPluginLiked) as Record<string, Track>;
+        if (parsed && typeof parsed === "object") {
+          setLikedPluginTracks(parsed);
+        }
+      }
     } catch {
       // Ignore broken favorite state and start fresh.
     }
@@ -4358,9 +4414,10 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       window.localStorage.setItem("aria-liked-track-ids", JSON.stringify(likedTrackIds));
+      window.localStorage.setItem("aria-liked-plugin-tracks", JSON.stringify(likedPluginTracks));
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [likedTrackIds]);
+  }, [likedTrackIds, likedPluginTracks]);
 
   useEffect(() => {
     window.localStorage.setItem("aria-background-enabled", String(backgroundEnabled));
@@ -5363,6 +5420,7 @@ export default function App() {
                   mode={searchMode}
                   onModeChange={setSearchMode}
                   availableSources={installedOnlineSources}
+                  sourceLabels={enabledSourceLabels}
                   error={searchError}
                   total={searchTotal}
                   more={searchMore}
@@ -5440,6 +5498,7 @@ export default function App() {
                   qqTracks={effectiveQqLikedTracks}
                   bilibiliTracks={effectiveBilibiliLikedTracks}
                   youtubeTracks={effectiveYoutubeLikedTracks}
+                  pluginTracksBySource={pluginLikedTracksBySource}
                   neteaseConnected={neteaseConnected}
                   qqConnected={qqConnected}
                   bilibiliConnected={bilibiliConnected}
@@ -5448,6 +5507,7 @@ export default function App() {
                   youtubeError={hasYoutube ? youtubeData.listError : null}
                   refreshing={qqData.listLoading || bilibiliData.listLoading || youtubeData.listLoading}
                   availableSources={availableLikedSources}
+                  sourceLabels={enabledSourceLabels}
                   onRefresh={(source) => {
                     if (hasNetease && (source === "netease" || source === "all")) void refreshNeteaseData();
                     if (hasQq && (source === "qq" || source === "all")) void qqData.refresh();
@@ -5465,6 +5525,8 @@ export default function App() {
                   history={displayHistory}
                   activeTrackId={activeTrackId}
                   playing={playing}
+                  availableSources={installedOnlineSources}
+                  sourceLabels={enabledSourceLabels}
                   onPickTrack={chooseTrack}
                 />
               )}
@@ -6164,6 +6226,10 @@ export default function App() {
                     onPluginsChanged={() => {
                       refreshEnabledOnlineSources();
                       refreshPluginUpdateCount();
+                    }}
+                    onTrySearch={(searchKeyword) => {
+                      setSearchMode("tracks");
+                      submitSearch(searchKeyword);
                     }}
                   />
                 </Suspense>

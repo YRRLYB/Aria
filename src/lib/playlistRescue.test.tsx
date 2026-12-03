@@ -115,6 +115,6 @@ describe("RFC §5.3 plugin:* TrackKey parsing, unavailable snapshot markers & ba
     expect(markup).toContain("一键批量换源 (1)");
     expect(markup).toContain("来源插件未启用");
     expect(markup).toContain("Nightfall Reverie");
-    expect(markup).toContain("插件·lx-demo");
+    expect(markup).toContain("LX 换源");
   });
 });

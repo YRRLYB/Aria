@@ -57,7 +57,7 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
     }
   });
 
-  async function createHost(publicKeyPem: string) {
+  async function createHost(publicKeyPem?: string) {
     const dataDir = await mkdtemp(path.join(tmpdir(), "aria-closure-"));
     dirsToClean.push(dataDir);
     const manager = new PluginManager({
@@ -382,6 +382,85 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
         delete process.env.ARIA_PURE_CORE;
       } else {
         process.env.ARIA_PURE_CORE = prevPureCore;
+      }
+    }
+  });
+
+  it("bridges YouTube proxy, Windows relay, and cookie/config sync across worker_threads boundary", async () => {
+    const keys = generateEd25519KeyPairForTests();
+    const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+    const ytBuilt = await buildOfficialPluginZip("youtube", {
+      privateKeyPem: keys.privateKeyPem,
+    });
+
+    let connectCount = 0;
+    const relayServer = http.createServer((_req, res) => {
+      res.statusCode = 502;
+      res.end();
+    });
+    relayServer.on("connect", (_req, socket) => {
+      connectCount += 1;
+      socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => {
+      relayServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    servers.push(relayServer);
+    const relayAddr = relayServer.address();
+    const relayPort = typeof relayAddr === "object" && relayAddr ? relayAddr.port : 0;
+
+    const prevRelayFn = (
+      globalThis as { __ariaEnsureYoutubeProxyRelay?: (uri: string) => Promise<string | null> }
+    ).__ariaEnsureYoutubeProxyRelay;
+    (
+      globalThis as { __ariaEnsureYoutubeProxyRelay?: (uri: string) => Promise<string | null> }
+    ).__ariaEnsureYoutubeProxyRelay = async (uri: string) =>
+      uri.includes("7890") ? `http://127.0.0.1:${relayPort}` : null;
+
+    try {
+      storeState.store = { sources: {}, youtubeProxy: "http://127.0.0.1:7890" };
+      const host = await createHost(keys.publicKeyPem);
+      await host.installFromZip(ytBuilt.zipBuffer);
+
+      const yt = await getSource("youtube");
+      const acc = await yt.saveCookie?.("SID=test_sid; HSID=1; SSID=1; SAPISID=test_sapisid");
+      expect(acc?.connected).toBe(true);
+      expect(connectCount).toBeGreaterThanOrEqual(1);
+      expect(storeState.store.youtubeCookie).toBe("SID=test_sid; HSID=1; SSID=1; SAPISID=test_sapisid");
+
+      const app = express();
+      app.use(express.json());
+      app.use("/api/plugins", createPluginsRouter(host));
+      const apiServer = await startMockServer(app);
+      servers.push(apiServer.server);
+
+      const cfgRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.source.youtube/config`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ proxyUrl: "7891" }),
+      });
+      expect(cfgRes.status).toBe(200);
+      const cfgJson = (await cfgRes.json()) as { config: { proxyUrl?: string } };
+      expect(cfgJson.config.proxyUrl).toBe("http://127.0.0.1:7891");
+      expect(storeState.store.youtubeProxy).toBe("http://127.0.0.1:7891");
+
+      const badCfgRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.source.youtube/config`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ proxyUrl: "socks5://127.0.0.1:1080" }),
+      });
+      expect(badCfgRes.status).toBe(400);
+
+      await yt.clearCookie?.();
+      expect(storeState.store.youtubeCookie).toBeNull();
+    } finally {
+      if (prevRelayFn) {
+        (
+          globalThis as { __ariaEnsureYoutubeProxyRelay?: (uri: string) => Promise<string | null> }
+        ).__ariaEnsureYoutubeProxyRelay = prevRelayFn;
+      } else {
+        delete (globalThis as { __ariaEnsureYoutubeProxyRelay?: unknown }).__ariaEnsureYoutubeProxyRelay;
       }
     }
   });

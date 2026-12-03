@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Track } from "@/data/music";
+import { getSourceLabel } from "@/lib/trackLabels";
 import { cn } from "@/lib/utils";
 
 /**
@@ -92,6 +93,50 @@ export function PrivateCloudLogo({ className }: { className?: string }) {
   );
 }
 
+export function ItunesPluginLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#FA2D48" />
+      <path
+        d="M15.8 6.3v7.6a2.3 2.3 0 1 1-1.5-2.16V8.6l-4.6 1.05v5.55a2.3 2.3 0 1 1-1.5-2.16V7.9a.9.9 0 0 1 .7-.88l6.1-1.4a.7.7 0 0 1 .8.68Z"
+        fill="#fff"
+      />
+    </svg>
+  );
+}
+
+export function RadioPluginLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#6366F1" />
+      <circle cx="12" cy="13.5" r="1.6" fill="#fff" />
+      <path
+        d="M8.7 16.4a4.5 4.5 0 0 1 0-5.8m6.6 0a4.5 4.5 0 0 1 0 5.8M6.3 18.6a7.7 7.7 0 0 1 0-10.2m11.4 0a7.7 7.7 0 0 1 0 10.2"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function LxPluginLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#10B981" />
+      <path
+        d="M7.2 9.2h7.6l-2.1-2.1m4.1 7.7H9.2l2.1 2.1"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function PluginSourceLogo({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
@@ -134,8 +179,20 @@ export function AllSourcesLogo({ className }: { className?: string }) {
   );
 }
 
-export type SourceToggleOption = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube" | "super-mix";
-export type SourceLogoOption = Track["source"];
+export type SourceToggleOption =
+  | "all"
+  | "local"
+  | "cloud"
+  | "netease"
+  | "qq"
+  | "bilibili"
+  | "youtube"
+  | "super-mix"
+  | "privateCloud"
+  | "subsonic"
+  | "webdav"
+  | `plugin:${string}`;
+export type SourceLogoOption = Track["source"] | "privateCloud";
 
 const SOURCE_META: Record<string, { label: string; shortLabel: string }> = {
   all: { label: "全部", shortLabel: "全部" },
@@ -147,19 +204,24 @@ const SOURCE_META: Record<string, { label: string; shortLabel: string }> = {
   youtube: { label: "YouTube", shortLabel: "YT" },
   subsonic: { label: "私有云", shortLabel: "私有云" },
   webdav: { label: "WebDAV", shortLabel: "WebDAV" },
+  privateCloud: { label: "私有云", shortLabel: "私有云" },
   "super-mix": { label: "Super混合", shortLabel: "Super" },
 };
 
-function getSourceMeta(source: SourceLogoOption | "all" | "super-mix"): { label: string; shortLabel: string } {
-  if (source in SOURCE_META) return SOURCE_META[source]!;
-  if (source.startsWith("plugin:")) {
-    const shortId = source.slice("plugin:".length);
-    return {
-      label: shortId ? `插件·${shortId}` : "外部插件",
-      shortLabel: shortId.slice(0, 8) || "插件",
-    };
+function getSourceMeta(
+  source: SourceLogoOption | "all" | "super-mix",
+  customLabel?: string,
+): { label: string; shortLabel: string } {
+  if (customLabel?.trim()) {
+    const clean = customLabel.trim();
+    return { label: clean, shortLabel: clean };
   }
-  return { label: source, shortLabel: source };
+  if (source in SOURCE_META) return SOURCE_META[source]!;
+  const resolved = getSourceLabel(source);
+  return {
+    label: resolved,
+    shortLabel: resolved,
+  };
 }
 
 export function SourceLogo({ source, className }: { source: SourceLogoOption | "all" | "super-mix"; className?: string }) {
@@ -169,9 +231,15 @@ export function SourceLogo({ source, className }: { source: SourceLogoOption | "
   if (source === "bilibili") return <BilibiliLogo className={className} />;
   if (source === "youtube") return <YoutubeLogo className={className} />;
   if (source === "cloud") return <CloudLogo className={className} />;
-  if (source === "subsonic" || source === "webdav") return <PrivateCloudLogo className={className} />;
+  if (source === "subsonic" || source === "webdav" || source === "privateCloud") return <PrivateCloudLogo className={className} />;
   if (source === "super-mix") return <SuperMixLogo className={className} />;
-  if (source.startsWith("plugin:")) return <PluginSourceLogo className={className} />;
+  if (source.startsWith("plugin:")) {
+    const lower = source.toLowerCase();
+    if (lower.includes("itunes")) return <ItunesPluginLogo className={className} />;
+    if (lower.includes("radio")) return <RadioPluginLogo className={className} />;
+    if (lower.includes("lx")) return <LxPluginLogo className={className} />;
+    return <PluginSourceLogo className={className} />;
+  }
   return <LocalLogo className={className} />;
 }
 
@@ -204,11 +272,12 @@ export function SourceBadge({
 
 const lastIndicatorByGroup = new Map<string, { left: number; width: number }>();
 
-export function SourceToggle<T extends SourceToggleOption>({ value, onChange, options, counts, ariaLabel }: {
+export function SourceToggle<T extends SourceToggleOption>({ value, onChange, options, counts, labels, ariaLabel }: {
   value: T;
   onChange: (source: T) => void;
   options: T[];
   counts?: Partial<Record<T, number>>;
+  labels?: Partial<Record<string, string>>;
   ariaLabel: string;
 }) {
   // 滑块式切换：深色滑块在 logo 选项之间平滑滑动（融合界面一次只显示一个源）。
@@ -220,6 +289,7 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
   const buttonRefs = useRef(new Map<SourceToggleOption, HTMLButtonElement>());
   const optionsKey = options.join("|");
   const countsKey = counts ? options.map((source) => `${source}:${counts[source] ?? ""}`).join("|") : "";
+  const labelsKey = labels ? options.map((source) => `${source}:${labels[source] ?? ""}`).join("|") : "";
   const groupKey = `${ariaLabel}::${optionsKey}`;
   const initialPreviousRef = useRef(lastIndicatorByGroup.get(groupKey));
   const [indicator, setIndicator] = useState<{ left: number; width: number }>(
@@ -253,7 +323,7 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
       const frame = window.requestAnimationFrame(() => setAnimate(true));
       return () => window.cancelAnimationFrame(frame);
     }
-  }, [animate, syncIndicator, value, optionsKey, countsKey]);
+  }, [animate, syncIndicator, value, optionsKey, countsKey, labelsKey]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -262,56 +332,59 @@ export function SourceToggle<T extends SourceToggleOption>({ value, onChange, op
     observer.observe(container);
     for (const button of buttonRefs.current.values()) observer.observe(button);
     return () => observer.disconnect();
-  }, [syncIndicator, optionsKey]);
+  }, [syncIndicator, optionsKey, labelsKey]);
 
   return (
-    <div
-      ref={containerRef}
-      className="relative flex w-fit overflow-hidden rounded-full border border-white/70 bg-white/52 p-1 shadow-sm"
-      aria-label={ariaLabel}
-      role="tablist"
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-neutral-950 shadow-sm",
-          animate ? "transition-[width,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : "transition-none",
-        )}
-        style={{
-          width: indicator.width,
-          transform: `translateX(${indicator.left}px)`,
-          opacity: indicator.width > 0 ? 1 : 0,
-        }}
-      />
-      {options.map((source) => {
-        const active = value === source;
-        const count = counts?.[source];
-        return (
-          <button
-            key={source}
-            ref={(element) => {
-              if (element) buttonRefs.current.set(source, element);
-              else buttonRefs.current.delete(source);
-            }}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            className={cn(
-              "relative z-10 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium transition-colors",
-              active ? "text-white" : "text-neutral-500 hover:text-neutral-800",
-            )}
-            onClick={() => onChange(source)}
-          >
-            <SourceLogo source={source} className="size-4 shrink-0" />
-            <span>{SOURCE_META[source].label}</span>
-            {count !== undefined && (
-              <span className={cn("text-xs tabular-nums", active ? "text-white/75" : "text-neutral-400")}>
-                {count}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div className="no-scrollbar max-w-full overflow-x-auto">
+      <div
+        ref={containerRef}
+        className="relative flex w-fit overflow-hidden rounded-full border border-white/70 bg-white/52 p-1 shadow-sm"
+        aria-label={ariaLabel}
+        role="tablist"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-neutral-950 shadow-sm",
+            animate ? "transition-[width,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : "transition-none",
+          )}
+          style={{
+            width: indicator.width,
+            transform: `translateX(${indicator.left}px)`,
+            opacity: indicator.width > 0 ? 1 : 0,
+          }}
+        />
+        {options.map((source) => {
+          const active = value === source;
+          const count = counts?.[source];
+          const meta = getSourceMeta(source, labels?.[source]);
+          return (
+            <button
+              key={source}
+              ref={(element) => {
+                if (element) buttonRefs.current.set(source, element);
+                else buttonRefs.current.delete(source);
+              }}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={cn(
+                "relative z-10 flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium transition-colors",
+                active ? "text-white" : "text-neutral-500 hover:text-neutral-800",
+              )}
+              onClick={() => onChange(source)}
+            >
+              <SourceLogo source={source} className="size-4 shrink-0" />
+              <span>{meta.label}</span>
+              {count !== undefined && (
+                <span className={cn("text-xs tabular-nums", active ? "text-white/75" : "text-neutral-400")}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

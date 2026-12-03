@@ -5,7 +5,6 @@ import {
   Cloud,
   Disc3,
   FileText,
-  LayoutGrid,
   ListMusic,
   Music4,
   Play,
@@ -19,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { EmptyState, ArtistAvatar } from "@/components/music/shared";
-import { SourceLogo, type SourceLogoOption, type SourceToggleOption } from "./SourceLogos";
+import { SourceLogo, SourceToggle, type SourceLogoOption, type SourceToggleOption } from "./SourceLogos";
 import { artistSourceLabel, type ArtistSourceChannel, type ArtistSummary } from "@/lib/artists";
 import type { ProviderAlbum, ProviderPlaylist, ProviderUser } from "@/lib/api";
 import { mergeTracks } from "@/lib/playerPresentation";
@@ -63,6 +62,7 @@ export function SearchSurface({
   mode = "tracks",
   onModeChange,
   availableSources,
+  sourceLabels,
   error = null,
   total = 0,
   more = false,
@@ -97,6 +97,7 @@ export function SearchSurface({
   mode?: DiscoverySearchMode;
   onModeChange?: (mode: DiscoverySearchMode) => void;
   availableSources?: Set<string>;
+  sourceLabels?: Record<string, string>;
   error?: string | null;
   total?: number;
   more?: boolean;
@@ -125,53 +126,84 @@ export function SearchSurface({
       ]),
     [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, privateCloudTracks, pluginTracks],
   );
-  // 融合但不同时铺开：来源芯片切到单一源时，只显示该源的结果。
-  const [sourceFilter, setSourceFilter] = useState<"all" | SourceToggleOption | "bilibili" | "privateCloud" | "plugin">("all");
-  const hasPluginSources = useMemo(
-    () =>
-      pluginTracks.length > 0 ||
-      Boolean(availableSources && [...availableSources].some((id) => id.startsWith("plugin:"))),
-    [availableSources, pluginTracks.length],
-  );
-  const filteredSourceChips = useMemo(
-    () =>
-      (
-        [
-          ["all", "全部", null],
-          ["netease", "网易云", "netease"],
-          ["qq", "QQ 音乐", "qq"],
-          ["bilibili", "B站", "bilibili"],
-          ["youtube", "YouTube", "youtube"],
-          ["privateCloud", "私有云", "subsonic"],
-          ["plugin", "第三方插件", "plugin:community"],
-          ["local", "本地", "local"],
-        ] as const
-      ).filter(([value]) => {
-        if (!availableSources || value === "all" || value === "local") return true;
-        if (value === "privateCloud") {
-          return availableSources.has("subsonic") || availableSources.has("webdav");
+  // 融合但不同时铺开：长滑条切到单一源时，只显示该源的结果（每个第三方源作为独立音源平铺展示）。
+  const [sourceFilter, setSourceFilter] = useState<SourceToggleOption>("all");
+  const installedPluginSourceIds = useMemo(() => {
+    const ids = new Set<`plugin:${string}`>();
+    if (availableSources) {
+      for (const id of availableSources) {
+        if (id.startsWith("plugin:")) {
+          ids.add(id as `plugin:${string}`);
         }
-        if (value === "plugin") {
-          return hasPluginSources;
-        }
-        return availableSources.has(value);
-      }),
-    [availableSources, hasPluginSources],
-  );
+      }
+    }
+    for (const track of pluginTracks) {
+      if (track.source.startsWith("plugin:")) {
+        ids.add(track.source as `plugin:${string}`);
+      }
+    }
+    return [...ids];
+  }, [availableSources, pluginTracks]);
+
+  const toggleOptions = useMemo<SourceToggleOption[]>(() => {
+    const hasNetease = !availableSources || availableSources.has("netease");
+    const hasQq = !availableSources || availableSources.has("qq");
+    const hasBilibili = !availableSources || availableSources.has("bilibili");
+    const hasYoutube = !availableSources || availableSources.has("youtube");
+    const hasPrivateCloud =
+      !availableSources || availableSources.has("subsonic") || availableSources.has("webdav");
+    return [
+      "all",
+      ...(hasNetease ? (["netease"] as const) : []),
+      ...(hasQq ? (["qq"] as const) : []),
+      ...(hasBilibili ? (["bilibili"] as const) : []),
+      ...(hasYoutube ? (["youtube"] as const) : []),
+      ...installedPluginSourceIds,
+      ...(hasPrivateCloud ? (["privateCloud"] as const) : []),
+      "local",
+    ];
+  }, [availableSources, installedPluginSourceIds]);
+
+  const sourceCounts = useMemo<Partial<Record<SourceToggleOption, number>>>(() => {
+    const counts: Partial<Record<SourceToggleOption, number>> = {
+      all: tracks.length,
+      local: 0,
+      netease: 0,
+      qq: 0,
+      bilibili: 0,
+      youtube: 0,
+      privateCloud: 0,
+    };
+    for (const pluginId of installedPluginSourceIds) {
+      counts[pluginId] = 0;
+    }
+    for (const track of tracks) {
+      if (track.source === "subsonic" || track.source === "webdav") {
+        counts.privateCloud = (counts.privateCloud ?? 0) + 1;
+      } else if (track.source.startsWith("plugin:")) {
+        const key = track.source as `plugin:${string}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+      } else if (track.source in counts) {
+        const key = track.source as SourceToggleOption;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [installedPluginSourceIds, tracks]);
+
   useEffect(() => {
-    if (!filteredSourceChips.some(([value]) => value === sourceFilter)) {
+    if (!toggleOptions.includes(sourceFilter)) {
       setSourceFilter("all");
     }
-  }, [filteredSourceChips, sourceFilter]);
+  }, [toggleOptions, sourceFilter]);
+
   const filteredTracks = useMemo(
     () =>
       sourceFilter === "all"
         ? tracks
         : sourceFilter === "privateCloud"
           ? tracks.filter((track) => track.source === "subsonic" || track.source === "webdav")
-          : sourceFilter === "plugin"
-            ? tracks.filter((track) => track.source.startsWith("plugin:"))
-            : tracks.filter((track) => track.source === sourceFilter),
+          : tracks.filter((track) => track.source === sourceFilter),
     [tracks, sourceFilter],
   );
   // 本地没有分页；QQ 没有 total，只能按“是否满页”判断。切到“全部”时
@@ -214,10 +246,16 @@ export function SearchSurface({
     () => tracks.filter((track) => track.source === "subsonic" || track.source === "webdav"),
     [tracks],
   );
-  const pluginQueue = useMemo(
-    () => tracks.filter((track) => track.source.startsWith("plugin:")),
-    [tracks],
-  );
+  const pluginQueues = useMemo(() => {
+    const grouped = new Map<string, Track[]>();
+    for (const track of tracks) {
+      if (!track.source.startsWith("plugin:")) continue;
+      const list = grouped.get(track.source) ?? [];
+      list.push(track);
+      grouped.set(track.source, list);
+    }
+    return grouped;
+  }, [tracks]);
   const count =
     mode === "tracks" || mode === "lyrics"
       ? filteredTracks.length
@@ -279,26 +317,16 @@ export function SearchSurface({
               : `${count} 项结果`}
         </span>
       </div>
-      {(mode === "tracks" || mode === "lyrics") && filteredSourceChips.length > 2 && (
-        <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2" aria-label="搜索结果来源">
-          {filteredSourceChips.map(([value, label, logo]) => {
-            const active = sourceFilter === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={active}
-                className={cn(
-                  "aria-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium",
-                  active && "is-active",
-                )}
-                onClick={() => setSourceFilter(value)}
-              >
-                {logo ? <SourceLogo source={logo} className="size-3.5" /> : <LayoutGrid className="size-3.5" />}
-                {label}
-              </button>
-            );
-          })}
+      {(mode === "tracks" || mode === "lyrics") && toggleOptions.length > 2 && (
+        <div className="mt-4 min-w-0 shrink-0">
+          <SourceToggle
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            options={toggleOptions}
+            counts={sourceCounts}
+            labels={sourceLabels}
+            ariaLabel="搜索结果来源"
+          />
         </div>
       )}
       <div
@@ -339,7 +367,7 @@ export function SearchSurface({
                           : track.source === "subsonic" || track.source === "webdav"
                             ? privateCloudQueue
                             : track.source.startsWith("plugin:")
-                              ? pluginQueue
+                              ? (pluginQueues.get(track.source) ?? [track])
                               : neteaseQueue
                 }
                 onPickTrack={onPickTrack}

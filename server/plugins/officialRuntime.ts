@@ -4,6 +4,8 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { SourceId } from "../sources/contract";
 import { SourceError } from "../sources/contract";
+import { readStore, updateStore } from "../store";
+import type { StoredYoutubeOauth } from "../types";
 import { HttpError } from "../utils/httpError";
 import type { PluginManager } from "./manager";
 import type { AriaPluginManifest } from "./manifest";
@@ -120,6 +122,12 @@ function buildContext() {
       remove: (key) => callHost("storage.remove", [key]),
     },
     getConfig: () => callHost("config.get", []),
+    host: {
+      getYoutubeProxy: () => callHost("host.proxy.getYoutube", []),
+      resolveYoutubeProxyRelay: (uri) => callHost("host.proxy.resolveRelay", [uri]),
+      getSourceAuth: () => callHost("host.store.getSourceAuth", []),
+      setSourceAuth: (patch) => callHost("host.store.setSourceAuth", [patch]),
+    },
     http: {
       fetch: async (url, init = {}) => {
         const serialized = {
@@ -364,6 +372,86 @@ export class OfficialRuntime {
       }
       case "config.get": {
         return this.manager.getPluginConfig(pluginId);
+      }
+      case "host.proxy.getYoutube": {
+        if (slot.manifest.runtime !== "official-worker" || pluginId !== "aria.source.youtube") {
+          throw new HttpError(403, `插件 ${pluginId} 无权读取 YouTube 代理配置`, "PLUGIN_HOST_OP_FORBIDDEN");
+        }
+        const store = await readStore();
+        return store.youtubeProxy ?? null;
+      }
+      case "host.proxy.resolveRelay": {
+        if (slot.manifest.runtime !== "official-worker" || pluginId !== "aria.source.youtube") {
+          throw new HttpError(403, `插件 ${pluginId} 无权解析本地代理中继`, "PLUGIN_HOST_OP_FORBIDDEN");
+        }
+        const rawUri = String(args[0] ?? "").trim();
+        if (!rawUri) return null;
+        const relayFn = (
+          globalThis as { __ariaEnsureYoutubeProxyRelay?: (uri: string) => Promise<string | null> }
+        ).__ariaEnsureYoutubeProxyRelay;
+        if (typeof relayFn !== "function") return null;
+        return (await relayFn(rawUri)) ?? null;
+      }
+      case "host.store.getSourceAuth": {
+        if (slot.manifest.runtime !== "official-worker") {
+          throw new HttpError(403, `插件 ${pluginId} 无权访问宿主凭据存储`, "PLUGIN_HOST_OP_FORBIDDEN");
+        }
+        const store = await readStore();
+        if (pluginId === "aria.source.youtube") {
+          return {
+            youtubeCookie: store.youtubeCookie ?? null,
+            youtubeOauth: store.youtubeOauth ?? null,
+          };
+        }
+        if (pluginId === "aria.source.qq") {
+          return { qqCookie: store.qqCookie ?? null };
+        }
+        if (pluginId === "aria.source.bilibili") {
+          return { bilibiliCookie: store.bilibiliCookie ?? null };
+        }
+        return {};
+      }
+      case "host.store.setSourceAuth": {
+        if (slot.manifest.runtime !== "official-worker") {
+          throw new HttpError(403, `插件 ${pluginId} 无权写入宿主凭据存储`, "PLUGIN_HOST_OP_FORBIDDEN");
+        }
+        const patch = (args[0] && typeof args[0] === "object" ? args[0] : {}) as Record<string, unknown>;
+        await updateStore((store) => {
+          if (pluginId === "aria.source.youtube") {
+            return {
+              ...store,
+              ...("youtubeCookie" in patch
+                ? {
+                    youtubeCookie:
+                      typeof patch.youtubeCookie === "string" && patch.youtubeCookie.trim()
+                        ? patch.youtubeCookie.trim()
+                        : null,
+                  }
+                : {}),
+              ...("youtubeOauth" in patch
+                ? { youtubeOauth: (patch.youtubeOauth as StoredYoutubeOauth | null | undefined) ?? null }
+                : {}),
+            };
+          }
+          if (pluginId === "aria.source.qq" && "qqCookie" in patch) {
+            return {
+              ...store,
+              qqCookie:
+                typeof patch.qqCookie === "string" && patch.qqCookie.trim() ? patch.qqCookie.trim() : null,
+            };
+          }
+          if (pluginId === "aria.source.bilibili" && "bilibiliCookie" in patch) {
+            return {
+              ...store,
+              bilibiliCookie:
+                typeof patch.bilibiliCookie === "string" && patch.bilibiliCookie.trim()
+                  ? patch.bilibiliCookie.trim()
+                  : null,
+            };
+          }
+          return store;
+        });
+        return true;
       }
       case "http.fetch": {
         const url = String(args[0] ?? "");

@@ -218,6 +218,9 @@ app.put("/api/settings/youtube-proxy", async (req, res, next) => {
       throw new HttpError(400, "代理格式不正确：请填写端口（如 7890）、host:port 或 http:// 地址；目前仅支持 HTTP 代理", "YOUTUBE_PROXY_INVALID");
     }
     await updateStore((store) => ({ ...store, youtubeProxy: normalized }));
+    await getDefaultPluginRuntimeHost()
+      .updatePluginConfig("aria.source.youtube", { proxyUrl: normalized ?? "" })
+      .catch(() => undefined);
     res.json({ ok: true, youtubeProxy: normalized });
   } catch (error) {
     next(error);

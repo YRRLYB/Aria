@@ -12,6 +12,7 @@ import type { LocalPlaylist, LocalPlaylistRemoteRef, PlaylistInsertPosition } fr
 import { computeListeningInsights, formatListeningDuration } from "@/lib/listeningStats";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
 import { formatAudioDetail, mergeTracks } from "@/lib/playerPresentation";
+import { getSourceLabel } from "@/lib/trackLabels";
 import { providerTrackToUiTrack } from "@/lib/trackMappers";
 import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
@@ -25,9 +26,8 @@ import { SuperMixSurface, type SuperMixSurfaceProps } from "./SuperMixSurfaces";
 import { ArtistAvatar, CopyableTrackText, CoverArt, EmptyState } from "./shared";
 import { useTrackContextMenu } from "./TrackContextMenu";
 
-// 我喜欢页的来源筛选。YouTube v1 不提供账号收藏（capabilities.liked=false），
-// 因此这里显式列出四源，不随 SourceToggleOption 自动扩展。
-type LikedSource = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube";
+// 我喜欢页的来源筛选：支持本地、内置/官方音源，以及已安装的第三方插件音源（按各自真实名称展示）。
+type LikedSource = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube" | `plugin:${string}`;
 
 export function CollectionSurface({
   title,
@@ -121,6 +121,7 @@ export function LikedSurface({
   qqTracks,
   bilibiliTracks,
   youtubeTracks = [],
+  pluginTracksBySource = {},
   neteaseConnected,
   qqConnected,
   bilibiliConnected,
@@ -129,6 +130,7 @@ export function LikedSurface({
   youtubeError = null,
   refreshing = false,
   availableSources,
+  sourceLabels,
   onRefresh,
   onVisibleTracksChange,
   onPickTrack,
@@ -138,6 +140,7 @@ export function LikedSurface({
   qqTracks: Track[];
   bilibiliTracks: Track[];
   youtubeTracks?: Track[];
+  pluginTracksBySource?: Record<string, Track[]>;
   neteaseConnected: boolean;
   qqConnected: boolean;
   bilibiliConnected: boolean;
@@ -145,7 +148,8 @@ export function LikedSurface({
   bilibiliError?: string | null;
   youtubeError?: string | null;
   refreshing?: boolean;
-  availableSources?: Array<"local" | "netease" | "qq" | "bilibili" | "youtube">;
+  availableSources?: Array<Exclude<LikedSource, "all">>;
+  sourceLabels?: Record<string, string>;
   onRefresh?: (source: LikedSource) => void;
   onVisibleTracksChange?: (tracks: Track[]) => void;
   onPickTrack: (id: string, queue?: Track[]) => void;
@@ -155,6 +159,10 @@ export function LikedSurface({
     [availableSources],
   );
   const enabledSourceSet = useMemo(() => new Set<string>(resolvedAvailableSources), [resolvedAvailableSources]);
+  const installedPluginLikedSources = useMemo(
+    () => resolvedAvailableSources.filter((s): s is `plugin:${string}` => s.startsWith("plugin:")),
+    [resolvedAvailableSources],
+  );
   const hasOnlineSources = resolvedAvailableSources.some((source) => source !== "local");
   const toggleOptions = useMemo<LikedSource[]>(
     () => (hasOnlineSources ? ["all", ...resolvedAvailableSources] : ["local"]),
@@ -181,6 +189,11 @@ export function LikedSurface({
     connectionRef.current = { neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected };
   }, [neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected, likedSource, enabledSourceSet]);
 
+  const pluginAllTracks = useMemo(
+    () => installedPluginLikedSources.flatMap((pluginId) => pluginTracksBySource[pluginId] ?? []),
+    [installedPluginLikedSources, pluginTracksBySource],
+  );
+
   const allTracks = useMemo(
     () =>
       mergeTracks([
@@ -189,20 +202,23 @@ export function LikedSurface({
         ...(enabledSourceSet.has("qq") ? qqTracks : []),
         ...(enabledSourceSet.has("bilibili") ? bilibiliTracks : []),
         ...(enabledSourceSet.has("youtube") ? youtubeTracks : []),
+        ...pluginAllTracks,
       ]),
-    [enabledSourceSet, localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks],
+    [enabledSourceSet, localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, pluginAllTracks],
   );
   const sourceSummaryLabel = useMemo(() => {
-    const labels: Record<"local" | "netease" | "qq" | "bilibili" | "youtube", string> = {
+    const labels: Record<string, string> = {
       local: "本地",
       netease: "网易云",
       qq: "QQ 音乐",
       bilibili: "B站",
       youtube: "YouTube",
     };
-    return resolvedAvailableSources.map((s) => labels[s]).join("、");
-  }, [resolvedAvailableSources]);
-  const columns: Record<LikedSource, { title: string; subtitle: string; emptyText: string; tracks: Track[] }> = {
+    return resolvedAvailableSources
+      .map((s) => labels[s] ?? sourceLabels?.[s] ?? getSourceLabel(s))
+      .join("、");
+  }, [resolvedAvailableSources, sourceLabels]);
+  const columns: Record<"all" | "local" | "netease" | "qq" | "bilibili" | "youtube", { title: string; subtitle: string; emptyText: string; tracks: Track[] }> = {
     all: {
       title: "全部喜欢",
       subtitle: `${sourceSummaryLabel} 共 ${allTracks.length} 首`,
@@ -258,7 +274,33 @@ export function LikedSurface({
       tracks: bilibiliTracks,
     },
   };
-  const active = columns[likedSource];
+  const active = likedSource.startsWith("plugin:")
+    ? (() => {
+        const pluginLabel = sourceLabels?.[likedSource] ?? getSourceLabel(likedSource);
+        const pluginTracks = pluginTracksBySource[likedSource] ?? [];
+        return {
+          title: `${pluginLabel} 我喜欢`,
+          subtitle: `来自「${pluginLabel}」的本地红心收藏 · 共 ${pluginTracks.length} 首`,
+          emptyText: `暂无「${pluginLabel}」红心歌曲；在播放页点亮红心后会保存在这里。`,
+          tracks: pluginTracks,
+        };
+      })()
+    : columns[likedSource as keyof typeof columns];
+
+  const sourceCounts = useMemo<Partial<Record<LikedSource, number>>>(() => {
+    const map: Partial<Record<LikedSource, number>> = {
+      all: allTracks.length,
+      local: localTracks.length,
+      netease: neteaseTracks.length,
+      qq: qqTracks.length,
+      bilibili: bilibiliTracks.length,
+      youtube: youtubeTracks.length,
+    };
+    for (const pluginId of installedPluginLikedSources) {
+      map[pluginId] = pluginTracksBySource[pluginId]?.length ?? 0;
+    }
+    return map;
+  }, [allTracks.length, bilibiliTracks.length, installedPluginLikedSources, localTracks.length, neteaseTracks.length, pluginTracksBySource, qqTracks.length, youtubeTracks.length]);
 
   return (
     <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
@@ -276,8 +318,14 @@ export function LikedSurface({
             variant="glass"
             size="sm"
             onClick={() => onRefresh?.(likedSource)}
-            disabled={likedSource === "local" || refreshing}
-            title={likedSource === "local" ? "本地红心由播放页维护" : likedSource === "all" ? "同时同步已启用的在线音源" : "重新同步当前音源的喜欢列表"}
+            disabled={likedSource === "local" || likedSource.startsWith("plugin:") || refreshing}
+            title={
+              likedSource === "local" || likedSource.startsWith("plugin:")
+                ? "本地与扩展红心由播放页维护"
+                : likedSource === "all"
+                  ? "同时同步已启用的在线音源"
+                  : "重新同步当前音源的喜欢列表"
+            }
           >
             <RefreshCw className={cn(refreshing && "animate-spin")} />
             {refreshing ? "同步中…" : "同步红心"}
@@ -286,30 +334,17 @@ export function LikedSurface({
       </div>
 
       {hasOnlineSources && (
-        <div className="mt-5 shrink-0">
+        <div className="mt-5 min-w-0 shrink-0">
           <SourceToggle
             value={likedSource}
             onChange={(source) => {
-              if (
-                source === "all" ||
-                source === "local" ||
-                source === "netease" ||
-                source === "qq" ||
-                source === "bilibili" ||
-                source === "youtube"
-              ) {
-                setLikedSource(source);
+              if (toggleOptions.includes(source as LikedSource)) {
+                setLikedSource(source as LikedSource);
               }
             }}
             options={toggleOptions}
-            counts={{
-              all: allTracks.length,
-              local: localTracks.length,
-              netease: neteaseTracks.length,
-              qq: qqTracks.length,
-              bilibili: bilibiliTracks.length,
-              youtube: youtubeTracks.length,
-            }}
+            counts={sourceCounts}
+            labels={sourceLabels}
             ariaLabel="我喜欢来源"
           />
         </div>

@@ -802,6 +802,23 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+function normalizeSourceAccount<T extends SourceAccountSummary | null>(sourceId: string, account: T): T {
+  if (
+    sourceId === "youtube" &&
+    account &&
+    typeof account.avatarUrl === "string" &&
+    /^https?:\/\//i.test(account.avatarUrl)
+  ) {
+    return {
+      ...account,
+      avatarUrl: apiUrl(
+        `/api/sources/${encodeURIComponent(sourceId)}/cover?url=${encodeURIComponent(account.avatarUrl)}`,
+      ),
+    };
+  }
+  return account;
+}
+
 export const api = {
   resolveUrl(url: string) {
     return apiUrl(url);
@@ -1263,10 +1280,11 @@ export const api = {
       `/api/sources/${encodeURIComponent(sourceId)}/tracks/${encodeURIComponent(trackId)}/lyrics`,
     );
   },
-  getSourceAccount(sourceId: string) {
-    return request<{ account: SourceAccountSummary }>(
+  async getSourceAccount(sourceId: string) {
+    const res = await request<{ account: SourceAccountSummary }>(
       `/api/sources/${encodeURIComponent(sourceId)}/account`,
     );
+    return { account: normalizeSourceAccount(sourceId, res.account) };
   },
   getSourceLikedTracks(sourceId: string) {
     return request<{ tracks: ProviderTrack[] }>(`/api/sources/${encodeURIComponent(sourceId)}/liked`);
@@ -1287,11 +1305,12 @@ export const api = {
       { method: "POST", body: JSON.stringify({ url }) },
     );
   },
-  saveSourceCookie(sourceId: string, cookie: string) {
-    return request<{ ok: boolean; account: SourceAccountSummary }>(
+  async saveSourceCookie(sourceId: string, cookie: string) {
+    const res = await request<{ ok: boolean; account: SourceAccountSummary }>(
       `/api/sources/${encodeURIComponent(sourceId)}/cookie`,
       { method: "POST", body: JSON.stringify({ cookie }) },
     );
+    return { ...res, account: normalizeSourceAccount(sourceId, res.account) };
   },
   clearSourceCookie(sourceId: string) {
     return request<{ ok: boolean; account: SourceAccountSummary }>(
@@ -1312,14 +1331,18 @@ export const api = {
       method: "POST",
     });
   },
-  checkSourceQrLogin(sourceId: string, key: string) {
+  async checkSourceQrLogin(sourceId: string, key: string) {
     const params = new URLSearchParams({ key });
-    return request<{
+    const res = await request<{
       code: number;
       status: "waiting" | "scanned" | "expired" | "success";
       message: string;
       account: SourceAccountSummary | null;
     }>(`/api/sources/${encodeURIComponent(sourceId)}/qr/check?${params}`);
+    return {
+      ...res,
+      account: normalizeSourceAccount(sourceId, res.account),
+    };
   },
   setSourceLike(sourceId: string, trackId: string, liked: boolean) {
     return request<{ ok: boolean; liked: boolean }>(

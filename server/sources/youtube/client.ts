@@ -237,6 +237,7 @@ async function currentProxyDispatcher(): Promise<Dispatcher | null> {
     };
     streamMetaCache.clear();
     videoMetaCache.clear();
+    accountCache = null;
   }
   return proxyState.agent;
 }
@@ -702,7 +703,12 @@ export async function getYoutubeAccount(): Promise<YoutubeAccountState> {
   }
 
   const finalValue = value ?? { connected: false, nickname: null, userId: null, avatarUrl: null };
-  accountCache = { key: cacheKey, at: Date.now(), value: finalValue };
+  // 代理刚连上或临时波动时，不缓存“无头像无昵称”的降级结果，方便下一次立即重试恢复资料。
+  if (!(finalValue.connected && !finalValue.nickname && !finalValue.avatarUrl)) {
+    accountCache = { key: cacheKey, at: Date.now(), value: finalValue };
+  } else {
+    accountCache = null;
+  }
   return finalValue;
 }
 

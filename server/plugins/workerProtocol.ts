@@ -26,7 +26,11 @@ export type HostContextOp =
   | "storage.setJson"
   | "storage.remove"
   | "config.get"
-  | "http.fetch";
+  | "http.fetch"
+  | "host.proxy.getYoutube"
+  | "host.proxy.resolveRelay"
+  | "host.store.getSourceAuth"
+  | "host.store.setSourceAuth";
 
 export type HostToWorkerMessage =
   | {

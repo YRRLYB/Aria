@@ -36,6 +36,7 @@ export type MarketplaceTab = "discover" | "installed" | "community" | "docs";
 export type PluginMarketplaceViewProps = {
   onBack?: () => void;
   onPluginsChanged?: () => void;
+  onTrySearch?: (query: string) => void;
   initialTab?: MarketplaceTab;
   initialCatalog?: UiCatalogPlugin[];
   initialSubscriptions?: UiCommunitySubscription[];
@@ -60,6 +61,7 @@ function formatBytesLabel(bytes: number | null): string {
 export function PluginMarketplaceView({
   onBack,
   onPluginsChanged,
+  onTrySearch,
   initialTab = "discover",
   initialCatalog,
   initialSubscriptions,
@@ -881,13 +883,24 @@ export function PluginMarketplaceView({
                         </div>
 
                         {item.installed ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("installed")}
-                            className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
-                          >
-                            已安装
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {item.protocol === "musicfree" && onTrySearch && (
+                              <button
+                                type="button"
+                                onClick={() => onTrySearch(item.id.includes("radio") ? "jazz" : "周杰伦")}
+                                className="h-8 shrink-0 rounded-full bg-[var(--aria-accent)] px-3 text-xs font-medium text-white shadow-sm transition hover:opacity-90 active:scale-[0.97]"
+                              >
+                                去搜索试听
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("installed")}
+                              className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
+                            >
+                              已安装
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"

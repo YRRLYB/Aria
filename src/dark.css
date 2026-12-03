@@ -1189,6 +1189,12 @@ html.dark[data-window-material="translucent"] {
   color: #5eead4;
 }
 
+.dark .source-badge-plugin {
+  border-color: rgba(167, 139, 250, 0.32);
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+}
+
 .dark .history-search {
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(20, 21, 30, 0.88);

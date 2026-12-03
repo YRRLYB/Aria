@@ -85,6 +85,12 @@ export interface PluginContext<TConfig extends Record<string, unknown> = Record<
     remove(key: string): Promise<void>;
   };
   getConfig(): Promise<TConfig>;
+  readonly host?: {
+    getYoutubeProxy(): Promise<string | null>;
+    resolveYoutubeProxyRelay(uri: string): Promise<string | null>;
+    getSourceAuth(): Promise<Record<string, unknown>>;
+    setSourceAuth(patch: Record<string, unknown>): Promise<void>;
+  };
   requestWebviewAuth?(opts: {
     url: string;
     targetDomain: string;

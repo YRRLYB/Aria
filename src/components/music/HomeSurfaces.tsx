@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BarChart3, CalendarDays, Headphones, History, Play } from "lucide-react";
 import { AriaIcon } from "@/components/icons/aria";
 import { Badge } from "@/components/ui/badge";
@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { CopyableTrackText, CoverArt, EmptyState, StatTile } from "@/components/music/shared";
 import { useTrackContextMenu } from "@/components/music/TrackContextMenu";
-import { SourceBadge, SourceLogo, type SourceLogoOption } from "@/components/music/SourceLogos";
+import { SourceBadge, SourceLogo, SourceToggle, type SourceToggleOption } from "@/components/music/SourceLogos";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
 import { getSourceLabel } from "@/lib/trackLabels";
@@ -273,7 +273,7 @@ export function HomeSurface({
   );
 }
 
-type HistorySourceFilter = "all" | SourceLogoOption;
+type HistorySourceFilter = SourceToggleOption;
 
 function formatHistoryTimestamp(timestamp: number) {
   const date = new Date(timestamp);
@@ -296,17 +296,21 @@ export function HistorySurface({
   history,
   activeTrackId,
   playing = false,
+  availableSources,
+  sourceLabels,
   onPickTrack,
 }: {
   history: PlayHistoryEntry[];
   activeTrackId?: string;
   playing?: boolean;
+  availableSources?: Set<string>;
+  sourceLabels?: Record<string, string>;
   onPickTrack: (id: string, queue?: Track[]) => void;
 }) {
   const [sourceFilter, setSourceFilter] = useState<HistorySourceFilter>("all");
   const [filterQuery, setFilterQuery] = useState("");
 
-  const { totalPlays, todayCount, sourceCounts } = useMemo(() => {
+  const { totalPlays, todayCount, sourceCounts, toggleOptions, toggleCounts } = useMemo(() => {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const todayMs = todayStart.getTime();
@@ -322,18 +326,81 @@ export function HistorySurface({
       subsonic: 0,
       webdav: 0,
     };
+    const pluginIdsInHistory = new Set<`plugin:${string}`>();
     for (const entry of history) {
       plays += entry.count;
       if (entry.playedAt >= todayMs) today += 1;
       counts[entry.track.source] = (counts[entry.track.source] ?? 0) + 1;
+      if (entry.track.source.startsWith("plugin:")) {
+        pluginIdsInHistory.add(entry.track.source as `plugin:${string}`);
+      }
     }
-    return { totalPlays: plays, todayCount: today, sourceCounts: counts };
-  }, [history]);
+
+    const pluginIds = new Set<`plugin:${string}`>();
+    if (availableSources) {
+      for (const id of availableSources) {
+        if (id.startsWith("plugin:")) {
+          pluginIds.add(id as `plugin:${string}`);
+        }
+      }
+    }
+    for (const id of pluginIdsInHistory) {
+      pluginIds.add(id);
+    }
+
+    const officialSources = (["netease", "qq", "bilibili", "youtube"] as const).filter(
+      (id) => availableSources?.has(id) || (counts[id] ?? 0) > 0,
+    );
+    const privateCloudCount = (counts.subsonic ?? 0) + (counts.webdav ?? 0);
+    const hasPrivateCloud =
+      Boolean(availableSources?.has("subsonic") || availableSources?.has("webdav")) || privateCloudCount > 0;
+
+    const options: SourceToggleOption[] = [
+      "all",
+      "local",
+      ...officialSources,
+      ...pluginIds,
+      ...(hasPrivateCloud ? (["privateCloud"] as const) : []),
+      ...(counts.cloud > 0 ? (["cloud"] as const) : []),
+    ];
+
+    const perOptionCounts: Partial<Record<SourceToggleOption, number>> = {
+      all: history.length,
+      local: counts.local ?? 0,
+      cloud: counts.cloud ?? 0,
+      netease: counts.netease ?? 0,
+      qq: counts.qq ?? 0,
+      bilibili: counts.bilibili ?? 0,
+      youtube: counts.youtube ?? 0,
+      privateCloud: privateCloudCount,
+    };
+    for (const pluginId of pluginIds) {
+      perOptionCounts[pluginId] = counts[pluginId] ?? 0;
+    }
+
+    return {
+      totalPlays: plays,
+      todayCount: today,
+      sourceCounts: counts,
+      toggleOptions: options,
+      toggleCounts: perOptionCounts,
+    };
+  }, [availableSources, history]);
+
+  useEffect(() => {
+    if (!toggleOptions.includes(sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [toggleOptions, sourceFilter]);
 
   const filteredHistory = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     return history.filter((entry) => {
-      if (sourceFilter !== "all" && entry.track.source !== sourceFilter) return false;
+      if (sourceFilter === "privateCloud") {
+        if (entry.track.source !== "subsonic" && entry.track.source !== "webdav") return false;
+      } else if (sourceFilter !== "all" && entry.track.source !== sourceFilter) {
+        return false;
+      }
       if (!q) return true;
       const track = entry.track;
       return (
@@ -383,43 +450,28 @@ export function HistorySurface({
         </div>
       </header>
 
-      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按音源筛选历史">
-          {(
-            [
-              ["all", "全部", history.length, null],
-              ["local", "本地", sourceCounts.local, "local"],
-              ["netease", "网易云", sourceCounts.netease, "netease"],
-              ["qq", "QQ 音乐", sourceCounts.qq, "qq"],
-              ["bilibili", "B站", sourceCounts.bilibili, "bilibili"],
-              ["youtube", "YouTube", sourceCounts.youtube, "youtube"],
-              ...(sourceCounts.cloud > 0 ? [["cloud", "云盘", sourceCounts.cloud, "cloud"] as const] : []),
-            ] as const
-          ).filter(([source, _label, count]) => source === "all" || count > 0)
-            .map(([source, label, count, logo]) => {
-            const active = sourceFilter === source;
-            return (
-              <button
-                key={source}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSourceFilter(source)}
-                className={cn(
-                  "history-filter-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition",
-                  active && "is-active",
-                )}
-              >
-                {logo && <SourceLogo source={logo} className="size-3.5" />}
-                <span>{label}</span>
-                <span className="opacity-65 tabular-nums">{count}</span>
-              </button>
-            );
-          })}
+      {toggleOptions.length > 2 && (
+        <div className="mt-4 flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 max-w-full">
+            <SourceToggle
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              options={toggleOptions}
+              counts={toggleCounts}
+              labels={sourceLabels}
+              ariaLabel="按音源筛选历史"
+            />
+          </div>
+          {(sourceFilter !== "all" || filterQuery.trim()) && (
+            <span className="text-xs text-neutral-400">显示 {filteredHistory.length} 条记录</span>
+          )}
         </div>
-        {(sourceFilter !== "all" || filterQuery.trim()) && (
+      )}
+      {toggleOptions.length <= 2 && filterQuery.trim() && (
+        <div className="mt-4 flex shrink-0 justify-end">
           <span className="text-xs text-neutral-400">显示 {filteredHistory.length} 条记录</span>
-        )}
-      </div>
+        </div>
+      )}
 
       <VirtualHistoryList
         history={filteredHistory}
