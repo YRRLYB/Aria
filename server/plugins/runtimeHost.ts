@@ -336,6 +336,123 @@ export class PluginRuntimeHost {
     return this.manager.uninstall(pluginId);
   }
 
+  private async listActiveDomainTargets(
+    domain: PluginSummary["manifest"]["domains"][number],
+    predicate?: (plugin: PluginSummary) => boolean,
+  ): Promise<Array<{ plugin: PluginSummary; target: WorkerTarget }>> {
+    const plugins = await this.manager.listPlugins();
+    const targets: Array<{ plugin: PluginSummary; target: WorkerTarget }> = [];
+    for (const plugin of plugins) {
+      if (!plugin.enabled || plugin.state === "revoked" || plugin.state === "failed") continue;
+      if (plugin.manifest.runtime !== "official-worker") continue;
+      if (!plugin.manifest.domains.includes(domain)) continue;
+      if (predicate && !predicate(plugin)) continue;
+      const entryPath = resolvePluginRelativePath(plugin.installPath, plugin.manifest.entry);
+      targets.push({
+        plugin,
+        target: {
+          pluginId: plugin.id,
+          version: plugin.currentVersion,
+          entryPath,
+          manifest: plugin.manifest,
+        },
+      });
+    }
+    return targets;
+  }
+
+  async resolveStreamViaPlugins(
+    meta: TrackBasicMetaPayload,
+    preferredQuality?: string,
+  ): Promise<{ pluginId: string; streamMeta: Record<string, unknown> } | null> {
+    const targets = await this.listActiveDomainTargets("stream-resolver");
+    for (const { plugin, target } of targets) {
+      try {
+        const res = (await this.runtime.call(target, "streamResolver.resolve", [
+          meta,
+          preferredQuality,
+        ])) as Record<string, unknown> | null | undefined;
+        if (res && typeof res.url === "string" && res.url.length > 0) {
+          return { pluginId: plugin.id, streamMeta: res };
+        }
+      } catch {
+        // Ignore single resolver errors and try the next enabled resolver.
+      }
+    }
+    return null;
+  }
+
+  async searchLyricsViaPlugins(
+    meta: TrackBasicMetaPayload,
+  ): Promise<Array<{ pluginId: string; candidates: unknown[] }>> {
+    const targets = await this.listActiveDomainTargets("lyrics");
+    const out: Array<{ pluginId: string; candidates: unknown[] }> = [];
+    for (const { plugin, target } of targets) {
+      try {
+        const caps = await this.runtime.ensureStarted(target);
+        if (!caps.hasLyricsProvider) continue;
+        const candidates = (await this.runtime.call(target, "lyricsProvider.search", [meta])) as unknown[];
+        if (Array.isArray(candidates) && candidates.length > 0) {
+          out.push({ pluginId: plugin.id, candidates });
+        }
+      } catch {
+        // Isolate failing lyric provider.
+      }
+    }
+    return out;
+  }
+
+  async fetchLyricsViaPlugin(pluginId: string, candidateId: string): Promise<unknown> {
+    const target = await this.resolveWorkerTarget(pluginId);
+    return this.runtime.call(target, "lyricsProvider.fetch", [candidateId]);
+  }
+
+  async transformLyricsViaPlugins(
+    lines: unknown[],
+    meta: TrackBasicMetaPayload,
+  ): Promise<unknown[]> {
+    let current = lines;
+    const targets = await this.listActiveDomainTargets("lyrics");
+    for (const { target } of targets) {
+      try {
+        const caps = await this.runtime.ensureStarted(target);
+        if (!caps.hasLyricsProcessor) continue;
+        const next = (await this.runtime.call(target, "lyricsProcessor.transform", [
+          current,
+          meta,
+        ])) as unknown[];
+        if (Array.isArray(next)) current = next;
+      } catch {
+        // Preserve previous lines on processor failure.
+      }
+    }
+    return current;
+  }
+
+  async emitPlaybackEvent(
+    event: PlaybackBusEventPayload,
+  ): Promise<{ delivered: string[]; failed: string[] }> {
+    const targets = await this.listActiveDomainTargets(
+      "http-integration",
+      (plugin) => plugin.manifest.permissions.playbackEvents,
+    );
+    const delivered: string[] = [];
+    const failed: string[] = [];
+    await Promise.all(
+      targets.map(async ({ plugin, target }) => {
+        try {
+          const caps = await this.runtime.ensureStarted(target);
+          if (!caps.hasHttpIntegration) return;
+          await this.runtime.call(target, "httpIntegration.onPlaybackEvent", [event]);
+          delivered.push(plugin.id);
+        } catch {
+          failed.push(plugin.id);
+        }
+      }),
+    );
+    return { delivered, failed };
+  }
+
   async disposeAll(): Promise<void> {
     await this.runtime.disposeAll();
     for (const sourceId of this.registeredSourceIds.values()) {
@@ -344,6 +461,30 @@ export class PluginRuntimeHost {
     this.registeredSourceIds.clear();
   }
 }
+
+export type PlaybackBusEventPayload = {
+  type: "track_start" | "track_progress" | "track_end";
+  track: {
+    title: string;
+    artist: string;
+    album?: string;
+    durationSec?: number;
+    source?: string;
+    externalId?: string;
+  };
+  positionSec: number;
+  durationSec: number;
+  scrobbleEligible: boolean;
+};
+
+export type TrackBasicMetaPayload = {
+  title: string;
+  artist: string;
+  album?: string;
+  durationSec?: number;
+  source?: string;
+  externalId?: string;
+};
 
 let defaultRuntimeHost: PluginRuntimeHost | null = null;
 

@@ -9,7 +9,7 @@ import { useTrackContextMenu } from "@/components/music/TrackContextMenu";
 import { SourceBadge, SourceLogo, type SourceLogoOption } from "@/components/music/SourceLogos";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
-import { sourceLabel } from "@/lib/trackLabels";
+import { getSourceLabel } from "@/lib/trackLabels";
 import type { Track } from "@/data/music";
 import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
@@ -196,7 +196,7 @@ export function HomeSurface({
                 <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText>
               </p>
               <p className="mt-1 truncate text-xs font-medium uppercase tracking-[0.16em] text-white/58">
-                {activeTrack.album} · {sourceLabel[activeTrack.source]} · {formatAudioDetail(activeTrack)}
+                {activeTrack.album} · {getSourceLabel(activeTrack.source)} · {formatAudioDetail(activeTrack)}
               </p>
             </div>
           )}
@@ -312,7 +312,7 @@ export function HistorySurface({
     const todayMs = todayStart.getTime();
     let plays = 0;
     let today = 0;
-    const counts: Record<SourceLogoOption, number> = {
+    const counts: Record<string, number> = {
       local: 0,
       cloud: 0,
       netease: 0,
@@ -325,7 +325,7 @@ export function HistorySurface({
     for (const entry of history) {
       plays += entry.count;
       if (entry.playedAt >= todayMs) today += 1;
-      counts[entry.track.source] += 1;
+      counts[entry.track.source] = (counts[entry.track.source] ?? 0) + 1;
     }
     return { totalPlays: plays, todayCount: today, sourceCounts: counts };
   }, [history]);

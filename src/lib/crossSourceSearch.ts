@@ -68,14 +68,19 @@ export async function searchCrossSourceCandidates(params: {
 
   if (signal?.aborted) return sortCandidates(Array.from(byId.values()));
 
-  // 2. Discover enabled online sources
+  // 2. Discover enabled online & dynamic plugin sources
   let enabledIds: string[] = [...ONLINE_CROSS_SOURCES];
   try {
     const res = await api.listSources();
     const available = res.sources
-      .filter((s) => s.enabled !== false && s.capabilities.playback)
-      .map((s) => s.id)
-      .filter((id) => (ONLINE_CROSS_SOURCES as readonly string[]).includes(id));
+      .filter(
+        (s) =>
+          s.enabled !== false &&
+          s.capabilities.playback &&
+          s.id !== "subsonic" &&
+          s.id !== "webdav",
+      )
+      .map((s) => s.id);
     if (available.length > 0) {
       enabledIds = available;
     }

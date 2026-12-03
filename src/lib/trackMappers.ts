@@ -10,7 +10,7 @@ const LOCAL_DEFAULT_WAVEFORM = [28, 42, 64, 38, 72, 54, 46, 82, 58, 36, 68, 48];
 const PROVIDER_DEFAULT_WAVEFORM = [24, 40, 66, 48, 78, 56, 36, 84, 62, 42, 70, 52];
 const DEFAULT_AVAILABLE_LEVELS: NonNullable<Track["availableLevels"]> = ["standard", "higher", "exhigh"];
 const LOCAL_PLACEHOLDER_LYRICS: Track["lyrics"] = [];
-const PROVIDER_PLACEHOLDER_LYRICS: Record<"netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav", Track["lyrics"]> = {
+const PROVIDER_PLACEHOLDER_LYRICS: Record<string, Track["lyrics"]> = {
   netease: [],
   qq: [],
   bilibili: [],
@@ -91,10 +91,11 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     track.source === "bilibili" ||
     track.source === "youtube" ||
     track.source === "subsonic" ||
-    track.source === "webdav"
-      ? track.source
+    track.source === "webdav" ||
+    track.source.startsWith("plugin:")
+      ? (track.source as Track["source"])
       : "netease";
-  const trackKey = `${source}:${track.id}`;
+  const trackKey = track.id.startsWith(`${source}:`) ? track.id : `${source}:${track.id}`;
   const lyricsEnabled = source !== "bilibili" || BILIBILI_LYRICS_ENABLED;
   const cachedLyrics = lyricsEnabled ? readCachedLyrics(trackKey) : [];
 
@@ -114,11 +115,9 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     source,
     streamUrl: track.streamUrl
       ? api.resolveUrl(track.streamUrl)
-      : source === "bilibili"
-        ? api.getSourceStreamUrl("bilibili", track.id)
-        : source === "youtube"
-          ? api.getSourceStreamUrl("youtube", track.id)
-          : undefined,
+      : source === "bilibili" || source === "youtube" || source.startsWith("plugin:")
+        ? api.getSourceStreamUrl(source, track.id)
+        : undefined,
     videoUrl: track.videoUrl
       ? api.resolveUrl(track.videoUrl)
       : source === "bilibili" || source === "youtube"
@@ -129,7 +128,7 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     coverUrl: track.coverUrl
       ? source === "subsonic" || source === "webdav"
         ? api.resolveUrl(track.coverUrl)
-        : source === "qq" || source === "bilibili" || source === "youtube"
+        : source === "qq" || source === "bilibili" || source === "youtube" || source.startsWith("plugin:")
           ? api.getSourceCoverUrl(source, track.coverUrl)
           : api.getNeteaseCoverUrl(track.coverUrl)
       : undefined,
@@ -143,7 +142,7 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     accent,
     waveform: PROVIDER_DEFAULT_WAVEFORM,
     lyricStatus: !lyricsEnabled ? "missing" : cachedLyrics.length ? "linked" : "searchable",
-    lyrics: !lyricsEnabled ? [] : cachedLyrics.length ? cachedLyrics : PROVIDER_PLACEHOLDER_LYRICS[source],
+    lyrics: !lyricsEnabled ? [] : cachedLyrics.length ? cachedLyrics : (PROVIDER_PLACEHOLDER_LYRICS[source] ?? LOCAL_PLACEHOLDER_LYRICS),
   };
   return source === "youtube" ? applyYoutubeCachedAudioMeta(uiTrack) : uiTrack;
 }

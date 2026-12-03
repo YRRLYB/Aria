@@ -479,7 +479,8 @@ function deriveCanonicalStreamUrl(payload: AriaRoomTrackPayload): string | null 
       payload.source === "bilibili" ||
       payload.source === "youtube" ||
       payload.source === "subsonic" ||
-      payload.source === "webdav") &&
+      payload.source === "webdav" ||
+      payload.source.startsWith("plugin:")) &&
     pid
   ) {
     return `/api/sources/${payload.source}/tracks/${encodeURIComponent(pid)}/stream`;

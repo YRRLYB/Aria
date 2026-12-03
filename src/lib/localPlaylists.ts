@@ -1,5 +1,23 @@
-import type { Track } from "@/data/music";
+import type { PluginTrackSource, Track } from "@/data/music";
 import { createCachedQueueSnapshots } from "@/lib/playerPresentation";
+
+/**
+ * Extracts the canonical source prefix from either 2-segment built-in IDs
+ * (`netease:123`) or 3-segment plugin IDs (`plugin:lx-demo:song:123`).
+ */
+export function parseSourceFromTrackId(trackId: string): Track["source"] {
+  if (trackId.startsWith("plugin:")) {
+    const secondColon = trackId.indexOf(":", "plugin:".length);
+    if (secondColon > "plugin:".length) {
+      return trackId.slice(0, secondColon) as PluginTrackSource;
+    }
+  }
+  const firstColon = trackId.indexOf(":");
+  if (firstColon > 0) {
+    return trackId.slice(0, firstColon) as Track["source"];
+  }
+  return "local";
+}
 
 export const LOCAL_PLAYLISTS_STORAGE_KEY = "aria-local-playlists-v1";
 
@@ -23,7 +41,7 @@ export type SuperMixStrategy = "interleave" | "shuffle" | "sequential";
 
 export type SuperMixSourceRef = {
   key: string;
-  source: "local" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | PluginTrackSource;
   playlistId: string;
   name: string;
   coverUrl?: string | null;
@@ -245,7 +263,7 @@ export function mergeReferenceSync(
     .filter((trackId) => !syncedIds.has(trackId))
     .filter((trackId) => {
       const snapshot = playlist.trackSnapshots?.[trackId];
-      const source = snapshot?.source ?? (trackId.split(":")[0] as Track["source"]);
+      const source = snapshot?.source ?? parseSourceFromTrackId(trackId);
       return source !== "bilibili";
     });
   const manualSnapshots = manualTracks.length && playlist.trackSnapshots

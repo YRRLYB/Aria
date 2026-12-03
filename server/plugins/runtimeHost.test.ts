@@ -156,4 +156,114 @@ describe("PluginRuntimeHost end-to-end registry, worker hot-upgrade & auto-rollb
     expect(host.runtime.getActiveWorkerInfo("aria.source.demo-worker")).toBeNull();
     expect(listSourceManifests().some((m) => m.id === "plugin:demo-worker")).toBe(false);
   });
+
+  it("dispatches domain plugins (stream-resolver & http-integration playback events) cleanly", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-rt-domain-"));
+    dirsToClean.push(dataDir);
+    const keys = generateEd25519KeyPairForTests();
+    const manager = new PluginManager({ dataDir, ariaVersion: "0.9.2", publicKeyPem: keys.publicKeyPem });
+    const host = new PluginRuntimeHost(manager, { reapIntervalMs: 0 });
+    hosts.push(host);
+
+    const domainManifest = JSON.stringify({
+      schemaVersion: 1,
+      id: "aria.domain.combo",
+      name: "Domain Combo Plugin",
+      version: "1.0.0",
+      engines: { aria: ">=0.9.2" },
+      runtime: "official-worker",
+      domains: ["stream-resolver", "http-integration", "lyrics"],
+      entry: "dist/index.mjs",
+      permissions: {
+        network: [],
+        secrets: false,
+        storageQuotaMb: 4,
+        playbackEvents: true,
+        webviewLogin: false,
+      },
+    });
+
+    const domainZip = packSignedPluginZip(
+      {
+        "aria-plugin.json": domainManifest,
+        "dist/index.mjs": `
+          export default function activate(ctx) {
+            return {
+              streamResolver: {
+                async resolve(meta, preferredQuality) {
+                  if (meta.title === "Miss") return null;
+                  return {
+                    url: "https://cdn.resolved.test/" + encodeURIComponent(meta.title) + ".flac",
+                    mimeType: "audio/flac",
+                    quality: preferredQuality || "lossless",
+                    egress: "direct"
+                  };
+                }
+              },
+              lyricsProvider: {
+                async search(meta) {
+                  return [{ id: "lrc-1", title: meta.title, artist: meta.artist }];
+                },
+                async fetch(id) {
+                  return { id, lyrics: [{ time: "00:01.00", text: "Hello domain" }] };
+                }
+              },
+              httpIntegration: {
+                async onPlaybackEvent(event) {
+                  await ctx.storage.setJson("lastEvent", event);
+                }
+              }
+            };
+          }
+        `,
+      },
+      keys.privateKeyPem,
+    );
+
+    await host.installFromZip(domainZip);
+
+    const resolved = await host.resolveStreamViaPlugins(
+      { title: "Blue Bird", artist: "Ikimono", durationSec: 215 },
+      "lossless",
+    );
+    expect(resolved).toEqual({
+      pluginId: "aria.domain.combo",
+      streamMeta: {
+        url: "https://cdn.resolved.test/Blue%20Bird.flac",
+        mimeType: "audio/flac",
+        quality: "lossless",
+        egress: "direct",
+      },
+    });
+
+    await expect(
+      host.resolveStreamViaPlugins({ title: "Miss", artist: "Nobody" }),
+    ).resolves.toBeNull();
+
+    const lyricResults = await host.searchLyricsViaPlugins({
+      title: "Blue Bird",
+      artist: "Ikimono",
+    });
+    expect(lyricResults).toEqual([
+      {
+        pluginId: "aria.domain.combo",
+        candidates: [{ id: "lrc-1", title: "Blue Bird", artist: "Ikimono" }],
+      },
+    ]);
+
+    const eventRes = await host.emitPlaybackEvent({
+      type: "track_end",
+      track: { title: "Blue Bird", artist: "Ikimono", durationSec: 215 },
+      positionSec: 180,
+      durationSec: 215,
+      scrobbleEligible: true,
+    });
+    expect(eventRes).toEqual({ delivered: ["aria.domain.combo"], failed: [] });
+
+    const scopedStorage = await manager.getStorageForPlugin("aria.domain.combo");
+    await expect(scopedStorage.getJson("lastEvent")).resolves.toMatchObject({
+      type: "track_end",
+      scrobbleEligible: true,
+    });
+  });
 });

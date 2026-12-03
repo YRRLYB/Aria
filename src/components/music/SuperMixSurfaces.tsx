@@ -25,6 +25,7 @@ import { Input, SearchInput } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
+import { getSourceLabel } from "@/lib/trackLabels";
 import {
   resolveLocalPlaylistTracks,
   type LocalPlaylist,
@@ -69,7 +70,7 @@ export type SuperMixSurfaceProps = {
   headerTabs?: ReactNode;
 };
 
-const SOURCE_COLOR: Record<Track["source"], { label: string; color: string }> = {
+const SOURCE_COLOR: Record<string, { label: string; color: string }> = {
   netease: { label: "网易云", color: "#E60026" },
   qq: { label: "QQ 音乐", color: "#0DAF52" },
   bilibili: { label: "B站", color: "#00AEEC" },
@@ -79,6 +80,10 @@ const SOURCE_COLOR: Record<Track["source"], { label: string; color: string }> = 
   subsonic: { label: "私有云", color: "#0D9488" },
   webdav: { label: "WebDAV", color: "#0284C7" },
 };
+
+function getSourceColor(source: Track["source"]): { label: string; color: string } {
+  return SOURCE_COLOR[source] ?? { label: getSourceLabel(source), color: "#7C3AED" };
+}
 
 const STRATEGY_LABEL: Record<SuperMixStrategy, string> = {
   interleave: "交错轮播",
@@ -164,10 +169,10 @@ function SourceCompositionBar({
         {entries.map(([source, count]) => (
           <div
             key={source}
-            title={`${SOURCE_COLOR[source].label} · ${count} 首`}
+            title={`${getSourceColor(source).label} · ${count} 首`}
             style={{
               width: `${Math.max(4, (count / total) * 100)}%`,
-              backgroundColor: SOURCE_COLOR[source].color,
+              backgroundColor: getSourceColor(source).color,
             }}
             className="h-full transition-[width,background-color,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
           />
@@ -180,7 +185,7 @@ function SourceCompositionBar({
             className="inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-neutral-600 ring-1 ring-black/5"
           >
             <SourceLogo source={source} className="size-3" />
-            <span>{SOURCE_COLOR[source].label}</span>
+            <span>{getSourceColor(source).label}</span>
             <span className="tabular-nums text-neutral-400">{count}</span>
           </span>
         ))}
@@ -453,7 +458,7 @@ function SuperMixEditorDialog({
     return candidates.filter((item) => {
       if (sourceFilter !== "all" && item.source !== sourceFilter) return false;
       if (!keyword) return true;
-      return `${item.name} ${SOURCE_COLOR[item.source].label}`.toLowerCase().includes(keyword);
+      return `${item.name} ${getSourceColor(item.source).label}`.toLowerCase().includes(keyword);
     });
   }, [candidates, search, sourceFilter]);
 
@@ -1181,7 +1186,7 @@ function SuperMixDetail({
                   )}
                 >
                   <SourceLogo source={source} className="size-3.5" />
-                  <span>{SOURCE_COLOR[source].label}</span>
+                  <span>{getSourceColor(source).label}</span>
                   <span className="tabular-nums opacity-75">{count}</span>
                 </button>
               ))}

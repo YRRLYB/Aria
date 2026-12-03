@@ -20,8 +20,8 @@ export type ArtistSummary = {
 };
 
 export function trackSourceToArtistChannel(source: Track["source"]): ArtistSourceChannel {
-  if (source === "subsonic" || source === "webdav") return "privateCloud";
-  return source;
+  if (source === "subsonic" || source === "webdav" || source.startsWith("plugin:")) return "privateCloud";
+  return source as ArtistSourceChannel;
 }
 
 export function isUsableArtistCoverUrl(url?: string | null): url is string {

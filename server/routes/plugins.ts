@@ -46,6 +46,59 @@ export function createPluginsRouter(
     }
   });
 
+  router.post("/resolve-stream", async (req, res, next) => {
+    try {
+      const body = z
+        .object({
+          title: z.string().trim().min(1).max(300),
+          artist: z.string().trim().max(300).default(""),
+          album: z.string().trim().max(300).optional(),
+          durationSec: z.number().nonnegative().optional(),
+          source: z.string().max(80).optional(),
+          externalId: z.string().max(300).optional(),
+          preferredQuality: z.string().max(32).optional(),
+        })
+        .parse(req.body);
+      if (!runtimeHost) {
+        res.json({ match: null });
+        return;
+      }
+      const { preferredQuality, ...meta } = body;
+      const match = await runtimeHost.resolveStreamViaPlugins(meta, preferredQuality);
+      res.json({ match });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/playback-event", async (req, res, next) => {
+    try {
+      const body = z
+        .object({
+          type: z.enum(["track_start", "track_progress", "track_end"]),
+          track: z.object({
+            title: z.string().trim().min(1).max(300),
+            artist: z.string().trim().max(300).default(""),
+            album: z.string().trim().max(300).optional(),
+            durationSec: z.number().nonnegative().optional(),
+            source: z.string().max(80).optional(),
+            externalId: z.string().max(300).optional(),
+          }),
+          positionSec: z.number().nonnegative(),
+          durationSec: z.number().nonnegative(),
+          scrobbleEligible: z.boolean(),
+        })
+        .parse(req.body);
+      if (!runtimeHost) {
+        res.json({ delivered: [], failed: [] });
+        return;
+      }
+      res.json(await runtimeHost.emitPlaybackEvent(body));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post(
     "/install",
     express.raw({ type: ["application/zip", "application/octet-stream"], limit: "32mb" }),

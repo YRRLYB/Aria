@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, Link2, ListMusic, LoaderCircle, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, GripVertical, Link2, ListMusic, LoaderCircle, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,10 +9,12 @@ import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
 import type { LocalPlaylist, LocalPlaylistRemoteRef, PlaylistInsertPosition } from "@/lib/localPlaylists";
 import { resolveLocalPlaylistTracks } from "@/lib/localPlaylists";
+import { findUnavailableTracks } from "@/lib/playlistRescue";
 import { findPlaylistDuplicates } from "@/lib/playlistDedup";
 import { providerTrackToUiTrack } from "@/lib/trackMappers";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import { useVirtualRows } from "@/lib/virtualRows";
+import { cn } from "@/lib/utils";
 import { PlaylistTrackBrowser, type PickerPlaylistCatalog } from "./PlaylistTrackBrowser";
 import { CopyableTrackText, CoverArt, EmptyState } from "./shared";
 import { SourceBadge } from "./SourceLogos";
@@ -36,6 +38,12 @@ export type LocalPlaylistSurfaceProps = {
   onPickTrack: (id: string, queue?: Track[]) => void;
   pickerCatalog?: Omit<PickerPlaylistCatalog, "allTracks">;
   headerTabs?: ReactNode;
+  enabledOnlineSources?: ReadonlySet<string> | null;
+  rescuedTrackIds?: ReadonlySet<string> | null;
+  onRescueTrack?: (track: Track) => void;
+  onBatchRescueTracks?: (tracks: Track[]) => void;
+  batchRescueBusy?: boolean;
+  batchRescueSummary?: string | null;
 };
 
 export function LocalPlaylistSurface(props: LocalPlaylistSurfaceProps) {
@@ -142,6 +150,12 @@ export function LocalPlaylistDetail({
   onPickTrack,
   pickerCatalog,
   backLabel = "返回 Aria 歌单",
+  enabledOnlineSources,
+  rescuedTrackIds,
+  onRescueTrack,
+  onBatchRescueTracks,
+  batchRescueBusy = false,
+  batchRescueSummary,
 }: LocalPlaylistSurfaceProps & { playlist: LocalPlaylist; backLabel?: string }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -154,6 +168,14 @@ export function LocalPlaylistDetail({
   const virtual = useVirtualRows({ count: selectedTracks.length, rowHeight: 80, overscan: 8 });
   const selectedIds = useMemo(() => new Set(playlist.trackIds), [playlist.trackIds]);
   const dedup = useMemo(() => findPlaylistDuplicates(selectedTracks), [selectedTracks]);
+  const unavailableTracks = useMemo(
+    () => findUnavailableTracks(selectedTracks, enabledOnlineSources, rescuedTrackIds),
+    [selectedTracks, enabledOnlineSources, rescuedTrackIds],
+  );
+  const unavailableIdSet = useMemo(
+    () => new Set(unavailableTracks.map((track) => track.id)),
+    [unavailableTracks],
+  );
 
   function moveTrack(trackId: string, destination: number) {
     if (!onReorder) return;
@@ -214,6 +236,18 @@ export function LocalPlaylistDetail({
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button size="sm" onClick={() => setPickerOpen(true)}><Plus />添加歌曲</Button>
+            {unavailableTracks.length > 0 && onBatchRescueTracks && (
+              <Button
+                variant="glass"
+                size="sm"
+                disabled={batchRescueBusy}
+                title="利用曲目元数据快照批量跨源匹配可用音源"
+                onClick={() => onBatchRescueTracks(unavailableTracks)}
+              >
+                {batchRescueBusy ? <LoaderCircle className="animate-spin" /> : <ArrowLeftRight />}
+                一键批量换源 ({unavailableTracks.length})
+              </Button>
+            )}
             {dedup.removableTracks.length > 0 && (
               <Button
                 variant="glass"
@@ -249,12 +283,14 @@ export function LocalPlaylistDetail({
           </div>
         </div>
         {syncError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600">{syncError}</p>}
+        {batchRescueSummary && <p className="rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700">{batchRescueSummary}</p>}
       </div>
       <div ref={virtual.containerRef} className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="relative" style={{ height: virtual.totalHeight }}>
           {virtual.rows.map(({ index, offsetTop }) => {
             const track = selectedTracks[index];
             if (!track) return null;
+            const sourceUnavailable = unavailableIdSet.has(track.id);
             return (
               <div
                 key={track.id}
@@ -279,7 +315,10 @@ export function LocalPlaylistDetail({
                   draggedId.current = null;
                 }}
                 onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onPickTrack(track.id, selectedTracks); } }}
-                className="aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[2rem_3rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left"
+                className={cn(
+                  "aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[2rem_3rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left",
+                  sourceUnavailable && "opacity-65",
+                )}
                 style={{ top: offsetTop }}
                 data-track-context-row="true"
                 onClick={() => onPickTrack(track.id, selectedTracks)}
@@ -298,9 +337,28 @@ export function LocalPlaylistDetail({
                   <p className="truncate text-sm text-neutral-500" title={`${track.artist} · ${track.album}`}>{track.artist} · {track.album}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {sourceUnavailable && (
+                    <Badge className="h-6 border-amber-500/25 bg-amber-500/12 px-2 text-[11px] text-amber-700">
+                      来源插件未启用
+                    </Badge>
+                  )}
                   <SourceBadge source={track.source} compact />
                   <Badge className="hidden shrink-0 whitespace-nowrap md:inline-flex">{formatAudioDetail(track)}</Badge>
                   <span className="hidden shrink-0 text-sm tabular-nums text-neutral-500 sm:inline">{track.duration}</span>
+                  {sourceUnavailable && onRescueTrack && (
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      title="通过元数据快照跨源换源"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onRescueTrack(track);
+                      }}
+                    >
+                      <ArrowLeftRight className="size-3.5" />
+                      换源
+                    </Button>
+                  )}
                   {onReorder && (
                     <>
                       <Button variant="ghost" size="icon" title="上移" aria-label={`上移 ${track.title}`} disabled={index === 0} onClick={(event) => { event.stopPropagation(); moveTrack(track.id, index - 1); }}><ArrowUp className="size-3.5" /></Button>

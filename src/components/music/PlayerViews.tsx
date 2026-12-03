@@ -43,7 +43,7 @@ import {
   type CoverPalette,
   type QualityLevel,
 } from "@/lib/playerPresentation";
-import { sourceLabel } from "@/lib/trackLabels";
+import { getSourceLabel } from "@/lib/trackLabels";
 import { formatYoutubeVideoOffset } from "@/lib/youtubeVideoOffset";
 import { BILIBILI_LYRICS_ENABLED, BILIBILI_VIDEO_ENABLED, canPlayTrackVideo, isStandaloneMvSource } from "@/lib/features";
 import { getPlaybackTime, subscribePlaybackTime, usePlaybackTime } from "@/lib/playbackClock";
@@ -466,7 +466,7 @@ function PlayerVideoCurtain({
         activeTrack.source === "youtube"
           ? "YouTube 实时视频舞台"
           : isStandaloneMvSource(activeTrack.source)
-            ? `${sourceLabel[activeTrack.source]}官方 MV 舞台`
+            ? `${getSourceLabel(activeTrack.source)}官方 MV 舞台`
             : "B站实时视频舞台"
       }
     >
@@ -497,8 +497,8 @@ function PlayerVideoCurtain({
               {youtubeWebviewActive
                 ? `YouTube Music · 音画融合${youtubeActiveQuality ? ` · ${youtubeActiveQuality}` : ""}`
                 : isStandaloneMvSource(activeTrack.source)
-                  ? `${sourceLabel[activeTrack.source]} · 官方 MV ${immersive ? "沉浸播放" : "原声播放"}`
-                  : `${sourceLabel[activeTrack.source]} · MV ${immersive ? "沉浸画面" : "实时画面"} · ${exclusiveMode ? "直通播放" : "独立音频输出"}`}
+                  ? `${getSourceLabel(activeTrack.source)} · 官方 MV ${immersive ? "沉浸播放" : "原声播放"}`
+                  : `${getSourceLabel(activeTrack.source)} · MV ${immersive ? "沉浸画面" : "实时画面"} · ${exclusiveMode ? "直通播放" : "独立音频输出"}`}
             </span>
           </p>
           <h2 className={cn("mt-1 truncate text-base font-semibold sm:text-lg", immersive ? "text-white" : "text-neutral-950")} title={activeTrack.title}>
@@ -1072,7 +1072,7 @@ export function PlayerSurface({
               <div className="min-w-0 flex-1 py-0.5">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-neutral-500">
                   <span className="truncate">
-                    {sourceLabel[activeTrack.source]} · {exclusiveMode ? "直通" : crossSourceActive ? "跨源中" : "正在播放"}
+                    {getSourceLabel(activeTrack.source)} · {exclusiveMode ? "直通" : crossSourceActive ? "跨源中" : "正在播放"}
                   </span>
                   {onOpenCrossSource && activeTrack.id !== "idle" && (
                     <button
@@ -1080,7 +1080,7 @@ export function PlayerSurface({
                       onClick={onOpenCrossSource}
                       title={
                         crossSourceActive
-                          ? `当前已跨源至 ${sourceLabel[crossSourceActive.source]}（点击更换或恢复原音源）`
+                          ? `当前已跨源至 ${getSourceLabel(crossSourceActive.source)}（点击更换或恢复原音源）`
                           : "跨源搜索并无缝切换其他可用音源"
                       }
                       className={cn(
@@ -1091,7 +1091,7 @@ export function PlayerSurface({
                       )}
                     >
                       <ArrowLeftRight className="size-3" />
-                      {crossSourceActive ? `已换源 (${sourceLabel[crossSourceActive.source]})` : "换源"}
+                      {crossSourceActive ? `已换源 (${getSourceLabel(crossSourceActive.source)})` : "换源"}
                     </button>
                   )}
                   {crossSourceActive && onClearCrossSource && (
@@ -1886,7 +1886,7 @@ export function ImmersivePlayerView({
           <div className="relative z-10 grid h-full grid-rows-[auto_minmax(0,1fr)_auto] px-6 py-6 lg:px-10 2xl:px-14">
             <div className="aria-immersive-header flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="whitespace-nowrap text-sm text-white/55">{sourceLabel[activeTrack.source]} · {formatAudioDetail(activeTrack)}</p>
+                <p className="whitespace-nowrap text-sm text-white/55">{getSourceLabel(activeTrack.source)} · {formatAudioDetail(activeTrack)}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {BILIBILI_VIDEO_ENABLED && activeTrack.videoUrl && (

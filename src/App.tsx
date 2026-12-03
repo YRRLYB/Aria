@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Clock3, FastForward, Headphones, Heart, Maximize2, Minus, Moon, Plus, Radio, Rewind, Search, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, UserRound, Volume2, VolumeX, X } from "lucide-react";
@@ -179,7 +179,8 @@ import { readSearchHistory, recordSearchHistory, removeSearchHistoryItem, writeS
 import { materializeQueueIds, mergeQueueTrackSources, orderedQueueIds, playableTracks } from "@/lib/playQueue";
 import { matchesShortcut, readKeyboardShortcuts, shortcutDefinitions, writeKeyboardShortcuts, type KeyboardShortcuts, type ShortcutCommand } from "@/lib/keyboardShortcuts";
 import { cachedArtworkUrl, directArtworkUrl } from "@/lib/coverUrl";
-import { sourceLabel } from "@/lib/trackLabels";
+import { getSourceLabel } from "@/lib/trackLabels";
+import { batchRescueTracks } from "@/lib/playlistRescue";
 import { updateTracksById } from "@/lib/trackUpdates";
 import { createDebouncedTask } from "@/lib/debouncedTask";
 import {
@@ -574,12 +575,73 @@ export default function App() {
     readAutoCrossSourceEnabled(),
   );
   const [crossSourceDialogTrack, setCrossSourceDialogTrack] = useState<Track | null>(null);
+  const [enabledOnlineSources, setEnabledOnlineSources] = useState<ReadonlySet<string> | null>(null);
+  const [batchRescueBusy, setBatchRescueBusy] = useState(false);
+  const [batchRescueSummary, setBatchRescueSummary] = useState<string | null>(null);
   const [autoRescueBanner, setAutoRescueBanner] = useState<{
     originTrackId: string;
     targetSource: Track["source"];
     targetQuality: Track["quality"];
   } | null>(null);
   const autoRescueAttemptedRef = useRef<Set<string>>(new Set());
+
+  const refreshEnabledOnlineSources = useCallback(() => {
+    void api
+      .listSources()
+      .then((res) => {
+        setEnabledOnlineSources(
+          new Set(res.sources.filter((s) => s.enabled !== false).map((s) => s.id)),
+        );
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "playlists" || activeView === "settings" || enabledOnlineSources === null) {
+      refreshEnabledOnlineSources();
+    }
+  }, [activeView, enabledOnlineSources, refreshEnabledOnlineSources]);
+
+  const rescuedTrackIds = useMemo(
+    () =>
+      new Set([
+        ...Object.keys(crossSourceBindings),
+        ...Object.keys(sessionCrossSourceBindings),
+      ]),
+    [crossSourceBindings, sessionCrossSourceBindings],
+  );
+
+  async function handleBatchRescueTracks(unavailableTracks: Track[]) {
+    if (!unavailableTracks.length || batchRescueBusy) return;
+    setBatchRescueBusy(true);
+    setBatchRescueSummary(null);
+    try {
+      const { rescued, failed } = await batchRescueTracks(unavailableTracks, {
+        localTracks,
+        privateCloudTracks,
+      });
+      if (rescued.length > 0) {
+        const now = Date.now();
+        setCrossSourceBindings((prev) => {
+          const next = { ...prev };
+          for (const match of rescued) {
+            next[match.origin.id] = {
+              originTrackId: match.origin.id,
+              target: match.target,
+              boundAt: now,
+              mode: "auto",
+            };
+          }
+          return next;
+        });
+      }
+      setBatchRescueSummary(
+        `已匹配换源 ${rescued.length} 首${failed.length ? `，${failed.length} 首暂未找到高匹配替代源` : ""}`,
+      );
+    } finally {
+      setBatchRescueBusy(false);
+    }
+  }
 
   useEffect(() => {
     writeCrossSourceBindings(crossSourceBindings);
@@ -1549,7 +1611,7 @@ export default function App() {
     if (!normalized) return allTracks;
 
     return allTracks.filter((track) =>
-      [track.title, track.artist, track.album, track.quality, sourceLabel[track.source]]
+      [track.title, track.artist, track.album, track.quality, getSourceLabel(track.source)]
         .join(" ")
         .toLowerCase()
         .includes(normalized),
@@ -5164,6 +5226,12 @@ export default function App() {
                     onReorder: localPlaylists.reorder,
                     onSyncReference: localPlaylists.syncReference,
                     onPickTrack: chooseTrack,
+                    enabledOnlineSources,
+                    rescuedTrackIds,
+                    onRescueTrack: (track) => setCrossSourceDialogTrack(track),
+                    onBatchRescueTracks: handleBatchRescueTracks,
+                    batchRescueBusy,
+                    batchRescueSummary,
                   }}
                   selectedPlaylist={selectedPlaylist}
                   tracks={playlistTracks}

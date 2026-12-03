@@ -92,6 +92,18 @@ export function PrivateCloudLogo({ className }: { className?: string }) {
   );
 }
 
+export function PluginSourceLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="#7C3AED" />
+      <path
+        d="M13.2 5.8 7.9 13h4l-1.1 5.2L16.1 11h-4l1.1-5.2Z"
+        fill="#fff"
+      />
+    </svg>
+  );
+}
+
 export function SuperMixLogo({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
@@ -125,7 +137,7 @@ export function AllSourcesLogo({ className }: { className?: string }) {
 export type SourceToggleOption = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube" | "super-mix";
 export type SourceLogoOption = Track["source"];
 
-const SOURCE_META: Record<SourceLogoOption | "all" | "super-mix", { label: string; shortLabel: string }> = {
+const SOURCE_META: Record<string, { label: string; shortLabel: string }> = {
   all: { label: "全部", shortLabel: "全部" },
   local: { label: "本地", shortLabel: "本地" },
   cloud: { label: "云盘", shortLabel: "云盘" },
@@ -138,6 +150,18 @@ const SOURCE_META: Record<SourceLogoOption | "all" | "super-mix", { label: strin
   "super-mix": { label: "Super混合", shortLabel: "Super" },
 };
 
+function getSourceMeta(source: SourceLogoOption | "all" | "super-mix"): { label: string; shortLabel: string } {
+  if (source in SOURCE_META) return SOURCE_META[source]!;
+  if (source.startsWith("plugin:")) {
+    const shortId = source.slice("plugin:".length);
+    return {
+      label: shortId ? `插件·${shortId}` : "外部插件",
+      shortLabel: shortId.slice(0, 8) || "插件",
+    };
+  }
+  return { label: source, shortLabel: source };
+}
+
 export function SourceLogo({ source, className }: { source: SourceLogoOption | "all" | "super-mix"; className?: string }) {
   if (source === "all") return <AllSourcesLogo className={className} />;
   if (source === "netease") return <NeteaseLogo className={className} />;
@@ -147,6 +171,7 @@ export function SourceLogo({ source, className }: { source: SourceLogoOption | "
   if (source === "cloud") return <CloudLogo className={className} />;
   if (source === "subsonic" || source === "webdav") return <PrivateCloudLogo className={className} />;
   if (source === "super-mix") return <SuperMixLogo className={className} />;
+  if (source.startsWith("plugin:")) return <PluginSourceLogo className={className} />;
   return <LocalLogo className={className} />;
 }
 
@@ -159,12 +184,13 @@ export function SourceBadge({
   compact?: boolean;
   className?: string;
 }) {
-  const meta = SOURCE_META[source];
+  const meta = getSourceMeta(source);
+  const badgeVariant = source.startsWith("plugin:") ? "plugin" : source;
   return (
     <span
       className={cn(
         "source-badge",
-        `source-badge-${source}`,
+        `source-badge-${badgeVariant}`,
         compact && "is-compact",
         className,
       )}

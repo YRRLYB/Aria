@@ -13,6 +13,8 @@ import {
 import type { LyricLine } from "../lib/lyricTypes";
 export type { LyricLine, LyricWord } from "../lib/lyricTypes";
 
+export type PluginTrackSource = `plugin:${string}`;
+
 export type Track = {
   id: string;
   originTrackId?: string;
@@ -29,7 +31,7 @@ export type Track = {
   albumArtist?: string | null;
   duration: string;
   quality: "臻品" | "Hi-Res" | "FLAC" | "Lossless" | "320K" | "128K" | "AAC";
-  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | PluginTrackSource;
   streamUrl?: string;
   /** Muxed video proxy route; only present for video-capable sources (Bilibili). */
   videoUrl?: string;

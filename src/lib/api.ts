@@ -558,7 +558,7 @@ export type AriaRoomTrackPayload = {
   nonce: string;
   id: string;
   providerId?: string;
-  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | `plugin:${string}`;
   title: string;
   artist: string;
   album: string;
