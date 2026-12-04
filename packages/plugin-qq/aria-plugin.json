@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "aria.source.qq",
   "name": "QQ 音乐",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Aria 官方 QQ 音乐音源插件（支持搜索、歌词、高音质/无损解析及扫码/Cookie 登录）",
   "engines": {
     "aria": ">=0.9.2 <2.0.0"

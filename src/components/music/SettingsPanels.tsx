@@ -2263,16 +2263,21 @@ function SourceToggle({ sourceId }: { sourceId: "netease" | "qq" | "bilibili" | 
 
   useEffect(() => {
     let alive = true;
-    void api
-      .listSources()
-      .then((result) => {
-        if (!alive) return;
-        const source = result.sources.find((item) => item.id === sourceId);
-        if (source) setEnabled(source.enabled !== false);
-      })
-      .catch(() => undefined);
+    const loadState = () => {
+      void api
+        .listSources()
+        .then((result) => {
+          if (!alive) return;
+          const source = result.sources.find((item) => item.id === sourceId);
+          if (source) setEnabled(source.enabled !== false);
+        })
+        .catch(() => undefined);
+    };
+    loadState();
+    window.addEventListener("aria-sources-changed", loadState);
     return () => {
       alive = false;
+      window.removeEventListener("aria-sources-changed", loadState);
     };
   }, [sourceId]);
 
@@ -2284,6 +2289,7 @@ function SourceToggle({ sourceId }: { sourceId: "netease" | "qq" | "bilibili" | 
       const result = await api.setSourceEnabled(sourceId, next);
       const source = result.sources.find((item) => item.id === sourceId);
       if (source) setEnabled(source.enabled !== false);
+      window.dispatchEvent(new Event("aria-sources-changed"));
     } catch {
       setEnabled(!next);
     } finally {
@@ -2358,6 +2364,12 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
       const result = await api.saveYoutubeProxy(value);
       const normalized = result.youtubeProxy ?? null;
       applySavedProxyState(normalized);
+      void api
+        .getSourceAccount("youtube")
+        .then((res) => setAccount(res.account))
+        .catch(() => undefined);
+      onAccountChange?.();
+      window.dispatchEvent(new Event("aria-sources-changed"));
       setMessage(normalized ? "代理已保存" : "已恢复直连");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "保存失败，请稍后重试");
@@ -2479,6 +2491,10 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
       const saved = await api.saveSourceCookie("youtube", result.cookie);
       setAccount(saved.account);
       setHasStoredCookie(true);
+      void api
+        .getSettings()
+        .then((settings) => applySavedProxyState(settings.youtubeProxy ?? null))
+        .catch(() => undefined);
       onAccountChange?.();
       window.dispatchEvent(new Event("aria-sources-changed"));
       setMessage(

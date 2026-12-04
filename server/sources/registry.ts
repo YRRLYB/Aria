@@ -90,6 +90,14 @@ export type SourceRuntimeState = {
   unavailableUntil: number | null;
 };
 
+export function getBuiltinSourceManifest(id: BuiltinSourceId): SourceManifest | undefined {
+  return BUILTIN_MANIFESTS[id];
+}
+
+export function clearSourceEnabledCache(): void {
+  enabledCache = null;
+}
+
 export function getSourceManifest(id: string): SourceManifest | undefined {
   return isActiveSourceId(id) ? manifests[id] : undefined;
 }

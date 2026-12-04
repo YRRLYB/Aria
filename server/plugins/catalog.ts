@@ -209,7 +209,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
   {
     id: "aria.source.qq",
     name: "QQ 音乐",
-    version: "1.0.0",
+    version: "1.0.1",
     tagline: "FLAC / 臻品解析、MV 与独立 Cookie 隔离",
     description:
       "支持曲库搜索、FLAC 与臻品音质解析、逐行歌词及扫码 / Cookie 安全登录存储。",
@@ -221,7 +221,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "qq",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 独立加密保存账号凭据，支持签名与音质解析热更新。",
+    changelog: "v1.0.1 · 同步设置页与插件沙箱 Cookie 状态。",
     tags: ["音源", "无损解析", "MV"],
     permissions: {
       network: ["u.y.qq.com", "c.y.qq.com", "i.y.qq.com", "*.qq.com", "*.gtimg.cn"],
@@ -232,7 +232,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
   {
     id: "aria.source.bilibili",
     name: "哔哩哔哩",
-    version: "1.0.0",
+    version: "1.0.1",
     tagline: "DASH 高音质音轨、CC 字幕与视频伴音流",
     description:
       "支持匿名搜播、杜比 / Hi-Res 音轨解析、CC 字幕歌词以及视频 MV 播放流无缝切换。",
@@ -244,7 +244,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "bilibili",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 独立封装风控签名与扫码登录，接口变动时可单独热更新。",
+    changelog: "v1.0.1 · 同步设置页与插件沙箱 Cookie 状态。",
     tags: ["音源", "DASH", "MV"],
     permissions: {
       network: ["api.bilibili.com", "passport.bilibili.com", "*.bilibili.com", "*.hdslb.com", "*.bilivideo.com"],
@@ -255,7 +255,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
   {
     id: "aria.source.youtube",
     name: "YouTube Music",
-    version: "1.0.0",
+    version: "1.0.1",
     tagline: "曲库搜索、OAuth 登录与独立代理设置",
     description:
       "支持 YouTube Music 曲库检索、OAuth / Cookie 登录及独立 HTTP 代理设置，不影响国内直连。",
@@ -267,7 +267,7 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
     verifiedOfficial: true,
     builtinEquivalent: "youtube",
     minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.0.0 · 内置独立代理配置面板与 OAuth 令牌自动续期。",
+    changelog: "v1.0.1 · 接通设置代理、Windows 防分流中继与 Cookie 双向同步。",
     tags: ["音源", "独立代理", "视频"],
     permissions: {
       network: [
@@ -699,6 +699,32 @@ export class PluginCatalogService {
       remoteCatalogUrl: this.remoteCatalogUrl,
       remoteError: remote.error,
       plugins,
+    };
+  }
+
+  /** Reads and SHA-256 verifies a locally bundled official `.aria` archive (no network access). */
+  async readBundledPackage(pluginId: string): Promise<{
+    version: string;
+    zipBuffer: Buffer;
+    trustedBundledOfficial: boolean;
+  } | null> {
+    const bundled = await this.readBundledIndex();
+    const meta = bundled.items.get(pluginId);
+    if (!bundled.dir || !meta) return null;
+    const archivePath = path.join(bundled.dir, meta.filename);
+    const zipBuffer = await readFile(archivePath);
+    const digest = crypto.createHash("sha256").update(zipBuffer).digest("hex");
+    if (digest !== meta.sha256.toLowerCase()) {
+      throw new HttpError(
+        403,
+        `本地内置插件包 ${pluginId} SHA-256 校验失败`,
+        "PLUGIN_CATALOG_CHECKSUM_MISMATCH",
+      );
+    }
+    return {
+      version: meta.version,
+      zipBuffer,
+      trustedBundledOfficial: !meta.signed,
     };
   }
 

@@ -7,6 +7,8 @@ import { z } from "zod";
 import { SourceError, type MusicSource, type SourceId, type SourceManifest } from "../sources/contract";
 import { registerDynamicSource, unregisterDynamicSource } from "../sources/registry";
 import { HttpError } from "../utils/httpError";
+import { COMMUNITY_SHOWCASE_DEFINITIONS } from "./communityShowcase";
+import { compareSemver } from "./manifest";
 import { isHostAllowedByNetworkPermissions } from "./workerProtocol";
 
 const DEFAULT_SANDBOX_TIMEOUT_MS = 10_000;
@@ -766,8 +768,32 @@ export class CommunityScriptManager {
     } catch {
       this.registry = { version: 1, scripts: {} };
     }
+    let upgradedAny = false;
     for (const record of Object.values(this.registry.scripts)) {
+      const def = COMMUNITY_SHOWCASE_DEFINITIONS.find(
+        (item) => item.protocol === record.protocol && item.name === record.name,
+      );
+      if (
+        def &&
+        (record.origin === "example" || !record.origin) &&
+        compareSemver(def.version, record.version) > 0
+      ) {
+        const mergedHosts = Array.from(
+          new Set([...record.allowedHosts, ...def.detectedHosts].map((h) => h.trim().toLowerCase()).filter(Boolean)),
+        );
+        await writeFile(path.join(this.scriptsDir, record.filename), def.code, "utf8");
+        record.version = def.version;
+        record.description = def.description;
+        record.origin = "example";
+        record.detectedHosts = [...def.detectedHosts];
+        record.allowedHosts = mergedHosts;
+        record.updatedAt = Date.now();
+        upgradedAny = true;
+      }
       this.syncMusicFreeSource(record);
+    }
+    if (upgradedAny) {
+      await this.persist();
     }
     this.initialized = true;
   }

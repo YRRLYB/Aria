@@ -19,7 +19,14 @@ vi.mock("../store", () => ({
 }));
 
 import { createPluginsRouter } from "../routes/plugins";
-import { getSource, getSourceManifest, isOfficialSourceOverridden, isSourceAvailable } from "../sources/registry";
+import {
+  getSource,
+  getSourceManifest,
+  isOfficialSourceOverridden,
+  isSourceActiveAndEnabled,
+  isSourceAvailable,
+  setSourceEnabled,
+} from "../sources/registry";
 import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 import { generateEd25519KeyPairForTests, verifyPluginDirectorySignature } from "./security";
@@ -454,6 +461,15 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
 
       await yt.clearCookie?.();
       expect(storeState.store.youtubeCookie).toBeNull();
+
+      // Turning off YouTube and uninstalling + reinstalling should re-enable its source switch
+      // even though PluginManager reports state === "installed" (not "active").
+      await setSourceEnabled("youtube", false);
+      expect(await isSourceActiveAndEnabled("youtube")).toBe(false);
+      await host.uninstall("aria.source.youtube");
+      await host.installFromZip(ytBuilt.zipBuffer);
+      expect(await isSourceActiveAndEnabled("youtube")).toBe(true);
+      expect((storeState.store.sources as Record<string, { enabled?: boolean }>)?.youtube?.enabled).toBe(true);
     } finally {
       if (prevRelayFn) {
         (

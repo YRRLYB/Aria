@@ -599,6 +599,7 @@ export default function App() {
   );
   const [crossSourceDialogTrack, setCrossSourceDialogTrack] = useState<Track | null>(null);
   const [enabledOnlineSources, setEnabledOnlineSources] = useState<ReadonlySet<string> | null>(null);
+  const [installedOnlineSourceIds, setInstalledOnlineSourceIds] = useState<Set<string> | null>(null);
   const [enabledSourceLabels, setEnabledSourceLabels] = useState<Record<string, string>>({});
   const [batchRescueBusy, setBatchRescueBusy] = useState(false);
   const [batchRescueSummary, setBatchRescueSummary] = useState<string | null>(null);
@@ -613,6 +614,7 @@ export default function App() {
     void api
       .listSources()
       .then((res) => {
+        setInstalledOnlineSourceIds(new Set(res.sources.map((s) => s.id)));
         const enabledList = res.sources.filter((s) => s.enabled !== false);
         setEnabledOnlineSources(new Set(enabledList.map((s) => s.id)));
         const nextLabels: Record<string, string> = {};
@@ -6019,7 +6021,7 @@ export default function App() {
                     trackCount={allTracks.length}
                     likedCount={localLikedTracks.length + neteaseLikedDisplayTracks.length + effectiveQqLikedTracks.length + effectiveBilibiliLikedTracks.length + effectiveYoutubeLikedTracks.length}
                     lyricProgress={lyricProgress}
-                    installedSources={installedOnlineSources}
+                    installedSources={installedOnlineSourceIds ?? installedOnlineSources}
                     volume={volume}
                     onVolumeChange={setVolume}
                     audioOutputDevices={audioOutputDevices}

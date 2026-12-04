@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "aria.source.youtube",
   "name": "YouTube Music",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Aria 官方 YouTube Music 音源插件（支持独立代理 egress、OAuth/Cookie 登录与视频流）",
   "engines": {
     "aria": ">=0.9.2 <2.0.0"

@@ -4,10 +4,19 @@ import type { RemoteCoverCache } from "../remoteCoverCache";
 import {
   SourceError,
   isAriaLevel,
+  isBuiltinSourceId,
   type AriaLevel,
+  type SourceManifest,
 } from "../sources/contract";
 import { getDefaultPluginRuntimeHost } from "../plugins/runtimeHost";
-import { getSource, listSourceStates, setSourceEnabled } from "../sources/registry";
+import {
+  clearSourceEnabledCache,
+  getBuiltinSourceManifest,
+  getSource,
+  listSourceStates,
+  setSourceEnabled,
+} from "../sources/registry";
+import { updateStore } from "../store";
 import { proxyAudioStream } from "../sources/streamProxy";
 import { handleCoverRequest } from "./remoteCover";
 
@@ -24,14 +33,44 @@ const searchQuery = z.object({
 
 const enabledBody = z.object({ enabled: z.boolean() });
 
-/** Manifests plus runtime flags, so the UI can grey out a disabled source. */
+/** Manifests plus runtime flags, including disabled-but-installed official source plugins. */
 async function describeSources() {
   const states = await listSourceStates();
-  return states.map((state) => ({
-    ...state.manifest,
-    enabled: state.enabled,
-    unavailableUntil: state.unavailableUntil,
-  }));
+  const byId = new Map<string, SourceManifest & { enabled: boolean; unavailableUntil: number | null }>();
+  for (const state of states) {
+    byId.set(state.manifest.id, {
+      ...state.manifest,
+      enabled: state.enabled,
+      unavailableUntil: state.unavailableUntil,
+    });
+  }
+
+  const runtimeHost = getDefaultPluginRuntimeHost();
+  const plugins = await runtimeHost.listPlugins().catch(() => []);
+  for (const plugin of plugins) {
+    if (
+      plugin.unsignedDev ||
+      plugin.manifest.runtime !== "official-worker" ||
+      !plugin.manifest.id.startsWith("aria.source.") ||
+      !plugin.manifest.domains.includes("source")
+    ) {
+      continue;
+    }
+    const candidate = plugin.manifest.sourceMeta?.sourceId;
+    if (!candidate || !isBuiltinSourceId(candidate) || byId.has(candidate)) {
+      continue;
+    }
+    const baseManifest = getBuiltinSourceManifest?.(candidate);
+    if (!baseManifest) continue;
+    byId.set(candidate, {
+      ...baseManifest,
+      version: plugin.currentVersion,
+      enabled: plugin.enabled,
+      unavailableUntil: null,
+    });
+  }
+
+  return [...byId.values()];
 }
 
 /**
@@ -62,7 +101,31 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
   router.post("/:sourceId/enabled", async (req, res, next) => {
     try {
       const body = enabledBody.parse(req.body);
-      const states = await setSourceEnabled(req.params.sourceId, body.enabled);
+      const sourceId = req.params.sourceId;
+      const runtimeHost = getDefaultPluginRuntimeHost();
+      const officialPluginId = isBuiltinSourceId(sourceId) ? `aria.source.${sourceId}` : null;
+      const officialPlugin = officialPluginId
+        ? await runtimeHost.getPlugin(officialPluginId).catch(() => null)
+        : null;
+
+      if (officialPlugin && !officialPlugin.unsignedDev) {
+        await runtimeHost.setEnabled(officialPlugin.id, body.enabled);
+        await updateStore((store) => ({
+          ...store,
+          sources: {
+            ...(store.sources ?? {}),
+            [sourceId]: { ...(store.sources?.[sourceId] ?? {}), enabled: body.enabled },
+          },
+        }));
+        clearSourceEnabledCache?.();
+        res.json({
+          ok: true,
+          sources: await describeSources(),
+        });
+        return;
+      }
+
+      const states = await setSourceEnabled(sourceId, body.enabled);
       res.json({
         ok: true,
         sources: states.map((state) => ({

@@ -22,7 +22,7 @@ import {
   type PluginManager,
   type PluginSummary,
 } from "./manager";
-import { resolvePluginRelativePath, type AriaPluginManifest } from "./manifest";
+import { compareSemver, resolvePluginRelativePath, type AriaPluginManifest } from "./manifest";
 import { OfficialRuntime, type OfficialRuntimeOptions, type WorkerTarget } from "./officialRuntime";
 import { CommunityScriptManager } from "./communityRuntime";
 import { PluginCatalogService, type PluginCatalogServiceOptions } from "./catalog";
@@ -261,6 +261,41 @@ export class PluginRuntimeHost {
     await this.syncPlugin(pluginId);
   }
 
+  private async syncBundledOfficialUpgrades(plugins: PluginSummary[]): Promise<void> {
+    if (process.env.VITEST) return;
+    for (const plugin of plugins) {
+      if (
+        plugin.unsignedDev ||
+        plugin.manifest.runtime !== "official-worker" ||
+        !plugin.id.startsWith("aria.")
+      ) {
+        continue;
+      }
+      try {
+        const bundled = await this.catalog.readBundledPackage(plugin.id);
+        if (!bundled || compareSemver(bundled.version, plugin.currentVersion) <= 0) {
+          continue;
+        }
+        const wasEnabled = plugin.enabled;
+        const upgraded = await this.manager.installFromZip(bundled.zipBuffer, {
+          allowPermissionExpansion: true,
+          allowUnsignedDev: false,
+          trustedBundledOfficial: bundled.trustedBundledOfficial,
+        });
+        await this.runtime.terminateWorker(upgraded.id);
+        const finalSummary = wasEnabled
+          ? upgraded
+          : await this.manager.setEnabled(upgraded.id, false);
+        this.syncPluginSummary(finalSummary, upgraded.id);
+        if (wasEnabled) {
+          await this.ensureOfficialSourceSwitchEnabled(finalSummary);
+        }
+      } catch (error) {
+        console.warn(`[plugins] bundled upgrade skipped for ${plugin.id}:`, error);
+      }
+    }
+  }
+
   async bootAll(): Promise<void> {
     if (!this.bootPromise) {
       this.bootPromise = (async () => {
@@ -269,6 +304,7 @@ export class PluginRuntimeHost {
         for (const plugin of plugins) {
           this.syncPluginSummary(plugin, plugin.id);
         }
+        await this.syncBundledOfficialUpgrades(plugins);
         await this.community.init();
       })();
     }
@@ -293,13 +329,16 @@ export class PluginRuntimeHost {
 
   private async ensureOfficialSourceSwitchEnabled(summary: PluginSummary): Promise<void> {
     const overrideSourceId = resolveOfficialOverrideSourceId(summary);
-    if (!overrideSourceId || !summary.enabled || summary.state !== "active" || summary.unsignedDev) {
+    if (
+      !overrideSourceId ||
+      !summary.enabled ||
+      summary.state === "revoked" ||
+      summary.state === "failed" ||
+      summary.unsignedDev
+    ) {
       return;
     }
-    const enabledMap = await readSourceEnabledMap().catch(() => ({} as Record<string, boolean>));
-    if (enabledMap[overrideSourceId] === false) {
-      await setSourceEnabled(overrideSourceId, true).catch(() => undefined);
-    }
+    await setSourceEnabled(overrideSourceId, true).catch(() => undefined);
   }
 
   async installFromZip(

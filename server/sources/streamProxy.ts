@@ -23,8 +23,9 @@ export type UpstreamStream = {
   stripAuthOnRedirect?: boolean;
 };
 
-/** Upstream statuses that mean "this signed URL expired"; a fresh resolve may recover. */
+/** Upstream statuses that mean "this signed URL expired" or Range was rejected on live radio streams. */
 const RETRYABLE_UPSTREAM_STATUS = new Set([403, 410]);
+const RANGE_REJECTED_STATUS = new Set([400, 416]);
 
 /**
  * Forward an audio stream with Range/206 passthrough (extracted from the
@@ -49,6 +50,7 @@ export async function proxyAudioStream(
   try {
     let upstream: globalThis.Response | null = null;
     let meta: UpstreamStream | null = null;
+    let skipRange = false;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       meta = await resolve(attempt);
       if (controller.signal.aborted) return;
@@ -57,14 +59,21 @@ export async function proxyAudioStream(
         allowInsecureTls: meta.allowInsecureTls,
         stripAuthOnRedirect: meta.stripAuthOnRedirect,
       });
+      const includeRange = !skipRange && Boolean(req.headers.range);
       upstream = await upstreamFetch(meta.url, {
         headers: {
           ...(meta.headers ?? {}),
-          ...(req.headers.range ? { Range: req.headers.range } : {}),
+          ...(includeRange && req.headers.range ? { Range: req.headers.range } : {}),
         },
         signal: controller.signal,
       });
       if (upstream.ok || upstream.status === 206) break;
+      if (includeRange && RANGE_REJECTED_STATUS.has(upstream.status) && attempt === 0) {
+        skipRange = true;
+        await upstream.body?.cancel();
+        upstream = null;
+        continue;
+      }
       if (!RETRYABLE_UPSTREAM_STATUS.has(upstream.status) || attempt === 1) break;
       await upstream.body?.cancel();
       upstream = null;

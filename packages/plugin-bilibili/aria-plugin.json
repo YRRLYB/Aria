@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "aria.source.bilibili",
   "name": "哔哩哔哩",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Aria 官方 Bilibili 音源插件（支持匿名搜播、CC 字幕与 DASH 高音质/MV 流）",
   "engines": {
     "aria": ">=0.9.2 <2.0.0"

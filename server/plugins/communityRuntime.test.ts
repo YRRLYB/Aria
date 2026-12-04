@@ -10,6 +10,7 @@ import {
   inspectCommunityScript,
   runInCommunitySandbox,
 } from "./communityRuntime";
+import { getCommunityShowcaseById } from "./communityShowcase";
 import { PluginManager } from "./manager";
 import { PluginRuntimeHost } from "./runtimeHost";
 
@@ -209,5 +210,133 @@ describe("CommunityRuntime (QuickJS-WASM zero-trust sandbox, LX & MusicFree)", (
     );
     expect(upstream.url).toBe("https://cdn.mf.test/stream/mf101.mp3?q=high");
     expect(upstream.currentLevel).toBe("exhigh");
+  });
+
+  it("auto-upgrades bundled showcase scripts from v1.0.0 to v1.1.0 and handles iTunes hk/us + RadioBrowser m3u8 filtering", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-community-showcase-"));
+    dirsToClean.push(dataDir);
+
+    const mockFetch = vi.fn<typeof fetch>(async (url) => {
+      const target = String(url);
+      if (target.startsWith("https://itunes.apple.com/search")) {
+        const parsed = new URL(target);
+        if (parsed.searchParams.get("country") === "hk") {
+          return new Response(JSON.stringify({ resultCount: 0, results: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            resultCount: 1,
+            results: [
+              {
+                trackId: 998877,
+                trackName: "Yellow",
+                artistName: "Coldplay",
+                collectionName: "Parachutes",
+                previewUrl: "https://audio-ssl.itunes.apple.com/preview/yellow.m4a",
+                artworkUrl100: "https://is1-ssl.mzstatic.com/image/100x100bb.jpg",
+                trackTimeMillis: 269000,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target.startsWith("https://itunes.apple.com/lookup")) {
+        const parsed = new URL(target);
+        if (parsed.searchParams.get("country") === "hk") {
+          return new Response(JSON.stringify({ resultCount: 0, results: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            resultCount: 1,
+            results: [{ trackId: 998877, previewUrl: "https://audio-ssl.itunes.apple.com/preview/yellow.m4a" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target.startsWith("https://de1.api.radio-browser.info/json/stations/search")) {
+        const parsed = new URL(target);
+        if (parsed.searchParams.get("name")) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        expect(parsed.searchParams.get("tag")).toBe("pop");
+        return new Response(
+          JSON.stringify([
+            {
+              stationuuid: "hls-skip",
+              name: "HLS Stream",
+              url_resolved: "https://radio.example/live/playlist.m3u8",
+              lastcheckok: 1,
+              codec: "AAC",
+            },
+            {
+              stationuuid: "dead-skip",
+              name: "Offline Station",
+              url_resolved: "https://radio.example/offline.mp3",
+              lastcheckok: 0,
+              codec: "MP3",
+            },
+            {
+              stationuuid: "good-mp3",
+              name: "Pop FM Direct",
+              country: "CN",
+              tags: "pop,hits",
+              url_resolved: "https://radio.example/pop.mp3",
+              lastcheckok: 1,
+              codec: "MP3",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (target.startsWith("https://de1.api.radio-browser.info/json/stations/byuuid/good-mp3")) {
+        return new Response(
+          JSON.stringify([{ stationuuid: "good-mp3", url_resolved: "https://radio.example/pop.mp3", codec: "MP3" }]),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    // Install legacy v1.0.0 example scripts first, then reload in a fresh manager to assert auto-upgrade to v1.1.0.
+    const mgr1 = new CommunityScriptManager(dataDir, { httpFetcher: mockFetch });
+    managers.push(mgr1);
+    const itLegacy = await mgr1.installScript({
+      filename: "itunes-preview.js",
+      origin: "example",
+      allowedHosts: ["itunes.apple.com"],
+      code: `/** @name iTunes 全球试听\n * @version 1.0.0\n */\nmodule.exports = { async search() { return { isEnd: true, data: [] }; }, async getMediaSource() { return null; } };`,
+    });
+    const rbLegacy = await mgr1.installScript({
+      filename: "radiobrowser-open.js",
+      origin: "example",
+      allowedHosts: ["de1.api.radio-browser.info"],
+      code: `/** @name 全球开放电台\n * @version 1.0.0\n */\nmodule.exports = { async search() { return { isEnd: true, data: [] }; }, async getMediaSource() { return null; } };`,
+    });
+    mgr1.disposeAll();
+
+    const mgr2 = new CommunityScriptManager(dataDir, { httpFetcher: mockFetch });
+    managers.push(mgr2);
+    await mgr2.init();
+
+    const itUpgraded = await mgr2.getScript(itLegacy.id);
+    const rbUpgraded = await mgr2.getScript(rbLegacy.id);
+    expect(itUpgraded?.version).toBe(getCommunityShowcaseById("itunes-preview")?.version);
+    expect(rbUpgraded?.version).toBe(getCommunityShowcaseById("radiobrowser-open")?.version);
+
+    const itSource = await getSource(itUpgraded!.sourceId!);
+    const itPage = await itSource.search({ query: "Coldplay", mode: "tracks", limit: 20, offset: 0 });
+    expect(itPage.tracks).toHaveLength(1);
+    expect(itPage.tracks[0]?.title).toBe("Yellow");
+    const itStream = await itSource.resolveStreamMeta("998877", {});
+    expect(itStream.url).toBe("https://audio-ssl.itunes.apple.com/preview/yellow.m4a");
+
+    const rbSource = await getSource(rbUpgraded!.sourceId!);
+    const rbPage = await rbSource.search({ query: "流行", mode: "tracks", limit: 20, offset: 0 });
+    expect(rbPage.tracks).toHaveLength(1);
+    expect(rbPage.tracks[0]?.id).toBe("good-mp3");
+    const rbStream = await rbSource.resolveStreamMeta("good-mp3", {});
+    expect(rbStream.url).toBe("https://radio.example/pop.mp3");
+    expect(rbStream.mimeType).toBe("audio/mpeg");
   });
 });

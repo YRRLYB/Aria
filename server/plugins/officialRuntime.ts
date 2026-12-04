@@ -21,7 +21,7 @@ import {
   type WorkerToHostMessage,
 } from "./workerProtocol";
 
-const DEFAULT_RPC_TIMEOUT_MS = 15_000;
+const DEFAULT_RPC_TIMEOUT_MS = 35_000;
 const DEFAULT_BOOT_TIMEOUT_MS = 10_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 25 * 60_000;
 const DEFAULT_REAP_INTERVAL_MS = 60_000;
