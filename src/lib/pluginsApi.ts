@@ -178,12 +178,22 @@ export type UiCommunityShowcasePlugin = {
 
 export type UiCatalogCategory = "source" | "lyrics" | "integration" | "theme";
 
+export type UiPluginLayout = {
+  navPosition?: "top" | "left" | "floating-top";
+  playerLayout?: "classic" | "mirrored" | "vinyl" | "theater" | "compact";
+  sidePanelPosition?: "right" | "left" | "hidden";
+  cornerStyle?: "round" | "soft" | "sharp";
+  density?: "comfortable" | "compact";
+  lyricsAlign?: "left" | "center";
+};
+
 export type UiActivePluginTheme = {
   pluginId: string;
   name: string;
   version: string;
   css: string;
   attributes: Record<string, string>;
+  layout?: UiPluginLayout;
 };
 
 export type UiCatalogPlugin = {

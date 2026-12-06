@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Clock3, FastForward, Headphones, Heart, Maximize2, Minus, Moon, Plus, Radio, Rewind, Search, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, UserRound, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Clock3, FastForward, Headphones, Heart, Maximize2, Minus, Moon, Pause, Play, Plus, Radio, Rewind, Search, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, UserRound, Volume2, VolumeX, X } from "lucide-react";
 import { AriaIcon } from "@/components/icons/aria";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -96,7 +96,7 @@ import {
 } from "@/lib/configBackup";
 import { canonicalTrackId, canonicalizeTrackForLibrary } from "@/lib/ariaRoomSync";
 import { formatPluginSourceDisplayName, setDynamicSourceLabels } from "@/lib/trackLabels";
-import { syncPluginUiThemes } from "@/lib/pluginThemeBridge";
+import { syncPluginUiThemes, usePluginUiLayout } from "@/lib/pluginThemeBridge";
 import { useLyricsSync } from "@/hooks/useLyricsSync";
 import { useNeteaseData } from "@/hooks/useNeteaseData";
 import { useQqData } from "@/hooks/useQqData";
@@ -4661,6 +4661,27 @@ export default function App() {
     });
   }, [localTracks]);
 
+  const pluginUiLayout = usePluginUiLayout();
+  const leftSidebarNav = pluginUiLayout.navPosition === "left";
+
+  function handlePrimaryNavPick(id: ViewId) {
+    setNavDirection(0);
+    clearSearchState();
+    setArtistDetailScope("library");
+    setSelectedArtist(null);
+    setSelectedUser(null);
+    setSelectedAlbum(null);
+    if (id === "playlists") {
+      closePlaylist();
+      localPlaylists.setSelectedId(null);
+      playlistReturnRef.current = null;
+      setPlaylistSourceIntent(null);
+      setPlaylistSourceRequest(null);
+    }
+    if (id === "cloud" && !neteaseConnected) setCloudTab("private");
+    setActiveView(id);
+  }
+
   return (
     <ArtistNavigationContext.Provider value={openArtistForTrack}>
     <PlaylistActionsProvider openAdd={(tracks, playlistId, existingTrackIds) => {
@@ -4800,8 +4821,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="app-nav-slot">
-            <AppNavigation activeView={activeView} onPick={(id) => { setNavDirection(0); clearSearchState(); setArtistDetailScope("library"); setSelectedArtist(null); setSelectedUser(null); setSelectedAlbum(null); if (id === "playlists") { closePlaylist(); localPlaylists.setSelectedId(null); playlistReturnRef.current = null; setPlaylistSourceIntent(null); setPlaylistSourceRequest(null); } if (id === "cloud" && !neteaseConnected) setCloudTab("private"); setActiveView(id); }} />
+          <div className={cn("app-nav-slot", leftSidebarNav && "app-nav-slot-empty")}>
+            {!leftSidebarNav && <AppNavigation activeView={activeView} onPick={handlePrimaryNavPick} />}
           </div>
 
           <div
@@ -5168,25 +5189,63 @@ export default function App() {
           </div>
         </header>
 
-        <section
-          className={cn(
-            "app-content relative grid grid-cols-1 min-h-0 flex-1 gap-4 p-4 2xl:gap-5 2xl:p-5",
-            activeView === "home" && !searchActive && "app-content-home",
-            activeView === "player" && !searchActive && "overflow-hidden",
-            searchActive ||
-            activeView === "settings" ||
-            activeView === "listenTogether" ||
-            activeView === "plugins" ||
-            activeView === "home"
-              ? "grid-cols-1"
-              : activeView === "player"
-                ? "lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_minmax(380px,18vw)]"
-                : "xl:grid-cols-[minmax(0,1fr)_minmax(340px,18vw)]",
+        <div className="app-workspace relative flex min-h-0 flex-1 overflow-hidden">
+          {leftSidebarNav && (
+            <aside className="app-sidebar-nav hidden w-[212px] shrink-0 flex-col justify-between p-3 sm:flex" aria-label="侧边导航">
+              <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+                <AppNavigation orientation="vertical" activeView={activeView} onPick={handlePrimaryNavPick} />
+              </div>
+              {activeTrack.id !== idleTrack.id && (
+                <div className="app-sidebar-now-playing mt-3 flex items-center gap-2.5 rounded-2xl p-2">
+                  <button
+                    type="button"
+                    onClick={() => handlePrimaryNavPick("player")}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    title="打开播放舞台"
+                  >
+                    <div className="size-10 shrink-0 overflow-hidden rounded-xl">
+                      <CoverArt track={activeTrack} className="size-full" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                        {activeTrack.title}
+                      </p>
+                      <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                        {activeTrack.artist}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={playing ? "暂停" : "播放"}
+                    onClick={togglePlayback}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[var(--text-primary)] transition hover:bg-black/[0.12] dark:bg-white/[0.1] dark:hover:bg-white/[0.18]"
+                  >
+                    {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 translate-x-[0.5px]" />}
+                  </button>
+                </div>
+              )}
+            </aside>
           )}
-        >
-          <div
+          <section
             className={cn(
-              "h-full min-h-0 min-w-0 overflow-hidden",
+              "app-content relative grid grid-cols-1 min-h-0 min-w-0 flex-1 gap-4 p-4 2xl:gap-5 2xl:p-5",
+              activeView === "home" && !searchActive && "app-content-home",
+              activeView === "player" && !searchActive && "overflow-hidden",
+              searchActive ||
+              activeView === "settings" ||
+              activeView === "listenTogether" ||
+              activeView === "plugins" ||
+              activeView === "home"
+                ? "grid-cols-1"
+                : activeView === "player"
+                  ? "lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_minmax(380px,18vw)]"
+                  : "xl:grid-cols-[minmax(0,1fr)_minmax(340px,18vw)]",
+            )}
+          >
+            <div
+              className={cn(
+                "app-player-stage h-full min-h-0 min-w-0 overflow-hidden",
               (activeView !== "player" || searchActive) &&
                 (immersiveOpen && BILIBILI_VIDEO_ENABLED && videoMode && Boolean(activeTrack.videoUrl)
                   ? "fixed inset-0 z-[80]"
@@ -6583,7 +6642,8 @@ export default function App() {
             />
           </aside>
           )}
-        </section>
+          </section>
+        </div>
 
         {queueOpen && <PlaybackQueue
           tracks={effectiveQueueTracks}

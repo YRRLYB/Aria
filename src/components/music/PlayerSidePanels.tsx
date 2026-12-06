@@ -221,7 +221,7 @@ export function PlayerSidePanel({
   onLyricCopied?: (message: string) => void;
 }) {
   return (
-    <aside className="glass aria-canvas-side-panel hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex">
+    <aside className="player-side-panel glass aria-canvas-side-panel hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex">
       <div className="flex items-center justify-between gap-3 border-b border-transparent pb-3">
         <h2 className="text-base font-semibold tracking-tight">{mode === "lyrics" ? (track.lyrics.some((line) => line.words?.length) && !mvLyricsUnavailable ? "逐字歌词" : "同步歌词") : "下一首"}</h2>
         <div className="flex rounded-full bg-neutral-950/[0.045] p-0.5">
@@ -497,7 +497,7 @@ function SidebarLyrics({
         </div>
       ) : (
         <div
-          className="aria-lyric-scroll aria-scroll-fade-y no-scrollbar relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
+          className="player-lyrics-surface aria-lyric-scroll aria-scroll-fade-y no-scrollbar relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
           onWheel={holdManualScroll}
           onTouchStart={holdManualScroll}
           onPointerDown={holdManualScroll}

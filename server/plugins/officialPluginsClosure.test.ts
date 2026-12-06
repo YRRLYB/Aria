@@ -28,7 +28,7 @@ import {
   setSourceEnabled,
 } from "../sources/registry";
 import { PluginManager } from "./manager";
-import { PluginRuntimeHost, sanitizePluginThemeCss } from "./runtimeHost";
+import { PluginRuntimeHost, sanitizePluginThemeCss, sanitizePluginUiLayout } from "./runtimeHost";
 import { generateEd25519KeyPairForTests, verifyPluginDirectorySignature } from "./security";
 import { extractZipSafe } from "./zipExtract";
 
@@ -496,6 +496,24 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
     const hugeCss = ":root { --x: 1; }\n".repeat(5000);
     expect(sanitizePluginThemeCss(hugeCss).length).toBeLessThanOrEqual(64 * 1024);
 
+    expect(
+      sanitizePluginUiLayout({
+        navPosition: "left",
+        playerLayout: "vinyl",
+        sidePanelPosition: "evil-arbitrary-value",
+        cornerStyle: "sharp",
+        density: "compact",
+        lyricsAlign: "center",
+        injected: "<script>",
+      }),
+    ).toEqual({
+      navPosition: "left",
+      playerLayout: "vinyl",
+      cornerStyle: "sharp",
+      density: "compact",
+      lyricsAlign: "center",
+    });
+
     const keys = generateEd25519KeyPairForTests();
     const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
     const auroraBuilt = await buildOfficialPluginZip("aurora", {
@@ -516,29 +534,55 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
     const initialRes = await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`);
     expect(initialRes.status).toBe(200);
     const initialJson = (await initialRes.json()) as {
-      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string> }>;
+      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string>; layout?: Record<string, string> }>;
     };
     expect(initialJson.themes).toHaveLength(1);
     expect(initialJson.themes[0].pluginId).toBe("aria.theme.aurora");
     expect(initialJson.themes[0].css).toContain("--aria-accent: #0d9488");
     expect(initialJson.themes[0].attributes["data-aria-theme-preset"]).toBe("aurora");
+    expect(initialJson.themes[0].layout).toMatchObject({
+      navPosition: "top",
+      playerLayout: "classic",
+      sidePanelPosition: "right",
+    });
 
     const cfgRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.theme.aurora/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preset: "sakura", ambientIntensity: "vivid" }),
+      body: JSON.stringify({
+        preset: "vinyl-noir",
+        navPosition: "left",
+        playerLayout: "vinyl",
+        sidePanelPosition: "left",
+        cornerStyle: "sharp",
+        density: "compact",
+        lyricsAlign: "center",
+        ambientIntensity: "vivid",
+      }),
     });
     expect(cfgRes.status).toBe(200);
 
     const updatedRes = await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`);
     expect(updatedRes.status).toBe(200);
     const updatedJson = (await updatedRes.json()) as {
-      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string> }>;
+      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string>; layout?: Record<string, string> }>;
     };
     expect(updatedJson.themes).toHaveLength(1);
-    expect(updatedJson.themes[0].css).toContain("--aria-accent: #e11d48");
-    expect(updatedJson.themes[0].attributes["data-aria-theme-preset"]).toBe("sakura");
+    expect(updatedJson.themes[0].css).toContain("--aria-accent: #b45309");
+    expect(updatedJson.themes[0].attributes["data-aria-theme-preset"]).toBe("vinyl-noir");
     expect(updatedJson.themes[0].attributes["data-aria-theme-intensity"]).toBe("vivid");
+    expect(updatedJson.themes[0].attributes["data-aria-layout-nav"]).toBe("left");
+    expect(updatedJson.themes[0].attributes["data-aria-layout-player"]).toBe("vinyl");
+    expect(updatedJson.themes[0].attributes["data-aria-layout-side"]).toBe("left");
+    expect(updatedJson.themes[0].attributes["data-aria-layout-corners"]).toBe("sharp");
+    expect(updatedJson.themes[0].layout).toEqual({
+      navPosition: "left",
+      playerLayout: "vinyl",
+      sidePanelPosition: "left",
+      cornerStyle: "sharp",
+      density: "compact",
+      lyricsAlign: "center",
+    });
 
     const disableRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.theme.aurora/enabled`, {
       method: "PUT",

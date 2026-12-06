@@ -97,7 +97,7 @@ export function PluginMarketplaceView({
     item: UiCommunityShowcasePlugin;
     hostsInput: string;
   } | null>(null);
-  const [docSection, setDocSection] = useState<"native" | "musicfree" | "lx" | "feed">("native");
+  const [docSection, setDocSection] = useState<"native" | "theme" | "musicfree" | "lx" | "feed">("native");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Community subscription state
@@ -1200,6 +1200,7 @@ export function PluginMarketplaceView({
               {(
                 [
                   ["native", "Aria 原生 .aria"],
+                  ["theme", "美化 / 布局插件"],
                   ["musicfree", "MusicFree 音源"],
                   ["lx", "LX 换源解析"],
                   ["feed", "订阅源 JSON"],
@@ -1317,6 +1318,90 @@ export default defineAriaPlugin(async (ctx) => ({
                   <p className="mt-1">node scripts/pack-plugin.mjs ./my-plugin --out ./demo.aria</p>
                   <p className="mt-1">node scripts/pack-plugin.mjs ./my-plugin --key ./dev.key.pem</p>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {docSection === "theme" && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="aria-plugin-card space-y-2.5 rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
+                    1. `ui-theme` 双通道换肤与声明式布局协议
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() =>
+                      handleCopySnippet(
+                        "doc-theme",
+                        `import { defineAriaPlugin } from "aria-plugin-sdk";
+
+export default defineAriaPlugin(async () => ({
+  uiTheme: {
+    getStylesheet(config) {
+      return {
+        css: \`
+          :root { --aria-accent: #e11d48; }
+          .player-surface { backdrop-filter: blur(28px); }
+        \`,
+        layout: {
+          navPosition: "left",
+          playerLayout: "vinyl",
+          sidePanelPosition: "left",
+          cornerStyle: "sharp",
+          density: "compact",
+          lyricsAlign: "center",
+        },
+        attributes: { preset: String(config.preset || "custom") },
+      };
+    },
+  },
+}));`,
+                      )
+                    }
+                  >
+                    {copiedKey === "doc-theme" ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedKey === "doc-theme" ? "已复制" : "复制"}
+                  </Button>
+                </div>
+                <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                  声明 `"domains": ["ui-theme"]` 并实现 `uiTheme.getStylesheet(config)`。返回 `css`（最大 64KB，自动拦截外链 `@import`/`url()` 与脚本注入）控制任意视觉样式与动画，同时通过白名单 `layout` 字段安全切换宿主导航、播放舞台、侧栏方位与排版几何，修改配置后零重启实时生效。
+                </p>
+                <pre className="overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">{`uiTheme: {
+  getStylesheet(config) {
+    return {
+      css: ":root { --aria-accent: #e11d48; }",
+      layout: {
+        navPosition: "left",       // top | left | floating-top
+        playerLayout: "vinyl",   // classic | vinyl | mirrored | theater | compact
+        sidePanelPosition: "left", // right | left | hidden
+        cornerStyle: "sharp",    // soft | round | sharp
+        density: "compact",      // comfortable | compact
+        lyricsAlign: "center"    // left | center
+      }
+    };
+  }
+}`}</pre>
+              </div>
+
+              <div className="aria-plugin-card space-y-2.5 rounded-2xl p-4">
+                <span className="block text-sm font-semibold text-[var(--text-primary)]">
+                  2. 宿主稳定 CSS Hook 与 `data-aria-layout-*` 节点参考
+                </span>
+                <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                  插件的 `css` 除了覆盖 CSS 变量（`--aria-accent` / `--canvas-wash` / `--page`），也可直接针对以下宿主结构选择器定制排版、栅格顺序、卡片列数或隐藏局部组件：
+                </p>
+                <pre className="overflow-auto rounded-xl bg-black/[0.05] p-3 font-mono text-[11px] leading-5 text-[var(--text-primary)] dark:bg-black/40">{`• .app-header / .app-sidebar-nav / .app-workspace / .app-content
+• .player-surface / .player-main-grid / .player-artwork-pane
+• .player-artwork-stage / .player-cover-frame / .player-detail-panel
+• .player-side-panel / .player-lyrics-surface
+• html[data-aria-layout-nav="left" | "top" | "floating-top"]
+• html[data-aria-layout-player="vinyl" | "mirrored" | "theater" | "compact"]
+• html[data-aria-layout-side="right" | "left" | "hidden"]
+• html[data-aria-layout-corners="soft" | "round" | "sharp"]
+• html[data-aria-layout-density="comfortable" | "compact"]
+• html[data-aria-layout-lyrics="left" | "center"]`}</pre>
               </div>
             </div>
           )}

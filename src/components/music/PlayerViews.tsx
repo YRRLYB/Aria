@@ -1035,9 +1035,9 @@ export function PlayerSurface({
           background: `radial-gradient(circle at 28% 32%, ${palette.primary}3a, transparent 24rem), radial-gradient(circle at 82% 78%, ${palette.secondary}2e, transparent 18rem)`,
         }}
       />
-      <div className="relative grid h-full min-h-0 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] 2xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-        <div className="relative min-h-[260px] overflow-hidden bg-transparent lg:h-full lg:min-h-0">
-          <div className="absolute inset-0" data-taskbar-anchor="player-cover">
+      <div className="player-main-grid relative grid h-full min-h-0 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] 2xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="player-artwork-pane relative min-h-[260px] overflow-hidden bg-transparent lg:h-full lg:min-h-0">
+          <div className="player-artwork-stage absolute inset-0" data-taskbar-anchor="player-cover">
             {activeTrack.id === "idle" ? (
               <div
                 className="player-idle-cover flex size-full items-center justify-center p-8 text-center"
@@ -1049,7 +1049,7 @@ export function PlayerSurface({
                 </div>
               </div>
             ) : (
-              <div className={cn("aria-cover-breathe size-full origin-center", playing ? "scale-[1.015]" : "scale-100")}>
+              <div className={cn("player-cover-frame aria-cover-breathe size-full origin-center", playing ? "scale-[1.015]" : "scale-100")}>
                 <CoverArt
                   track={activeTrack}
                   className="size-full"

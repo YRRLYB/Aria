@@ -99,6 +99,15 @@ export interface PluginContext<TConfig extends Record<string, unknown> = Record<
   onPlaybackEvent?(handler: (event: PlaybackBusEvent) => void): () => void;
 }
 
+export interface AriaPluginUiLayout {
+  navPosition?: "top" | "left" | "floating-top";
+  playerLayout?: "classic" | "mirrored" | "vinyl" | "theater" | "compact";
+  sidePanelPosition?: "right" | "left" | "hidden";
+  cornerStyle?: "round" | "soft" | "sharp";
+  density?: "comfortable" | "compact";
+  lyricsAlign?: "left" | "center";
+}
+
 export interface PluginContributions {
   source?: Record<string, (...args: never[]) => Promise<unknown>>;
   streamResolver?: {
@@ -119,8 +128,8 @@ export interface PluginContributions {
   };
   uiTheme?: {
     getStylesheet(config: TConfig):
-      | Promise<{ css: string; attributes?: Record<string, string> }>
-      | { css: string; attributes?: Record<string, string> };
+      | Promise<{ css: string; attributes?: Record<string, string>; layout?: AriaPluginUiLayout }>
+      | { css: string; attributes?: Record<string, string>; layout?: AriaPluginUiLayout };
   };
   dispose?(): Promise<void>;
 }

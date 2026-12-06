@@ -1,10 +1,16 @@
-import { defineAriaPlugin } from "../../plugin-sdk/index";
+import { defineAriaPlugin, type AriaPluginUiLayout } from "../../plugin-sdk/index";
 
-type ThemePresetKey = "aurora" | "sakura" | "ocean" | "amber" | "obsidian";
+type ThemePresetKey = "aurora" | "sakura" | "ocean" | "amber" | "obsidian" | "vinyl-noir";
 type IntensityKey = "soft" | "medium" | "vivid";
 
 type AuroraThemeConfig = {
   preset?: ThemePresetKey;
+  navPosition?: AriaPluginUiLayout["navPosition"];
+  playerLayout?: AriaPluginUiLayout["playerLayout"];
+  sidePanelPosition?: AriaPluginUiLayout["sidePanelPosition"];
+  cornerStyle?: AriaPluginUiLayout["cornerStyle"];
+  density?: AriaPluginUiLayout["density"];
+  lyricsAlign?: AriaPluginUiLayout["lyricsAlign"];
   ambientIntensity?: IntensityKey;
   glassBorderGlow?: boolean;
   vinylCoverGlow?: boolean;
@@ -109,6 +115,22 @@ const PRESETS: Record<ThemePresetKey, PaletteSpec> = {
     navActiveTextLight: "#6d28d9",
     navActivePillLight: "rgba(124, 58, 237, 0.12)",
   },
+  "vinyl-noir": {
+    accentLight: "#b45309",
+    accentSoftLight: "#fdf4e7",
+    accentSecondaryLight: "#f59e0b",
+    accentDark: "#f5c451",
+    accentSoftDark: "#2c2212",
+    orbA: "rgba(217, 119, 6, 0.2)",
+    orbB: "rgba(161, 98, 7, 0.16)",
+    orbC: "rgba(245, 158, 11, 0.2)",
+    orbDarkA: "rgba(245, 196, 81, 0.22)",
+    orbDarkB: "rgba(180, 83, 9, 0.18)",
+    orbDarkC: "rgba(251, 146, 60, 0.12)",
+    glowRgb: "217, 119, 6",
+    navActiveTextLight: "#92400e",
+    navActivePillLight: "rgba(180, 83, 9, 0.14)",
+  },
 };
 
 function buildAuroraCss(rawConfig: Record<string, unknown>) {
@@ -119,6 +141,25 @@ function buildAuroraCss(rawConfig: Record<string, unknown>) {
     cfg.ambientIntensity === "soft" || cfg.ambientIntensity === "vivid"
       ? cfg.ambientIntensity
       : "medium";
+  const layout: AriaPluginUiLayout = {
+    navPosition:
+      cfg.navPosition === "left" || cfg.navPosition === "floating-top" ? cfg.navPosition : "top",
+    playerLayout:
+      cfg.playerLayout === "vinyl" ||
+      cfg.playerLayout === "mirrored" ||
+      cfg.playerLayout === "theater" ||
+      cfg.playerLayout === "compact"
+        ? cfg.playerLayout
+        : "classic",
+    sidePanelPosition:
+      cfg.sidePanelPosition === "left" || cfg.sidePanelPosition === "hidden"
+        ? cfg.sidePanelPosition
+        : "right",
+    cornerStyle:
+      cfg.cornerStyle === "round" || cfg.cornerStyle === "sharp" ? cfg.cornerStyle : "soft",
+    density: cfg.density === "compact" ? "compact" : "comfortable",
+    lyricsAlign: cfg.lyricsAlign === "center" ? "center" : "left",
+  };
   const glassBorderGlow = cfg.glassBorderGlow !== false;
   const vinylCoverGlow = cfg.vinylCoverGlow !== false;
   const floatingPlayerBlur = cfg.floatingPlayerBlur !== false;
@@ -276,6 +317,7 @@ html.dark .home-cover-art {
 
   return {
     css,
+    layout,
     attributes: {
       preset: presetKey,
       intensity: intensityKey,

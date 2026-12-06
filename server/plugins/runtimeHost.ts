@@ -44,12 +44,57 @@ export function sanitizePluginThemeCss(rawCss: string): string {
   return css;
 }
 
+export type AriaPluginUiLayout = {
+  navPosition?: "top" | "left" | "floating-top";
+  playerLayout?: "classic" | "mirrored" | "vinyl" | "theater" | "compact";
+  sidePanelPosition?: "right" | "left" | "hidden";
+  cornerStyle?: "round" | "soft" | "sharp";
+  density?: "comfortable" | "compact";
+  lyricsAlign?: "left" | "center";
+};
+
+const LAYOUT_ALLOWLISTS = {
+  navPosition: new Set(["top", "left", "floating-top"]),
+  playerLayout: new Set(["classic", "mirrored", "vinyl", "theater", "compact"]),
+  sidePanelPosition: new Set(["right", "left", "hidden"]),
+  cornerStyle: new Set(["round", "soft", "sharp"]),
+  density: new Set(["comfortable", "compact"]),
+  lyricsAlign: new Set(["left", "center"]),
+} as const;
+
+/** Strictly validates plugin-supplied declarative layout tokens against fixed host allowlists. */
+export function sanitizePluginUiLayout(raw: unknown): AriaPluginUiLayout {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const input = raw as Record<string, unknown>;
+  const out: AriaPluginUiLayout = {};
+  if (typeof input.navPosition === "string" && LAYOUT_ALLOWLISTS.navPosition.has(input.navPosition)) {
+    out.navPosition = input.navPosition as AriaPluginUiLayout["navPosition"];
+  }
+  if (typeof input.playerLayout === "string" && LAYOUT_ALLOWLISTS.playerLayout.has(input.playerLayout)) {
+    out.playerLayout = input.playerLayout as AriaPluginUiLayout["playerLayout"];
+  }
+  if (typeof input.sidePanelPosition === "string" && LAYOUT_ALLOWLISTS.sidePanelPosition.has(input.sidePanelPosition)) {
+    out.sidePanelPosition = input.sidePanelPosition as AriaPluginUiLayout["sidePanelPosition"];
+  }
+  if (typeof input.cornerStyle === "string" && LAYOUT_ALLOWLISTS.cornerStyle.has(input.cornerStyle)) {
+    out.cornerStyle = input.cornerStyle as AriaPluginUiLayout["cornerStyle"];
+  }
+  if (typeof input.density === "string" && LAYOUT_ALLOWLISTS.density.has(input.density)) {
+    out.density = input.density as AriaPluginUiLayout["density"];
+  }
+  if (typeof input.lyricsAlign === "string" && LAYOUT_ALLOWLISTS.lyricsAlign.has(input.lyricsAlign)) {
+    out.lyricsAlign = input.lyricsAlign as AriaPluginUiLayout["lyricsAlign"];
+  }
+  return out;
+}
+
 export type ActiveUiPluginTheme = {
   pluginId: string;
   name: string;
   version: string;
   css: string;
   attributes: Record<string, string>;
+  layout?: AriaPluginUiLayout;
 };
 
 function resolvePluginSourceId(manifest: AriaPluginManifest): SourceId | null {
@@ -617,10 +662,12 @@ export class PluginRuntimeHost {
         if (!caps.hasUiTheme) continue;
         const result = (await this.runtime.call(target, "uiTheme.getStylesheet", [
           plugin.config ?? {},
-        ])) as { css?: unknown; attributes?: unknown } | null | undefined;
+        ])) as { css?: unknown; attributes?: unknown; layout?: unknown } | null | undefined;
         const rawCss = typeof result?.css === "string" ? result.css : "";
         const css = sanitizePluginThemeCss(rawCss);
-        if (!css.trim()) continue;
+        const layout = sanitizePluginUiLayout(result?.layout);
+        const hasLayout = Object.keys(layout).length > 0;
+        if (!css.trim() && !hasLayout) continue;
         const attributes: Record<string, string> = {};
         if (result?.attributes && typeof result.attributes === "object" && !Array.isArray(result.attributes)) {
           for (const [key, val] of Object.entries(result.attributes as Record<string, unknown>)) {
@@ -629,12 +676,19 @@ export class PluginRuntimeHost {
             }
           }
         }
+        if (layout.navPosition) attributes["data-aria-layout-nav"] = layout.navPosition;
+        if (layout.playerLayout) attributes["data-aria-layout-player"] = layout.playerLayout;
+        if (layout.sidePanelPosition) attributes["data-aria-layout-side"] = layout.sidePanelPosition;
+        if (layout.cornerStyle) attributes["data-aria-layout-corners"] = layout.cornerStyle;
+        if (layout.density) attributes["data-aria-layout-density"] = layout.density;
+        if (layout.lyricsAlign) attributes["data-aria-layout-lyrics"] = layout.lyricsAlign;
         themes.push({
           pluginId: plugin.id,
           name: plugin.manifest.name,
           version: plugin.currentVersion,
           css,
           attributes,
+          ...(hasLayout ? { layout } : {}),
         });
       } catch {
         // Isolate broken theme plugin without impacting host shell.

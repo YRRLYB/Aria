@@ -1,10 +1,39 @@
-import { pluginsApi, type UiActivePluginTheme } from "./pluginsApi";
+import { useSyncExternalStore } from "react";
+import { pluginsApi, type UiActivePluginTheme, type UiPluginLayout } from "./pluginsApi";
 
 export const PLUGIN_THEME_STYLE_ID = "aria-plugin-ui-themes";
 
+let activePluginLayout: UiPluginLayout = {};
+const layoutListeners = new Set<() => void>();
+
+function notifyLayoutListeners() {
+  for (const listener of layoutListeners) {
+    listener();
+  }
+}
+
+export function getActivePluginUiLayout(): UiPluginLayout {
+  return activePluginLayout;
+}
+
+export function subscribePluginUiLayout(listener: () => void): () => void {
+  layoutListeners.add(listener);
+  return () => {
+    layoutListeners.delete(listener);
+  };
+}
+
+export function usePluginUiLayout(): UiPluginLayout {
+  return useSyncExternalStore(
+    subscribePluginUiLayout,
+    getActivePluginUiLayout,
+    getActivePluginUiLayout,
+  );
+}
+
 function clearThemeDatasetAttributes(root: HTMLElement) {
   for (const attr of Array.from(root.attributes)) {
-    if (attr.name.startsWith("data-aria-theme-")) {
+    if (attr.name.startsWith("data-aria-theme-") || attr.name.startsWith("data-aria-layout-")) {
       root.removeAttribute(attr.name);
     }
   }
@@ -12,45 +41,75 @@ function clearThemeDatasetAttributes(root: HTMLElement) {
 }
 
 /**
- * Applies active plugin theme stylesheets into the document head and updates
- * root dataset markers, clearing them when no theme plugins are active.
+ * Applies active plugin theme stylesheets & declarative layout into the document
+ * and notifies React layout subscribers live.
  */
 export function applyPluginUiThemes(themes: UiActivePluginTheme[]): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  const existingStyle = document.getElementById(PLUGIN_THEME_STYLE_ID);
+  const validThemes = themes.filter(
+    (item) =>
+      (typeof item.css === "string" && item.css.trim().length > 0) ||
+      Boolean(item.layout && Object.keys(item.layout).length > 0),
+  );
 
-  const validThemes = themes.filter((item) => typeof item.css === "string" && item.css.trim().length > 0);
   if (validThemes.length === 0) {
-    existingStyle?.remove();
-    clearThemeDatasetAttributes(root);
+    activePluginLayout = {};
+    if (typeof document !== "undefined") {
+      document.getElementById(PLUGIN_THEME_STYLE_ID)?.remove();
+      clearThemeDatasetAttributes(document.documentElement);
+    }
+    notifyLayoutListeners();
     return;
   }
 
-  let styleEl = existingStyle instanceof HTMLStyleElement ? existingStyle : null;
-  if (!styleEl) {
-    existingStyle?.remove();
-    styleEl = document.createElement("style");
-    styleEl.id = PLUGIN_THEME_STYLE_ID;
-    document.head?.appendChild(styleEl);
-  }
-
-  styleEl.textContent = validThemes
-    .map((theme) => `/* plugin: ${theme.pluginId} */\n${theme.css}`)
-    .join("\n\n");
-
-  clearThemeDatasetAttributes(root);
-  const primary = validThemes[0];
-  root.setAttribute("data-aria-theme-plugin", primary.pluginId);
-  for (const [attr, value] of Object.entries(primary.attributes ?? {})) {
-    if (attr.startsWith("data-aria-theme-") && typeof value === "string") {
-      root.setAttribute(attr, value);
+  const mergedLayout: UiPluginLayout = {};
+  for (const theme of validThemes) {
+    if (theme.layout) {
+      Object.assign(mergedLayout, theme.layout);
     }
   }
+  activePluginLayout = mergedLayout;
+
+  if (typeof document !== "undefined") {
+    const root = document.documentElement;
+    const cssChunks = validThemes
+      .filter((theme) => typeof theme.css === "string" && theme.css.trim().length > 0)
+      .map((theme) => `/* plugin: ${theme.pluginId} */\n${theme.css}`);
+
+    const existingStyle = document.getElementById(PLUGIN_THEME_STYLE_ID);
+    if (cssChunks.length === 0) {
+      existingStyle?.remove();
+    } else {
+      let styleEl = existingStyle instanceof HTMLStyleElement ? existingStyle : null;
+      if (!styleEl) {
+        existingStyle?.remove();
+        styleEl = document.createElement("style");
+        styleEl.id = PLUGIN_THEME_STYLE_ID;
+        document.head?.appendChild(styleEl);
+      }
+      styleEl.textContent = cssChunks.join("\n\n");
+    }
+
+    clearThemeDatasetAttributes(root);
+    const primary = validThemes[0];
+    root.setAttribute("data-aria-theme-plugin", primary.pluginId);
+    for (const [attr, value] of Object.entries(primary.attributes ?? {})) {
+      if ((attr.startsWith("data-aria-theme-") || attr.startsWith("data-aria-layout-")) && typeof value === "string") {
+        root.setAttribute(attr, value);
+      }
+    }
+    if (mergedLayout.navPosition) root.setAttribute("data-aria-layout-nav", mergedLayout.navPosition);
+    if (mergedLayout.playerLayout) root.setAttribute("data-aria-layout-player", mergedLayout.playerLayout);
+    if (mergedLayout.sidePanelPosition) root.setAttribute("data-aria-layout-side", mergedLayout.sidePanelPosition);
+    if (mergedLayout.cornerStyle) root.setAttribute("data-aria-layout-corners", mergedLayout.cornerStyle);
+    if (mergedLayout.density) root.setAttribute("data-aria-layout-density", mergedLayout.density);
+    if (mergedLayout.lyricsAlign) root.setAttribute("data-aria-layout-lyrics", mergedLayout.lyricsAlign);
+  }
+
+  notifyLayoutListeners();
 }
 
 /**
- * Fetches active UI theme stylesheets from the plugin host and applies them live.
+ * Fetches active UI theme stylesheets & layout specs from the plugin host and applies them live.
  */
 export async function syncPluginUiThemes(): Promise<UiActivePluginTheme[]> {
   try {

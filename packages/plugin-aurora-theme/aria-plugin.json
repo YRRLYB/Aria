@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "aria.theme.aurora",
-  "name": "流光极光美化",
-  "version": "1.0.0",
-  "description": "Aria 官方界面美化扩展：提供北境极光、樱落绯霞、深海微光、落日琥珀与星曜黑胶 5 套流动极光氛围主题，支持液态玻璃高光边线与播放封面呼吸光晕。",
+  "name": "流光极光 · 百变布局",
+  "version": "1.1.0",
+  "description": "Aria 官方界面美化与排版重构扩展：支持北境极光/樱落绯霞/深海微光/落日琥珀/星曜黑胶/黑胶暗金 6 套氛围配色，并可实时重排顶部与左侧边栏导航、黑胶旋转唱片台/镜像/居中剧场/紧凑播放页版式、歌词队列侧栏方位、全局圆角与界面密度。",
   "author": "Aria Official",
   "engines": {
     "aria": ">=0.9.2 <2.0.0"
@@ -24,7 +24,7 @@
     {
       "key": "preset",
       "type": "select",
-      "label": "极光主题配色",
+      "label": "氛围主题配色",
       "description": "安装或保存设置后立即实时生效，无需重启应用",
       "default": "aurora",
       "options": [
@@ -32,7 +32,77 @@
         { "label": "樱落绯霞 (樱粉暮光)", "value": "sakura" },
         { "label": "深海微光 (冰川蔚蓝)", "value": "ocean" },
         { "label": "落日琥珀 (暖金绯橙)", "value": "amber" },
-        { "label": "星曜黑胶 (经典鸢尾紫)", "value": "obsidian" }
+        { "label": "星曜黑胶 (经典鸢尾紫)", "value": "obsidian" },
+        { "label": "黑胶暗金 (复古唱片沙龙)", "value": "vinyl-noir" }
+      ]
+    },
+    {
+      "key": "navPosition",
+      "type": "select",
+      "label": "主导航栏位置",
+      "description": "切换顶部经典横排、左侧边栏导航或顶部悬浮灵动岛",
+      "default": "top",
+      "options": [
+        { "label": "顶部经典横排", "value": "top" },
+        { "label": "左侧边栏（含迷你播控）", "value": "left" },
+        { "label": "顶部悬浮灵动岛", "value": "floating-top" }
+      ]
+    },
+    {
+      "key": "playerLayout",
+      "type": "select",
+      "label": "播放页舞台版式",
+      "description": "彻底重构现在播放页的封面与控台排列方式",
+      "default": "classic",
+      "options": [
+        { "label": "经典左右分栏", "value": "classic" },
+        { "label": "黑胶旋转唱片舞台", "value": "vinyl" },
+        { "label": "左右镜像互换（封面居右）", "value": "mirrored" },
+        { "label": "居中剧场纵排", "value": "theater" },
+        { "label": "工作室紧凑台", "value": "compact" }
+      ]
+    },
+    {
+      "key": "sidePanelPosition",
+      "type": "select",
+      "label": "歌词 / 队列侧栏位置",
+      "description": "调整右侧歌词与待播队列的摆放方位或直接隐藏",
+      "default": "right",
+      "options": [
+        { "label": "右侧栏（默认）", "value": "right" },
+        { "label": "移至左侧", "value": "left" },
+        { "label": "极简聚焦（隐藏侧栏）", "value": "hidden" }
+      ]
+    },
+    {
+      "key": "cornerStyle",
+      "type": "select",
+      "label": "全局圆角几何",
+      "default": "soft",
+      "options": [
+        { "label": "柔和玻璃圆角（默认）", "value": "soft" },
+        { "label": "果冻大圆角", "value": "round" },
+        { "label": "杂志锐利直角", "value": "sharp" }
+      ]
+    },
+    {
+      "key": "density",
+      "type": "select",
+      "label": "界面排版密度",
+      "default": "comfortable",
+      "options": [
+        { "label": "宽松画廊留白", "value": "comfortable" },
+        { "label": "高密度紧凑布局", "value": "compact" }
+      ]
+    },
+    {
+      "key": "lyricsAlign",
+      "type": "select",
+      "label": "侧栏歌词对齐方式",
+      "default": "left",
+      "options": [
+        { "label": "左对齐（默认）", "value": "left" },
+        { "label": "舞台居中对齐", "value": "center" }
       ]
     },
     {
