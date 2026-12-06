@@ -85,9 +85,8 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
           >
-            <button
-              type="button"
-              aria-label="取消确认"
+            <div
+              aria-hidden="true"
               className="absolute inset-0 cursor-default bg-black/28 dark:bg-black/52"
               onClick={() => closeWith(false)}
             />

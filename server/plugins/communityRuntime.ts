@@ -1046,7 +1046,11 @@ export class CommunityScriptManager {
       this.syncMusicFreeSource(null, id);
       delete this.registry.scripts[id];
       await this.persist();
-      await rm(path.join(this.scriptsDir, record.filename), { force: true });
+      await rm(path.join(this.scriptsDir, record.filename), {
+        force: true,
+        maxRetries: 5,
+        retryDelay: 80,
+      });
       return { removed: true };
     });
   }

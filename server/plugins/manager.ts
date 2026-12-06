@@ -204,7 +204,12 @@ export class PluginManager {
     }
     for (const name of entries) {
       if (!keepSet.has(name)) {
-        await rm(path.join(pluginRoot, name), { recursive: true, force: true });
+        await rm(path.join(pluginRoot, name), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 80,
+        });
       }
     }
   }
@@ -309,7 +314,7 @@ export class PluginManager {
         }
 
         const targetVersionDir = this.pluginVersionDir(manifest.id, manifest.version);
-        await rm(targetVersionDir, { recursive: true, force: true });
+        await rm(targetVersionDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
         await mkdir(path.dirname(targetVersionDir), { recursive: true });
         await rename(stagingDir, targetVersionDir);
 
@@ -559,7 +564,12 @@ export class PluginManager {
       }
       delete this.registry.plugins[pluginId];
       await this.persistRegistry();
-      await rm(path.join(this.installedDir, pluginId), { recursive: true, force: true });
+      await rm(path.join(this.installedDir, pluginId), {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 80,
+      });
       await this.storage.purgePlugin(pluginId);
       await this.secrets.purgePlugin(pluginId);
       return { removed: true };

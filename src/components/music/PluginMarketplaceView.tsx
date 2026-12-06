@@ -88,6 +88,18 @@ export function PluginMarketplaceView({
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [communityCount, setCommunityCount] = useState(0);
+  const [installedPackageCount, setInstalledPackageCount] = useState<number | null>(null);
+  const [focusConfigPluginId, setFocusConfigPluginId] = useState<string | null>(null);
+
+  const switchTab = useCallback(
+    (nextTab: MarketplaceTab, opts?: { focusConfigId?: string | null }) => {
+      setBannerNotice(null);
+      setBannerError(null);
+      setFocusConfigPluginId(opts?.focusConfigId ?? null);
+      setActiveTab(nextTab);
+    },
+    [],
+  );
 
   // Third-party showcase & subscriptions state
   const [showcase, setShowcase] = useState<UiCommunityShowcasePlugin[]>(initialShowcase ?? []);
@@ -165,12 +177,16 @@ export function PluginMarketplaceView({
   const loadShowcase = useCallback(async () => {
     setLoadingShowcase(true);
     try {
-      const [showcaseRes, scriptsRes] = await Promise.all([
+      const [showcaseRes, scriptsRes, pkgRes] = await Promise.all([
         pluginsApi.listCommunityShowcase(),
         pluginsApi.listCommunityScripts().catch(() => ({ scripts: [] })),
+        pluginsApi.list().catch(() => null),
       ]);
       setShowcase(showcaseRes.plugins);
       setCommunityCount(scriptsRes.scripts.length);
+      if (pkgRes) {
+        setInstalledPackageCount(pkgRes.plugins.length);
+      }
     } catch {
       // Non-fatal if showcase fails transiently.
     } finally {
@@ -194,7 +210,7 @@ export function PluginMarketplaceView({
     if (initialShowcase === undefined) {
       void loadShowcase();
     }
-  }, [initialShowcase, loadShowcase, refreshTick]);
+  }, [initialShowcase, loadShowcase]);
 
   useEffect(() => {
     if (selectedSubId && activeTab === "community") {
@@ -203,8 +219,8 @@ export function PluginMarketplaceView({
   }, [selectedSubId, activeTab, loadSubscriptionPlugins]);
 
   const installedCount = useMemo(
-    () => catalog.filter((p) => Boolean(p.installedVersion)).length + communityCount,
-    [catalog, communityCount],
+    () => (installedPackageCount ?? catalog.filter((p) => Boolean(p.installedVersion)).length) + communityCount,
+    [catalog, communityCount, installedPackageCount],
   );
   const updateCount = useMemo(
     () => catalog.filter((p) => p.hasUpdate).length,
@@ -259,7 +275,7 @@ export function PluginMarketplaceView({
         setPendingExpansion(null);
         setBannerNotice(`已安装「${item.name}」v${res.plugin.currentVersion}`);
         setRefreshTick((t) => t + 1);
-        await loadCatalog(false);
+        await Promise.all([loadCatalog(false), loadShowcase()]);
         window.dispatchEvent(new Event("aria-sources-changed"));
         onPluginsChanged?.();
       }
@@ -384,7 +400,8 @@ export function PluginMarketplaceView({
   }
 
   function handleSubPluginsChanged() {
-    setRefreshTick((t) => t + 1);
+    setBannerNotice(null);
+    setBannerError(null);
     void loadCatalog(false);
     void loadShowcase();
     window.dispatchEvent(new Event("aria-sources-changed"));
@@ -442,7 +459,11 @@ export function PluginMarketplaceView({
             ) : isInstalled ? (
               <button
                 type="button"
-                onClick={() => setActiveTab("installed")}
+                onClick={() =>
+                  switchTab("installed", {
+                    focusConfigId: item.category === "theme" ? item.id : null,
+                  })
+                }
                 className="h-8 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 active:scale-[0.97] dark:text-emerald-300"
               >
                 {item.category === "theme" ? "调整配色" : "已安装"}
@@ -557,7 +578,7 @@ export function PluginMarketplaceView({
               type="button"
               role="tab"
               aria-selected={activeTab === "discover"}
-              onClick={() => setActiveTab("discover")}
+              onClick={() => switchTab("discover")}
               className={cn(
                 "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
                 activeTab === "discover"
@@ -571,7 +592,7 @@ export function PluginMarketplaceView({
               type="button"
               role="tab"
               aria-selected={activeTab === "community"}
-              onClick={() => setActiveTab("community")}
+              onClick={() => switchTab("community")}
               className={cn(
                 "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
                 activeTab === "community"
@@ -585,7 +606,7 @@ export function PluginMarketplaceView({
               type="button"
               role="tab"
               aria-selected={activeTab === "installed"}
-              onClick={() => setActiveTab("installed")}
+              onClick={() => switchTab("installed")}
               className={cn(
                 "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
                 activeTab === "installed"
@@ -599,7 +620,7 @@ export function PluginMarketplaceView({
               type="button"
               role="tab"
               aria-selected={activeTab === "docs"}
-              onClick={() => setActiveTab("docs")}
+              onClick={() => switchTab("docs")}
               className={cn(
                 "settings-segment-item rounded-full px-3.5 py-1 text-xs font-medium transition",
                 activeTab === "docs"
@@ -759,7 +780,7 @@ export function PluginMarketplaceView({
                     {group.title}
                   </h2>
                 )}
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
                   {group.items.map(renderPluginRow)}
                 </div>
               </section>
@@ -774,6 +795,7 @@ export function PluginMarketplaceView({
           <PluginCenterPanel
             section="all"
             refreshTrigger={refreshTick}
+            initialExpandedConfigId={focusConfigPluginId}
             onPluginsChanged={handleSubPluginsChanged}
           />
         </div>
@@ -796,7 +818,7 @@ export function PluginMarketplaceView({
               <Button
                 size="sm"
                 variant="subtle"
-                onClick={() => setActiveTab("docs")}
+                onClick={() => switchTab("docs")}
               >
                 <BookOpen className="size-3.5" />
                 开发与适配指南
@@ -854,7 +876,7 @@ export function PluginMarketplaceView({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">
               {showcase.map((item) => {
                 const isBusy = installingId === item.id;
                 const sourceOpen = expandedShowcaseSourceId === item.id;
@@ -886,24 +908,13 @@ export function PluginMarketplaceView({
                         </div>
 
                         {item.installed ? (
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {item.protocol === "musicfree" && onTrySearch && (
-                              <button
-                                type="button"
-                                onClick={() => onTrySearch(item.id.includes("radio") ? "jazz" : "周杰伦")}
-                                className="h-8 shrink-0 rounded-full bg-[var(--aria-accent)] px-3 text-xs font-medium text-white shadow-sm transition hover:opacity-90 active:scale-[0.97]"
-                              >
-                                去搜索试听
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab("installed")}
-                              className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
-                            >
-                              已安装
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => switchTab("installed")}
+                            className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
+                          >
+                            已安装
+                          </button>
                         ) : (
                           <button
                             type="button"
@@ -948,19 +959,29 @@ export function PluginMarketplaceView({
 
                     <div className="mt-3 border-t border-black/[0.055] pt-2.5 dark:border-white/[0.08]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
+                        <span className="truncate font-mono text-[11px] text-[var(--text-secondary)] opacity-75">
                           {item.filename} · by {item.author}
                         </span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setExpandedShowcaseSourceId((prev) => (prev === item.id ? null : item.id))
-                          }
-                        >
-                          <Code2 className="size-3.5" />
-                          {sourceOpen ? "收起源码" : "查看源码"}
-                        </Button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {item.installed && item.protocol === "musicfree" && onTrySearch && (
+                            <Button
+                              size="sm"
+                              onClick={() => onTrySearch(item.id.includes("radio") ? "jazz" : "周杰伦")}
+                            >
+                              去搜索试听
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setExpandedShowcaseSourceId((prev) => (prev === item.id ? null : item.id))
+                            }
+                          >
+                            <Code2 className="size-3.5" />
+                            {sourceOpen ? "收起源码" : "查看源码"}
+                          </Button>
+                        </div>
                       </div>
                       {sourceOpen && (
                         <div className="mt-2.5 space-y-2">

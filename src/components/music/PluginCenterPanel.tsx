@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Badge } from "@/components/ui/badge";
@@ -152,21 +153,21 @@ function PluginConfigForm({
         <p className="text-xs font-semibold text-neutral-800">插件参数配置</p>
         {savedNotice && <span className="text-xs text-emerald-600">已保存</span>}
       </div>
-      <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {schema.map((field) => {
           const val = draft[field.key];
           return (
-            <div key={field.key} className="flex flex-wrap items-center justify-between gap-3">
+            <div key={field.key} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-black/[0.025] px-3 py-2 dark:bg-white/[0.04]">
               <div className="min-w-0 flex-1">
-                <label className="block text-xs font-medium text-neutral-800">
+                <label className="block text-xs font-medium text-neutral-800 dark:text-neutral-100">
                   {field.label}
                   {field.required && <span className="ml-0.5 text-rose-500">*</span>}
                 </label>
                 {field.description && (
-                  <p className="mt-0.5 text-[11px] text-neutral-500">{field.description}</p>
+                  <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">{field.description}</p>
                 )}
               </div>
-              <div className="w-56 shrink-0">
+              <div className="w-60 shrink-0 sm:w-64">
                 {field.type === "boolean" ? (
                   <div className="flex justify-end">
                     <button
@@ -174,9 +175,10 @@ function PluginConfigForm({
                       role="switch"
                       aria-checked={Boolean(val)}
                       aria-label={field.label}
-                      onClick={() =>
-                        setDraft((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
-                      }
+                      onClick={() => {
+                        setSavedNotice(false);
+                        setDraft((prev) => ({ ...prev, [field.key]: !prev[field.key] }));
+                      }}
                       className={cn(
                         "relative flex h-6 w-11 items-center rounded-full p-0.5 transition",
                         val ? "bg-neutral-950" : "bg-neutral-200",
@@ -198,18 +200,20 @@ function PluginConfigForm({
                       value: opt.value,
                       label: opt.label,
                     }))}
-                    onChange={(nextValue: string) =>
-                      setDraft((prev) => ({ ...prev, [field.key]: nextValue }))
-                    }
+                    onChange={(nextValue: string) => {
+                      setSavedNotice(false);
+                      setDraft((prev) => ({ ...prev, [field.key]: nextValue }));
+                    }}
                   />
                 ) : field.type === "number" ? (
                   <Input
                     type="number"
                     aria-label={field.label}
                     value={val === null || val === undefined ? "" : String(val)}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setSavedNotice(false);
+                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }));
+                    }}
                   />
                 ) : (
                   <Input
@@ -217,9 +221,10 @@ function PluginConfigForm({
                     aria-label={field.label}
                     value={val === null || val === undefined ? "" : String(val)}
                     placeholder={field.description ?? ""}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setSavedNotice(false);
+                      setDraft((prev) => ({ ...prev, [field.key]: e.target.value }));
+                    }}
                   />
                 )}
               </div>
@@ -332,6 +337,12 @@ export function PluginCenterPanel({
     void refresh();
   }, [initialPlugins, refresh, refreshTrigger]);
 
+  useEffect(() => {
+    if (initialExpandedConfigId) {
+      setExpandedConfigId(initialExpandedConfigId);
+    }
+  }, [initialExpandedConfigId]);
+
   async function handleInstallFile(file: Blob, fileName: string, allowPermissionExpansion = false) {
     setInstalling(true);
     setError(null);
@@ -361,14 +372,21 @@ export function PluginCenterPanel({
     }
   }
 
-  async function runPluginAction(pluginId: string, action: () => Promise<void>) {
+  async function runPluginAction(
+    pluginId: string,
+    action: () => Promise<boolean | void>,
+    options: { emitChanged?: boolean } = {},
+  ) {
+    const emitChanged = options.emitChanged !== false;
     setBusyPluginId(pluginId);
     setError(null);
     setNotice(null);
     try {
-      await action();
-      window.dispatchEvent(new Event("aria-sources-changed"));
-      onPluginsChanged?.();
+      const outcome = await action();
+      if (outcome !== false && emitChanged) {
+        window.dispatchEvent(new Event("aria-sources-changed"));
+        onPluginsChanged?.();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -432,7 +450,10 @@ export function PluginCenterPanel({
     return (
       <div
         key={plugin.id}
-        className="aria-plugin-card flex flex-col justify-between rounded-2xl p-4"
+        className={cn(
+          "aria-plugin-card flex flex-col justify-between rounded-2xl p-4",
+          configOpen && "md:col-span-2",
+        )}
       >
         <div>
           <div className="flex items-start justify-between gap-3">
@@ -478,6 +499,14 @@ export function PluginCenterPanel({
                   setPlugins((prev) =>
                     prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
                   );
+                  if (!res.plugin.enabled) {
+                    setHealthMap((prev) => {
+                      if (!(plugin.id in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[plugin.id];
+                      return next;
+                    });
+                  }
                 })
               }
               className={cn(
@@ -525,7 +554,7 @@ export function PluginCenterPanel({
             </p>
           )}
 
-          {health && (
+          {health && plugin.enabled && (
             <p
               className={cn(
                 "mt-2 text-xs",
@@ -571,10 +600,14 @@ export function PluginCenterPanel({
                 variant="subtle"
                 disabled={busy}
                 onClick={() =>
-                  void runPluginAction(plugin.id, async () => {
-                    const res = await pluginsApi.healthCheck(plugin.id);
-                    setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
-                  })
+                  void runPluginAction(
+                    plugin.id,
+                    async () => {
+                      const res = await pluginsApi.healthCheck(plugin.id);
+                      setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
+                    },
+                    { emitChanged: false },
+                  )
                 }
               >
                 <Activity className="size-3.5" />
@@ -590,6 +623,12 @@ export function PluginCenterPanel({
                     setPlugins((prev) =>
                       prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
                     );
+                    setHealthMap((prev) => {
+                      if (!(plugin.id in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[plugin.id];
+                      return next;
+                    });
                     setNotice(`${plugin.manifest.name} 已热重载`);
                   })
                 }
@@ -608,6 +647,12 @@ export function PluginCenterPanel({
                       setPlugins((prev) =>
                         prev.map((item) => (item.id === plugin.id ? res.plugin : item)),
                       );
+                      setHealthMap((prev) => {
+                        if (!(plugin.id in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[plugin.id];
+                        return next;
+                      });
                       setNotice(
                         `${plugin.manifest.name} 已回滚至 v${res.plugin.currentVersion}`,
                       );
@@ -633,9 +678,17 @@ export function PluginCenterPanel({
                     confirmLabel: "确认卸载",
                     tone: "danger",
                   });
-                  if (!ok) return;
+                  if (!ok) return false;
                   await pluginsApi.uninstall(plugin.id);
                   setPlugins((prev) => prev.filter((item) => item.id !== plugin.id));
+                  setExpandedConfigId((cur) => (cur === plugin.id ? null : cur));
+                  setExpandedDetailId((cur) => (cur === plugin.id ? null : cur));
+                  setHealthMap((prev) => {
+                    if (!(plugin.id in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[plugin.id];
+                    return next;
+                  });
                   setNotice(`已卸载 ${plugin.manifest.name}`);
                 })
               }
@@ -816,15 +869,30 @@ export function PluginCenterPanel({
               className="text-rose-600 hover:bg-rose-500/10"
               onClick={() =>
                 void runPluginAction(script.id, async () => {
+                  const ok = await confirm({
+                    title: `卸载第三方插件「${script.name}」？`,
+                    description: "卸载后将删除本地脚本文件并移除该音源与外网域名授权。",
+                    confirmLabel: "确认卸载",
+                    tone: "danger",
+                  });
+                  if (!ok) return false;
                   await pluginsApi.removeCommunityScript(script.id);
                   setCommunityScripts((prev) =>
                     prev.filter((item) => item.id !== script.id),
                   );
+                  setHostDrafts((prev) => {
+                    if (!(script.id in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[script.id];
+                    return next;
+                  });
+                  setExpandedHostScriptId((cur) => (cur === script.id ? null : cur));
+                  setNotice(`已卸载 ${script.name}`);
                 })
               }
             >
               <Trash2 className="size-3.5" />
-              删除
+              卸载
             </Button>
           </div>
 
@@ -1049,16 +1117,36 @@ export function PluginCenterPanel({
       )}
 
       {error && (
-        <p role="alert" className="rounded-xl bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-200"
+        >
+          <span>{error}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-medium hover:bg-rose-500/25"
+            >
+              重试
+            </button>
+            <button type="button" onClick={() => setError(null)} aria-label="关闭提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {notice && (
-        <p className="flex items-center gap-1.5 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700">
-          <CheckCircle2 className="size-3.5 shrink-0" />
-          {notice}
-        </p>
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
+          <span className="flex items-center gap-1.5">
+            <CheckCircle2 className="size-3.5 shrink-0" />
+            {notice}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="关闭通知">
+            <X className="size-3.5" />
+          </button>
+        </div>
       )}
 
       {section !== "community" && (
@@ -1078,13 +1166,13 @@ export function PluginCenterPanel({
                   独立 Worker 线程 · Ed25519 / SHA-256 校验
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">
                 {filteredOfficialPlugins.map((plugin) => renderPackagePluginCard(plugin, true))}
               </div>
             </section>
           )}
 
-          {section === "official" && filteredOfficialPlugins.length === 0 && filteredThirdPartyAriaPlugins.length === 0 && (
+          {section === "official" && !error && filteredOfficialPlugins.length === 0 && filteredThirdPartyAriaPlugins.length === 0 && (
             <div className="settings-inline-well flex flex-col items-center justify-center gap-2 rounded-2xl px-5 py-8 text-center">
               <Package className="size-7 text-neutral-400" />
               <p className="text-sm font-medium text-neutral-800">
@@ -1097,6 +1185,7 @@ export function PluginCenterPanel({
           )}
 
           {section === "all" &&
+            !error &&
             filteredOfficialPlugins.length === 0 &&
             filteredThirdPartyAriaPlugins.length === 0 &&
             filteredCommunityScripts.length === 0 && (
@@ -1157,7 +1246,7 @@ export function PluginCenterPanel({
               尚未安装第三方脚本。可在上方安装第三方示例、添加社区订阅源或导入本地 `.js` 脚本。
             </p>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">
               {filteredThirdPartyAriaPlugins.map((plugin) => renderPackagePluginCard(plugin, false))}
               {filteredCommunityScripts.map((script) => renderCommunityScriptCard(script))}
             </div>
