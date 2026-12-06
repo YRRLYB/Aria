@@ -15,6 +15,7 @@ export type WorkerCapabilities = {
   hasLyricsProcessor: boolean;
   hasMetadataScraper: boolean;
   hasHttpIntegration: boolean;
+  hasUiTheme?: boolean;
   sourceMethods: string[];
 };
 

@@ -15,6 +15,31 @@ import loudnessProcessorUrl from "@/lib/loudnessProcessor.js?url&no-inline";
 // (loading/progress/pause/volume/device + exclusive mode), output device
 // enumeration and the Web Audio graph that feeds the spectrum visualizer.
 
+/**
+ * Configures a StereoPannerNode without tripping W3C / Chromium channelCountMode restrictions.
+ */
+export function configureStereoPannerNode(
+  panner: Pick<StereoPannerNode, "pan" | "channelCount" | "channelCountMode" | "channelInterpretation">,
+  channelBalance: number,
+  monoAudio: boolean,
+  currentTime: number,
+) {
+  const safeBalance = Number.isFinite(channelBalance)
+    ? Math.max(-1, Math.min(1, channelBalance))
+    : 0;
+  const safeTime = Number.isFinite(currentTime) ? currentTime : 0;
+  panner.pan.setTargetAtTime(safeBalance, safeTime, 0.02);
+  try {
+    // W3C Web Audio API forbids `channelCountMode = "max"` on StereoPannerNode
+    // (throws NotSupportedError in Chromium); only `"clamped-max"` and `"explicit"` are valid.
+    panner.channelCountMode = monoAudio ? "explicit" : "clamped-max";
+    panner.channelCount = monoAudio ? 1 : 2;
+    panner.channelInterpretation = "speakers";
+  } catch {
+    // Never let exotic Web Audio channel constraints crash the React tree.
+  }
+}
+
 export function useAudioEngine(options: {
   activeTrack: Track;
   activeTrackId: string;
@@ -1078,7 +1103,11 @@ export function useAudioEngine(options: {
     audioContextRef.current = context;
     if (!nativePlaybackEnabled) {
       const outputContext = context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
-      outputContext.setSinkId?.(selectedSinkId === "default" ? "" : selectedSinkId).catch(() => setSelectedSinkId("default"));
+      try {
+        outputContext.setSinkId?.(selectedSinkId === "default" ? "" : selectedSinkId).catch(() => setSelectedSinkId("default"));
+      } catch {
+        setSelectedSinkId("default");
+      }
     }
     if (!nativePlaybackEnabled && options.normalizationEnabled && !normalizerRef.current && !normalizerLoadRef.current) {
       if (!context.audioWorklet) {
@@ -1157,10 +1186,7 @@ export function useAudioEngine(options: {
         filter.Q.setTargetAtTime(spec.q, context.currentTime, 0.02);
         filter.gain.setTargetAtTime(options.equalizerEnabled ? spec.gain : 0, context.currentTime, 0.02);
       });
-      stereoPanner.pan.setTargetAtTime(resolvedChannelBalance, context.currentTime, 0.02);
-      stereoPanner.channelCount = resolvedMonoAudio ? 1 : 2;
-      stereoPanner.channelCountMode = resolvedMonoAudio ? "explicit" : "max";
-      stereoPanner.channelInterpretation = "speakers";
+      configureStereoPannerNode(stereoPanner, resolvedChannelBalance, resolvedMonoAudio, context.currentTime);
     }
 
     if (shouldSleepGraph) {
@@ -1210,8 +1236,16 @@ export function useAudioEngine(options: {
       } catch {
         // The panner tail may already be disconnected.
       }
-      normalizerRef.current?.disconnect();
-      outputGain.disconnect();
+      try {
+        normalizerRef.current?.disconnect();
+      } catch {
+        // Ignore disconnect errors when switching output modes.
+      }
+      try {
+        outputGain.disconnect();
+      } catch {
+        // Ignore disconnect errors when switching output modes.
+      }
 
       if (nativePlaybackEnabled) {
         // In WASAPI mode mpv owns audible playback and EQ; bypass Chromium EQ
@@ -1281,10 +1315,7 @@ export function useAudioEngine(options: {
       });
     }
     if (stereoPannerRef.current) {
-      stereoPannerRef.current.pan.setTargetAtTime(resolvedChannelBalance, context.currentTime, 0.02);
-      stereoPannerRef.current.channelCount = resolvedMonoAudio ? 1 : 2;
-      stereoPannerRef.current.channelCountMode = resolvedMonoAudio ? "explicit" : "max";
-      stereoPannerRef.current.channelInterpretation = "speakers";
+      configureStereoPannerNode(stereoPannerRef.current, resolvedChannelBalance, resolvedMonoAudio, context.currentTime);
     }
   }, [
     nativePlaybackEnabled,

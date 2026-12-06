@@ -1506,30 +1506,77 @@ export function PlayerSurface({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs font-medium text-neutral-500">音质</p>
                 <div className="flex items-center gap-2">
-                  {hifiEnabled && <Badge>HiFi 优先</Badge>}
+                  {qualitySwitchableSource && hifiEnabled && <Badge>HiFi 优先</Badge>}
+                  {!qualitySwitchableSource && activeTrack.source === "local" && (() => {
+                    const sampleRateKhz =
+                      typeof activeTrack.sampleRate === "number" && Number.isFinite(activeTrack.sampleRate) && activeTrack.sampleRate > 0
+                        ? `${Number((activeTrack.sampleRate / 1000).toFixed(1))} kHz`
+                        : null;
+                    const bitrateKbps =
+                      typeof activeTrack.bitrate === "number" && Number.isFinite(activeTrack.bitrate) && activeTrack.bitrate > 0
+                        ? `${Math.round(activeTrack.bitrate / 1000)} kbps`
+                        : null;
+                    const detail = [sampleRateKhz, bitrateKbps].filter(Boolean).join(" · ");
+                    return detail ? <Badge>{detail}</Badge> : null;
+                  })()}
                   <div className="player-quality-group flex flex-wrap gap-1 rounded-full bg-white/60 p-1">
-                  {qualityOptions.map((option) => {
-                    const isAvailable =
-                      qualitySwitchableSource && (!hasKnownQualityLevels || availableLevels.includes(option.value));
-                    const isEmptySlot = !isAvailable;
-                    const isActive = isAvailable && resolvedQualityLevel === option.value;
+                  {qualitySwitchableSource ? (
+                    qualityOptions.map((option) => {
+                      const isAvailable =
+                        !hasKnownQualityLevels || availableLevels.includes(option.value);
+                      const isEmptySlot = !isAvailable;
+                      const isActive = isAvailable && resolvedQualityLevel === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          aria-pressed={isActive}
+                          title={isEmptySlot ? "当前音源暂无此档位" : undefined}
+                          className={cn(
+                            "player-quality-option rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition",
+                            isActive && "is-active bg-neutral-950 text-white shadow-sm",
+                            isEmptySlot && "is-empty-slot border border-dashed border-neutral-300/80 bg-transparent text-neutral-400/75 opacity-60",
+                          )}
+                          disabled={isEmptySlot}
+                          onClick={() => onQualityLevelChange(option.value)}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })
+                  ) : (() => {
+                    const isIdle = activeTrack.id === "idle";
+                    const singleTierLabel = isIdle
+                      ? "等待播放"
+                      : activeTrack.source === "local"
+                        ? activeTrack.mediaKind === "audio-cd"
+                          ? "CD 原盘"
+                          : `本地原音 · ${activeTrack.quality || "无损"}`
+                        : activeTrack.source === "cloud" || activeTrack.source === "subsonic" || activeTrack.source === "webdav"
+                          ? `云端原音 · ${activeTrack.quality || "无损"}`
+                          : `音源直出 · ${activeTrack.quality || "标准"}`;
+                    const singleTierTitle = isIdle
+                      ? "选择曲目后显示音质"
+                      : activeTrack.source === "local"
+                        ? "本地原始音频文件直通输出，无需切换在线档位"
+                        : activeTrack.source === "cloud" || activeTrack.source === "subsonic" || activeTrack.source === "webdav"
+                          ? "云端原始音频直通输出"
+                          : "扩展音源当前直出音质";
                     return (
                       <button
-                        key={option.value}
-                        aria-pressed={isActive}
-                        title={isEmptySlot ? "当前音源暂无此档位" : undefined}
+                        type="button"
+                        aria-pressed={!isIdle}
+                        title={singleTierTitle}
                         className={cn(
-                          "player-quality-option rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition",
-                          isActive && "is-active bg-neutral-950 text-white shadow-sm",
-                          isEmptySlot && "is-empty-slot border border-dashed border-neutral-300/80 bg-transparent text-neutral-400/75 opacity-60",
+                          "player-quality-option cursor-default rounded-full px-3 py-1.5 text-xs font-medium transition",
+                          isIdle
+                            ? "text-neutral-500"
+                            : "is-active bg-neutral-950 text-white shadow-sm",
                         )}
-                        disabled={isEmptySlot}
-                        onClick={() => onQualityLevelChange(option.value)}
                       >
-                        {option.label}
+                        {singleTierLabel}
                       </button>
                     );
-                  })}
+                  })()}
                   </div>
                 </div>
               </div>

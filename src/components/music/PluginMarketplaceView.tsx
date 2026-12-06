@@ -47,6 +47,7 @@ export type PluginMarketplaceViewProps = {
 const CATEGORY_FILTERS: Array<{ id: "all" | UiCatalogCategory; label: string }> = [
   { id: "all", label: "全部" },
   { id: "source", label: "音源" },
+  { id: "theme", label: "界面美化" },
   { id: "lyrics", label: "歌词" },
   { id: "integration", label: "集成" },
 ];
@@ -225,9 +226,11 @@ export function PluginMarketplaceView({
       return [{ key: "filtered", title: null as string | null, items: filteredCatalog }];
     }
     const sources = filteredCatalog.filter((item) => item.category === "source");
-    const extensions = filteredCatalog.filter((item) => item.category !== "source");
+    const themes = filteredCatalog.filter((item) => item.category === "theme");
+    const extensions = filteredCatalog.filter((item) => item.category !== "source" && item.category !== "theme");
     const sections: Array<{ key: string; title: string | null; items: UiCatalogPlugin[] }> = [];
     if (sources.length) sections.push({ key: "sources", title: "音源", items: sources });
+    if (themes.length) sections.push({ key: "themes", title: "界面美化", items: themes });
     if (extensions.length) sections.push({ key: "extensions", title: "歌词与同步", items: extensions });
     return sections;
   }, [categoryFilter, filteredCatalog, searchQuery]);
@@ -442,7 +445,7 @@ export function PluginMarketplaceView({
                 onClick={() => setActiveTab("installed")}
                 className="h-8 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 active:scale-[0.97] dark:text-emerald-300"
               >
-                已安装
+                {item.category === "theme" ? "调整配色" : "已安装"}
               </button>
             ) : isBuiltinActive ? (
               <button

@@ -96,6 +96,7 @@ import {
 } from "@/lib/configBackup";
 import { canonicalTrackId, canonicalizeTrackForLibrary } from "@/lib/ariaRoomSync";
 import { formatPluginSourceDisplayName, setDynamicSourceLabels } from "@/lib/trackLabels";
+import { syncPluginUiThemes } from "@/lib/pluginThemeBridge";
 import { useLyricsSync } from "@/hooks/useLyricsSync";
 import { useNeteaseData } from "@/hooks/useNeteaseData";
 import { useQqData } from "@/hooks/useQqData";
@@ -611,6 +612,7 @@ export default function App() {
   const autoRescueAttemptedRef = useRef<Set<string>>(new Set());
 
   const refreshEnabledOnlineSources = useCallback(() => {
+    void syncPluginUiThemes();
     void api
       .listSources()
       .then((res) => {

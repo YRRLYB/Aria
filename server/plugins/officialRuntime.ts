@@ -163,6 +163,7 @@ function collectCapabilities(contrib) {
     hasLyricsProcessor: Boolean(contrib && contrib.lyricsProcessor),
     hasMetadataScraper: Boolean(contrib && contrib.metadataScraper),
     hasHttpIntegration: Boolean(contrib && contrib.httpIntegration),
+    hasUiTheme: Boolean(contrib && contrib.uiTheme && typeof contrib.uiTheme.getStylesheet === "function"),
     sourceMethods,
   };
 }

@@ -117,6 +117,11 @@ export interface PluginContributions {
   httpIntegration?: {
     onPlaybackEvent(event: PlaybackBusEvent): Promise<void>;
   };
+  uiTheme?: {
+    getStylesheet(config: TConfig):
+      | Promise<{ css: string; attributes?: Record<string, string> }>
+      | { css: string; attributes?: Record<string, string> };
+  };
   dispose?(): Promise<void>;
 }
 

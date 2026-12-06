@@ -28,7 +28,7 @@ import {
   setSourceEnabled,
 } from "../sources/registry";
 import { PluginManager } from "./manager";
-import { PluginRuntimeHost } from "./runtimeHost";
+import { PluginRuntimeHost, sanitizePluginThemeCss } from "./runtimeHost";
 import { generateEd25519KeyPairForTests, verifyPluginDirectorySignature } from "./security";
 import { extractZipSafe } from "./zipExtract";
 
@@ -479,5 +479,76 @@ describe("RFC-001 v1.3 closure: official & reference plugins, domain routing, re
         delete (globalThis as { __ariaEnsureYoutubeProxyRelay?: unknown }).__ariaEnsureYoutubeProxyRelay;
       }
     }
+  });
+
+  it("bundles aria.theme.aurora UI theme plugin, updates preset live via config, sanitizes CSS, and clears on disable", async () => {
+    const dirtyCss = sanitizePluginThemeCss(
+      `@import url("https://evil.example/a.css");\n:root { --bg: url(https://evil.example/x.png); width: expression(alert(1)); -moz-binding: url("x"); behavior: url("y"); color: javascript:alert(1); --ok: #0d9488; }`,
+    );
+    expect(dirtyCss).not.toContain("@import url(");
+    expect(dirtyCss).not.toMatch(/url\s*\(/i);
+    expect(dirtyCss).not.toMatch(/expression\s*\(/i);
+    expect(dirtyCss).not.toMatch(/javascript\s*:/i);
+    expect(dirtyCss).not.toMatch(/-moz-binding\s*:/i);
+    expect(dirtyCss).not.toMatch(/behavior\s*:/i);
+    expect(dirtyCss).toContain("--ok: #0d9488");
+
+    const hugeCss = ":root { --x: 1; }\n".repeat(5000);
+    expect(sanitizePluginThemeCss(hugeCss).length).toBeLessThanOrEqual(64 * 1024);
+
+    const keys = generateEd25519KeyPairForTests();
+    const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+    const auroraBuilt = await buildOfficialPluginZip("aurora", {
+      privateKeyPem: keys.privateKeyPem,
+    });
+    expect(auroraBuilt.manifest.id).toBe("aria.theme.aurora");
+    expect(auroraBuilt.manifest.domains).toEqual(["ui-theme"]);
+
+    const host = await createHost(keys.publicKeyPem);
+    await host.installFromZip(auroraBuilt.zipBuffer);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/plugins", createPluginsRouter(host));
+    const apiServer = await startMockServer(app);
+    servers.push(apiServer.server);
+
+    const initialRes = await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`);
+    expect(initialRes.status).toBe(200);
+    const initialJson = (await initialRes.json()) as {
+      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string> }>;
+    };
+    expect(initialJson.themes).toHaveLength(1);
+    expect(initialJson.themes[0].pluginId).toBe("aria.theme.aurora");
+    expect(initialJson.themes[0].css).toContain("--aria-accent: #0d9488");
+    expect(initialJson.themes[0].attributes["data-aria-theme-preset"]).toBe("aurora");
+
+    const cfgRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.theme.aurora/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preset: "sakura", ambientIntensity: "vivid" }),
+    });
+    expect(cfgRes.status).toBe(200);
+
+    const updatedRes = await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`);
+    expect(updatedRes.status).toBe(200);
+    const updatedJson = (await updatedRes.json()) as {
+      themes: Array<{ pluginId: string; css: string; attributes: Record<string, string> }>;
+    };
+    expect(updatedJson.themes).toHaveLength(1);
+    expect(updatedJson.themes[0].css).toContain("--aria-accent: #e11d48");
+    expect(updatedJson.themes[0].attributes["data-aria-theme-preset"]).toBe("sakura");
+    expect(updatedJson.themes[0].attributes["data-aria-theme-intensity"]).toBe("vivid");
+
+    const disableRes = await fetch(`${apiServer.baseUrl}/api/plugins/aria.theme.aurora/enabled`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disableRes.status).toBe(200);
+
+    const disabledRes = await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`);
+    const disabledJson = (await disabledRes.json()) as { themes: unknown[] };
+    expect(disabledJson.themes).toEqual([]);
   });
 });

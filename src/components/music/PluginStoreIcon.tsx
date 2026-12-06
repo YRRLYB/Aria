@@ -139,6 +139,39 @@ export function PluginDomainGlyph({
       </svg>
     );
   }
+  if (iconKey === "aurora") {
+    return (
+      <svg viewBox="0 0 24 24" className={sizeCls} aria-hidden="true">
+        <defs>
+          <linearGradient id="aria-aurora-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#6366F1" />
+            <stop offset="52%" stopColor="#EC4899" />
+            <stop offset="100%" stopColor="#06B6D4" />
+          </linearGradient>
+        </defs>
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6.5" fill="url(#aria-aurora-grad)" />
+        <path
+          d="M5.5 14.5c2.2-4.2 4.5-6.2 6.8-4.5 2.1 1.5 3.9-.3 6.2-3.5"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+        />
+        <path
+          d="M6.2 17.5c2.4-2.1 4.2-2.6 6.1-1.3 1.7 1.1 3.4.3 5.5-2.1"
+          fill="none"
+          stroke="#fff"
+          strokeOpacity="0.72"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M16.2 6.2l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45Z"
+          fill="#fff"
+        />
+      </svg>
+    );
+  }
   if (iconKey === "community") {
     return <PluginSourceLogo className={sizeCls} />;
   }
@@ -159,6 +192,7 @@ export function resolveInstalledPluginIconKey(
   if (key.includes("lastfm")) return "lastfm";
   if (key.includes("itunes")) return "itunes";
   if (key.includes("radio")) return "radio";
+  if (key.includes("aurora") || key.includes("theme")) return "aurora";
   if (opts?.protocol === "lx" || key.includes("lx")) return "lx";
   return "community";
 }

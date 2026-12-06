@@ -6,7 +6,8 @@ export type UiPluginDomain =
   | "stream-resolver"
   | "lyrics"
   | "scraper"
-  | "http-integration";
+  | "http-integration"
+  | "ui-theme";
 export type UiPluginLifecycleState =
   | "installed"
   | "active"
@@ -151,6 +152,7 @@ export type UiCatalogIconKey =
   | "youtube"
   | "lrclib"
   | "lastfm"
+  | "aurora"
   | "itunes"
   | "radio"
   | "lx"
@@ -174,7 +176,15 @@ export type UiCommunityShowcasePlugin = {
   installedEnabled: boolean;
 };
 
-export type UiCatalogCategory = "source" | "lyrics" | "integration";
+export type UiCatalogCategory = "source" | "lyrics" | "integration" | "theme";
+
+export type UiActivePluginTheme = {
+  pluginId: string;
+  name: string;
+  version: string;
+  css: string;
+  attributes: Record<string, string>;
+};
 
 export type UiCatalogPlugin = {
   id: string;
@@ -520,5 +530,9 @@ export const pluginsApi = {
       method: "POST",
       body: JSON.stringify(event),
     });
+  },
+
+  getActiveUiThemes(): Promise<{ themes: UiActivePluginTheme[] }> {
+    return jsonRequest("/api/plugins/ui-themes");
   },
 };

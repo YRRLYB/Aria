@@ -28,6 +28,30 @@ import { CommunityScriptManager } from "./communityRuntime";
 import { PluginCatalogService, type PluginCatalogServiceOptions } from "./catalog";
 import type { KillSwitchState } from "./security";
 
+const MAX_THEME_CSS_BYTES = 64 * 1024;
+
+/** Zero-trust CSS sanitizer blocking external imports, url() exfiltration, and legacy script expressions. */
+export function sanitizePluginThemeCss(rawCss: string): string {
+  if (typeof rawCss !== "string" || !rawCss.trim()) return "";
+  let css = rawCss.slice(0, MAX_THEME_CSS_BYTES);
+  css = css
+    .replace(/@import\b[^;]*(?:;|\n|$)/gi, "/* blocked @import */")
+    .replace(/url\s*\([^)]*\)/gi, "none")
+    .replace(/expression\s*\([^)]*\)/gi, "none")
+    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, "")
+    .replace(/behavior\s*:[^;]*(;|$)/gi, "")
+    .replace(/javascript\s*:/gi, "");
+  return css;
+}
+
+export type ActiveUiPluginTheme = {
+  pluginId: string;
+  name: string;
+  version: string;
+  css: string;
+  attributes: Record<string, string>;
+};
+
 function resolvePluginSourceId(manifest: AriaPluginManifest): SourceId | null {
   if (!manifest.domains.includes("source")) return null;
   const candidate = manifest.sourceMeta?.sourceId ?? manifest.id.replace(/[^a-z0-9._-]/g, "-");
@@ -582,6 +606,41 @@ export class PluginRuntimeHost {
       }),
     );
     return { delivered, failed };
+  }
+
+  async getActiveUiThemes(): Promise<ActiveUiPluginTheme[]> {
+    const targets = await this.listActiveDomainTargets("ui-theme");
+    const themes: ActiveUiPluginTheme[] = [];
+    for (const { plugin, target } of targets) {
+      try {
+        const caps = await this.runtime.ensureStarted(target);
+        if (!caps.hasUiTheme) continue;
+        const result = (await this.runtime.call(target, "uiTheme.getStylesheet", [
+          plugin.config ?? {},
+        ])) as { css?: unknown; attributes?: unknown } | null | undefined;
+        const rawCss = typeof result?.css === "string" ? result.css : "";
+        const css = sanitizePluginThemeCss(rawCss);
+        if (!css.trim()) continue;
+        const attributes: Record<string, string> = {};
+        if (result?.attributes && typeof result.attributes === "object" && !Array.isArray(result.attributes)) {
+          for (const [key, val] of Object.entries(result.attributes as Record<string, unknown>)) {
+            if (/^[a-z0-9-]{1,40}$/.test(key) && typeof val === "string" && val.length <= 64) {
+              attributes[`data-aria-theme-${key}`] = val;
+            }
+          }
+        }
+        themes.push({
+          pluginId: plugin.id,
+          name: plugin.manifest.name,
+          version: plugin.currentVersion,
+          css,
+          attributes,
+        });
+      } catch {
+        // Isolate broken theme plugin without impacting host shell.
+      }
+    }
+    return themes;
   }
 
   async disposeAll(): Promise<void> {

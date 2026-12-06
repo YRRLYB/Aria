@@ -1,10 +1,12 @@
 /**
  * @name 全球开放电台
- * @version 1.1.0
+ * @version 1.2.0
  * @author Aria Community
  * @description 连接 Radio Browser 开源公共电台目录，搜索全球网络音乐电台并直连收听
  */
 const axios = require("axios");
+
+const DEAD_HOSTS = ["lhttp-hw.qtfm.cn", "0nlineradio.radioho.st", "rautemusik.fm"];
 
 const ZH_TAG_MAP = {
   "流行": "pop",
@@ -26,14 +28,24 @@ const ZH_TAG_MAP = {
   "助眠": "sleep",
   "睡眠": "sleep",
   "新闻": "news",
+  "怀旧": "oldies",
+  "经典": "oldies",
+  "电台": "music",
+  "音乐": "music",
 };
 
 function isDirectPlayableStation(station) {
   if (!station || !station.stationuuid) return false;
-  if (station.lastcheckok === 0) return false;
+  if (station.lastcheckok !== 1 || station.hls === 1) return false;
+  const title = String(station.name || "").trim();
+  if (!title || title.length > 80) return false;
   const streamUrl = String(station.url_resolved || station.url || "").trim();
   if (!/^https?:\/\//i.test(streamUrl)) return false;
   if (/\.(m3u8|m3u|pls|asx)(\?|$)/i.test(streamUrl)) return false;
+  const lowerUrl = streamUrl.toLowerCase();
+  for (let i = 0; i < DEAD_HOSTS.length; i += 1) {
+    if (lowerUrl.indexOf(DEAD_HOSTS[i]) !== -1) return false;
+  }
   return true;
 }
 
@@ -44,7 +56,7 @@ function mapStations(stations) {
     if (!isDirectPlayableStation(station)) continue;
     data.push({
       id: String(station.stationuuid),
-      title: String(station.name || "开放电台"),
+      title: String(station.name || "开放电台").trim(),
       artist: String(station.country || station.language || "Online Radio"),
       album: String(station.tags || "Radio Browser").split(",").slice(0, 2).join(" · ") || "Radio Browser",
       artwork: typeof station.favicon === "string" && station.favicon.startsWith("http") ? station.favicon : undefined,
@@ -54,34 +66,23 @@ function mapStations(stations) {
   return data;
 }
 
-function inferRadioMimeType(station, url) {
-  const codec = String((station && station.codec) || "").toLowerCase();
-  if (codec.indexOf("aac") !== -1) return "audio/aac";
-  if (codec.indexOf("ogg") !== -1 || codec.indexOf("opus") !== -1) return "audio/ogg";
-  if (codec.indexOf("flac") !== -1) return "audio/flac";
-  if (codec.indexOf("mp3") !== -1) return "audio/mpeg";
-  if (/\.aac(\?|$)/i.test(url)) return "audio/aac";
-  if (/\.(ogg|opus)(\?|$)/i.test(url)) return "audio/ogg";
-  if (/\.flac(\?|$)/i.test(url)) return "audio/flac";
-  return "audio/mpeg";
-}
-
 module.exports = {
   platform: "全球开放电台",
-  version: "1.1.0",
+  version: "1.2.0",
   author: "Aria Community",
-  description: "连接 Radio Browser 开源公共电台目录，免登录搜索并直连全球音乐广播流",
+  description: "连接 Radio Browser 开源公共电台目录，免登录搜索并直连全球高可用 MP3 音乐广播流",
   srcUrl: "https://de1.api.radio-browser.info",
   async search(query, page, type) {
     if (type !== "music") {
       return { isEnd: true, data: [] };
     }
-    const limit = 20;
+    const limit = 30;
     const offset = Math.max(0, (Number(page || 1) - 1) * limit);
     const trimmed = String(query || "").trim();
     const res = await axios.get("https://de1.api.radio-browser.info/json/stations/search", {
       params: {
         name: trimmed,
+        codec: "MP3",
         limit,
         offset,
         hidebroken: true,
@@ -97,6 +98,7 @@ module.exports = {
       const tagRes = await axios.get("https://de1.api.radio-browser.info/json/stations/search", {
         params: {
           tag: mappedTag,
+          codec: "MP3",
           limit,
           offset,
           hidebroken: true,
@@ -105,6 +107,22 @@ module.exports = {
         },
       });
       rawList = Array.isArray(tagRes.data) ? tagRes.data : [];
+      data = mapStations(rawList);
+    }
+
+    if (data.length === 0) {
+      const fallbackRes = await axios.get("https://de1.api.radio-browser.info/json/stations/search", {
+        params: {
+          tag: "music",
+          codec: "MP3",
+          limit,
+          offset,
+          hidebroken: true,
+          order: "clickcount",
+          reverse: true,
+        },
+      });
+      rawList = Array.isArray(fallbackRes.data) ? fallbackRes.data : [];
       data = mapStations(rawList);
     }
 
@@ -122,7 +140,11 @@ module.exports = {
     if (!url) return null;
     return {
       url,
-      mimeType: inferRadioMimeType(station, String(url)),
+      mimeType: "audio/mpeg",
+      headers: {
+        "User-Agent": "Aria/0.9.2",
+        "Icy-MetaData": "0",
+      },
     };
   },
 };

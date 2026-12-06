@@ -32,6 +32,7 @@ export const PluginDomainSchema = z.enum([
   "lyrics",
   "scraper",
   "http-integration",
+  "ui-theme",
 ]);
 export type PluginDomain = z.infer<typeof PluginDomainSchema>;
 

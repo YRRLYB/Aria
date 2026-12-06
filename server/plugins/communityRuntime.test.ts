@@ -256,33 +256,89 @@ describe("CommunityRuntime (QuickJS-WASM zero-trust sandbox, LX & MusicFree)", (
       }
       if (target.startsWith("https://de1.api.radio-browser.info/json/stations/search")) {
         const parsed = new URL(target);
+        expect(parsed.searchParams.get("codec")).toBe("MP3");
         if (parsed.searchParams.get("name")) {
           return new Response(JSON.stringify([]), { status: 200 });
         }
-        expect(parsed.searchParams.get("tag")).toBe("pop");
+        if (parsed.searchParams.get("tag") === "不存在的冷门电台") {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        if (parsed.searchParams.get("tag") === "pop") {
+          return new Response(
+            JSON.stringify([
+              {
+                stationuuid: "hls-skip",
+                name: "HLS Flagged Stream",
+                url_resolved: "https://radio.example/live/stream",
+                lastcheckok: 1,
+                hls: 1,
+                codec: "MP3",
+              },
+              {
+                stationuuid: "m3u8-skip",
+                name: "HLS Extension Stream",
+                url_resolved: "https://radio.example/live/playlist.m3u8",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "AAC",
+              },
+              {
+                stationuuid: "pls-skip",
+                name: "Playlist File Stream",
+                url_resolved: "https://radio.example/listen.pls",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "MP3",
+              },
+              {
+                stationuuid: "dead-host-skip",
+                name: "Dead Host Radio",
+                url_resolved: "https://lhttp-hw.qtfm.cn/live/4915/64k.mp3",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "MP3",
+              },
+              {
+                stationuuid: "spam-skip",
+                name: "A".repeat(90),
+                url_resolved: "https://radio.example/spam.mp3",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "MP3",
+              },
+              {
+                stationuuid: "dead-skip",
+                name: "Offline Station",
+                url_resolved: "https://radio.example/offline.mp3",
+                lastcheckok: 0,
+                hls: 0,
+                codec: "MP3",
+              },
+              {
+                stationuuid: "good-mp3",
+                name: "Pop FM Direct",
+                country: "CN",
+                tags: "pop,hits",
+                url_resolved: "https://radio.example/pop.mp3",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "MP3",
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        expect(parsed.searchParams.get("tag")).toBe("music");
         return new Response(
           JSON.stringify([
             {
-              stationuuid: "hls-skip",
-              name: "HLS Stream",
-              url_resolved: "https://radio.example/live/playlist.m3u8",
+              stationuuid: "fallback-mp3",
+              name: "Global Music Fallback",
+              country: "US",
+              tags: "music",
+              url_resolved: "https://radio.example/fallback.mp3",
               lastcheckok: 1,
-              codec: "AAC",
-            },
-            {
-              stationuuid: "dead-skip",
-              name: "Offline Station",
-              url_resolved: "https://radio.example/offline.mp3",
-              lastcheckok: 0,
-              codec: "MP3",
-            },
-            {
-              stationuuid: "good-mp3",
-              name: "Pop FM Direct",
-              country: "CN",
-              tags: "pop,hits",
-              url_resolved: "https://radio.example/pop.mp3",
-              lastcheckok: 1,
+              hls: 0,
               codec: "MP3",
             },
           ]),
@@ -338,5 +394,13 @@ describe("CommunityRuntime (QuickJS-WASM zero-trust sandbox, LX & MusicFree)", (
     const rbStream = await rbSource.resolveStreamMeta("good-mp3", {});
     expect(rbStream.url).toBe("https://radio.example/pop.mp3");
     expect(rbStream.mimeType).toBe("audio/mpeg");
+    expect(rbStream.headers).toEqual({
+      "User-Agent": "Aria/0.9.2",
+      "Icy-MetaData": "0",
+    });
+
+    const rbFallbackPage = await rbSource.search({ query: "不存在的冷门电台", mode: "tracks", limit: 20, offset: 0 });
+    expect(rbFallbackPage.tracks).toHaveLength(1);
+    expect(rbFallbackPage.tracks[0]?.id).toBe("fallback-mp3");
   });
 });

@@ -768,4 +768,67 @@ describe("player and playlist surfaces", () => {
     expect(embeddedNeteaseMarkup).toContain("网易云一起听");
     expect(embeddedNeteaseMarkup).not.toContain('aria-label="返回上一页"');
   });
+
+  it("renders a single active quality pill without greyed-out online slots for local tracks", () => {
+    const localFlac = {
+      ...tracks[0],
+      id: "local:flac-1",
+      source: "local" as const,
+      quality: "FLAC" as const,
+      sampleRate: 48000,
+      bitrate: 1024000,
+    };
+    const markup = renderToStaticMarkup(
+      <PlayerSurface
+        activeTrack={localFlac}
+        palette={{ primary: "#777777", secondary: "#999999" }}
+        playing={false}
+        visualizerPlaying={false}
+        visualizerActive={false}
+        shuffleEnabled={false}
+        repeatMode="all"
+        onTogglePlay={vi.fn()}
+        onToggleShuffle={vi.fn()}
+        onCycleRepeatMode={vi.fn()}
+        onNext={vi.fn()}
+        onPrevious={vi.fn()}
+        onOpenImmersive={vi.fn()}
+        videoMode={false}
+        onToggleVideoMode={vi.fn()}
+        videoActive={false}
+        videoControlRef={{ current: null }}
+        onVideoDuration={vi.fn()}
+        onVideoEnded={vi.fn()}
+        onVideoError={vi.fn()}
+        equalizerEnabled={false}
+        onOpenEqualizer={vi.fn()}
+        onReplaceLocalArtwork={vi.fn(async () => undefined)}
+        liked={false}
+        onToggleLike={vi.fn()}
+        volume={60}
+        onVolumeChange={vi.fn()}
+        qualityLevel="hires"
+        onQualityLevelChange={vi.fn()}
+        hifiEnabled
+        masterQualityEnabled={false}
+        onMasterQualityEnabledChange={vi.fn()}
+        exclusiveMode={false}
+        durationSeconds={200}
+        analyserRef={{ current: null }}
+        visualizerMode="system"
+        lyricDisplayMode="original"
+        onLyricDisplayModeChange={vi.fn()}
+        onSeek={vi.fn()}
+      />,
+    );
+
+    const qualitySection = markup.slice(markup.indexOf("player-quality-group"));
+    expect((qualitySection.match(/player-quality-option/g) ?? []).length).toBe(1);
+    expect(qualitySection).not.toContain("is-empty-slot");
+    expect(qualitySection).not.toContain("disabled");
+    expect(qualitySection).toContain('aria-pressed="true"');
+    expect(qualitySection).toContain("本地原音 · FLAC");
+    expect(markup).toContain("48 kHz · 1024 kbps");
+    expect(markup).not.toContain("HiFi 优先");
+  });
 });

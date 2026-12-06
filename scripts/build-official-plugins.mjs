@@ -22,6 +22,7 @@ export const OFFICIAL_PLUGIN_PACKAGES = {
   netease: { dir: "plugin-netease", external: ["NeteaseCloudMusicApi"] },
   lrclib: { dir: "plugin-lrclib", external: [] },
   lastfm: { dir: "plugin-lastfm", external: [] },
+  aurora: { dir: "plugin-aurora-theme", external: [] },
 };
 
 function crc32(buf) {

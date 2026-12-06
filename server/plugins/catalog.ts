@@ -21,9 +21,10 @@ export type CatalogIconKey =
   | "youtube"
   | "lrclib"
   | "lastfm"
+  | "aurora"
   | "generic";
 
-export type CatalogCategory = "source" | "lyrics" | "integration";
+export type CatalogCategory = "source" | "lyrics" | "integration" | "theme";
 
 export type CatalogSeedItem = {
   id: string;
@@ -134,10 +135,12 @@ const RemoteCatalogFileSchema = z.object({
       tagline: z.string().optional(),
       description: z.string().optional(),
       author: z.string().optional(),
-      category: z.enum(["source", "lyrics", "integration"]).optional(),
-      domains: z.array(z.enum(["source", "stream-resolver", "lyrics", "scraper", "http-integration"])).optional(),
+      category: z.enum(["source", "lyrics", "integration", "theme"]).optional(),
+      domains: z
+        .array(z.enum(["source", "stream-resolver", "lyrics", "scraper", "http-integration", "ui-theme"]))
+        .optional(),
       accentColor: z.string().optional(),
-      iconKey: z.enum(["netease", "qq", "bilibili", "youtube", "lrclib", "lastfm", "generic"]).optional(),
+      iconKey: z.enum(["netease", "qq", "bilibili", "youtube", "lrclib", "lastfm", "aurora", "generic"]).optional(),
       verifiedOfficial: z.boolean().optional(),
       builtinEquivalent: z.string().nullable().optional(),
       minAriaVersion: z.string().optional(),
@@ -326,6 +329,29 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
       network: ["ws.audioscrobbler.com"],
       secrets: true,
       playbackEvents: true,
+    },
+  },
+  {
+    id: "aria.theme.aurora",
+    name: "流光极光美化",
+    version: "1.0.0",
+    tagline: "5 套动态极光配色 · 液态玻璃高光与封面光晕",
+    description:
+      "提供北境极光、樱落绯霞、深海微光、落日琥珀与星曜黑胶 5 套主题配色，支持流光浓度调节、液态玻璃边缘高光与专辑封面呼吸光晕，无需任何网络权限。",
+    author: "Aria Official",
+    category: "theme",
+    domains: ["ui-theme"],
+    accentColor: "#14b8a6",
+    iconKey: "aurora",
+    verifiedOfficial: true,
+    builtinEquivalent: null,
+    minAriaVersion: ">=0.9.2 <2.0.0",
+    changelog: "v1.0.0 · 首发流光极光美化插件，支持 5 套浅/深双色主题实时热切换。",
+    tags: ["界面美化", "5套配色", "零网络权限"],
+    permissions: {
+      network: [],
+      secrets: false,
+      playbackEvents: false,
     },
   },
 ];

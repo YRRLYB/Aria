@@ -23,9 +23,30 @@ export type UpstreamStream = {
   stripAuthOnRedirect?: boolean;
 };
 
+const HEADER_CONNECT_TIMEOUT_MS = 10_000;
+
 /** Upstream statuses that mean "this signed URL expired" or Range was rejected on live radio streams. */
 const RETRYABLE_UPSTREAM_STATUS = new Set([403, 410]);
 const RANGE_REJECTED_STATUS = new Set([400, 416]);
+
+async function fetchUpstreamWithHeaderTimeout(
+  upstreamFetch: ReturnType<typeof resolveEgressFetch>,
+  url: string,
+  init: RequestInit,
+  outerSignal: AbortSignal,
+): Promise<globalThis.Response> {
+  const headerController = new AbortController();
+  const onOuterAbort = () => headerController.abort();
+  outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = setTimeout(() => headerController.abort(), HEADER_CONNECT_TIMEOUT_MS);
+  timer.unref?.();
+  try {
+    return await upstreamFetch(url, { ...init, signal: headerController.signal });
+  } finally {
+    clearTimeout(timer);
+    outerSignal.removeEventListener("abort", onOuterAbort);
+  }
+}
 
 /**
  * Forward an audio stream with Range/206 passthrough (extracted from the
@@ -60,14 +81,26 @@ export async function proxyAudioStream(
         stripAuthOnRedirect: meta.stripAuthOnRedirect,
       });
       const includeRange = !skipRange && Boolean(req.headers.range);
-      upstream = await upstreamFetch(meta.url, {
-        headers: {
-          ...(meta.headers ?? {}),
-          ...(includeRange && req.headers.range ? { Range: req.headers.range } : {}),
+      upstream = await fetchUpstreamWithHeaderTimeout(
+        upstreamFetch,
+        meta.url,
+        {
+          headers: {
+            ...(meta.headers ?? {}),
+            ...(includeRange && req.headers.range ? { Range: req.headers.range } : {}),
+          },
         },
-        signal: controller.signal,
-      });
-      if (upstream.ok || upstream.status === 206) break;
+        controller.signal,
+      );
+      if (upstream.ok || upstream.status === 206) {
+        const ct = upstream.headers.get("content-type")?.toLowerCase() ?? "";
+        if (ct.startsWith("text/html") || ct.startsWith("application/json")) {
+          await upstream.body?.cancel();
+          upstream = null;
+          throw new HttpError(502, "Upstream audio request failed", "AUDIO_UPSTREAM_FAILED");
+        }
+        break;
+      }
       if (includeRange && RANGE_REJECTED_STATUS.has(upstream.status) && attempt === 0) {
         skipRange = true;
         await upstream.body?.cancel();
@@ -101,7 +134,11 @@ export async function proxyAudioStream(
     if (meta.bitrate) res.setHeader("x-aria-bitrate", String(meta.bitrate));
     if (meta.sampleRate) res.setHeader("x-aria-sample-rate", String(meta.sampleRate));
     if (meta.currentLevel) res.setHeader("x-aria-level", meta.currentLevel);
-    res.setHeader("Cache-Control", `private, max-age=${meta.cacheMaxAgeSeconds ?? 600}`);
+    const hasContentLength = Boolean(upstream.headers.get("content-length"));
+    res.setHeader(
+      "Cache-Control",
+      hasContentLength ? `private, max-age=${meta.cacheMaxAgeSeconds ?? 600}` : "no-store",
+    );
 
     if (req.method === "HEAD" || !upstream.body) {
       res.end();
@@ -109,6 +146,7 @@ export async function proxyAudioStream(
       await upstream.body?.cancel();
       return;
     }
+    res.flushHeaders?.();
     await pipeline(Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream<Uint8Array>), res);
   } catch (error) {
     if (controller.signal.aborted) return;

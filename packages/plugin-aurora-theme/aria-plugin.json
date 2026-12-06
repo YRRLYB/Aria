@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.theme.aurora",
+  "name": "流光极光美化",
+  "version": "1.0.0",
+  "description": "Aria 官方界面美化扩展：提供北境极光、樱落绯霞、深海微光、落日琥珀与星曜黑胶 5 套流动极光氛围主题，支持液态玻璃高光边线与播放封面呼吸光晕。",
+  "author": "Aria Official",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "ui-theme"
+  ],
+  "entry": "dist/index.mjs",
+  "permissions": {
+    "network": [],
+    "secrets": false,
+    "storageQuotaMb": 2,
+    "playbackEvents": false,
+    "webviewLogin": false
+  },
+  "configSchema": [
+    {
+      "key": "preset",
+      "type": "select",
+      "label": "极光主题配色",
+      "description": "安装或保存设置后立即实时生效，无需重启应用",
+      "default": "aurora",
+      "options": [
+        { "label": "北境极光 (青绿霓光)", "value": "aurora" },
+        { "label": "樱落绯霞 (樱粉暮光)", "value": "sakura" },
+        { "label": "深海微光 (冰川蔚蓝)", "value": "ocean" },
+        { "label": "落日琥珀 (暖金绯橙)", "value": "amber" },
+        { "label": "星曜黑胶 (经典鸢尾紫)", "value": "obsidian" }
+      ]
+    },
+    {
+      "key": "ambientIntensity",
+      "type": "select",
+      "label": "流光背景浓度",
+      "default": "medium",
+      "options": [
+        { "label": "轻柔", "value": "soft" },
+        { "label": "适中", "value": "medium" },
+        { "label": "浓郁", "value": "vivid" }
+      ]
+    },
+    {
+      "key": "glassBorderGlow",
+      "type": "boolean",
+      "label": "液态玻璃高光边线",
+      "description": "为卡片与浮层增加细腻的玻璃折射高光描边",
+      "default": true
+    },
+    {
+      "key": "vinylCoverGlow",
+      "type": "boolean",
+      "label": "播放封面呼吸光晕",
+      "description": "让主页与播放页专辑封面散发随主题呼应的柔光",
+      "default": true
+    },
+    {
+      "key": "floatingPlayerBlur",
+      "type": "boolean",
+      "label": "顶部与浮层深度磨砂",
+      "description": "增强顶栏与悬浮容器的丝滑透光磨砂质感",
+      "default": true
+    }
+  ]
+}

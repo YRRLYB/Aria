@@ -88,6 +88,15 @@ export function createPluginsRouter(
     }
   });
 
+  router.get("/ui-themes", async (_req, res, next) => {
+    try {
+      const themes = runtimeHost ? await runtimeHost.getActiveUiThemes() : [];
+      res.json({ themes });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/killswitch", async (_req, res, next) => {
     try {
       if (runtimeHost) {
