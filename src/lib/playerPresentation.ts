@@ -608,7 +608,7 @@ export function writeCachedAudioSettings(settings: {
 }
 
 export function formatDuration(seconds: number | null) {
-  if (!seconds || Number.isNaN(seconds)) return "--:--";
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return "--:--";
   const minutes = Math.floor(seconds / 60);
   const rest = Math.floor(seconds % 60);
   return `${minutes}:${String(rest).padStart(2, "0")}`;

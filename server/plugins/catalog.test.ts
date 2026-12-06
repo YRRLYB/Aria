@@ -390,14 +390,21 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
     const listRes = await fetch(`${apiServer.baseUrl}/api/plugins/community-showcase`);
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as {
-      plugins: Array<{ id: string; installed: boolean; detectedHosts: string[]; protocol: string }>;
+      plugins: Array<{ id: string; installed: boolean; detectedHosts: string[]; protocol: string; kind?: string }>;
     };
-    const itunes = listJson.plugins.find((p) => p.id === "itunes-preview");
-    expect(itunes).toMatchObject({
-      id: "itunes-preview",
+    expect(listJson.plugins.map((p) => p.id)).toEqual(["radiobrowser-open", "aurora-layout"]);
+    expect(listJson.plugins[0]).toMatchObject({
+      id: "radiobrowser-open",
       installed: false,
       protocol: "musicfree",
-      detectedHosts: ["itunes.apple.com"],
+      detectedHosts: ["de1.api.radio-browser.info"],
+    });
+    expect(listJson.plugins[1]).toMatchObject({
+      id: "aurora-layout",
+      kind: "aria-package",
+      installed: false,
+      protocol: "aria-theme",
+      detectedHosts: [],
     });
 
     const installRes = await fetch(
@@ -418,12 +425,6 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
     });
     expect(installJson.script.sourceId).toMatch(/^plugin:mf-/);
 
-    const listAfterRes = await fetch(`${apiServer.baseUrl}/api/plugins/community-showcase`);
-    const listAfterJson = (await listAfterRes.json()) as {
-      plugins: Array<{ id: string; installed: boolean }>;
-    };
-    expect(listAfterJson.plugins.find((p) => p.id === "itunes-preview")?.installed).toBe(true);
-
     const source = await getSource(installJson.script.sourceId);
     const searchResult = await source.search({
       query: "Showcase",
@@ -438,6 +439,10 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
       artist: "Aria Community",
       duration: 185,
       coverUrl: "https://is1-ssl.mzstatic.com/image/thumb/600x600bb.jpg",
+      bitrate: 256000,
+      availableLevels: ["standard", "higher", "exhigh"],
+      currentLevel: "exhigh",
+      quality: "320K",
     });
 
     const meta = await source.resolveStreamMeta("987654321", { level: "exhigh" });
@@ -445,5 +450,79 @@ describe("Plugin Marketplace catalog & community subscriptions", () => {
       url: "https://audio-ssl.itunes.apple.com/preview.m4a",
       mimeType: "audio/mp4",
     });
+  });
+
+  it("installs the bundled aurora-layout showcase package via community-showcase and tracks installed state", async () => {
+    const keys = generateEd25519KeyPairForTests();
+    const { buildOfficialPluginZip } = await import("../../scripts/build-official-plugins.mjs");
+    const bundledDir = await mkdtemp(path.join(tmpdir(), "aria-showcase-aurora-"));
+    const dataDir = await mkdtemp(path.join(tmpdir(), "aria-showcase-aurora-data-"));
+    dirsToClean.push(bundledDir, dataDir);
+
+    const aurora = await buildOfficialPluginZip("aurora", {
+      privateKeyPem: keys.privateKeyPem,
+      outPath: path.join(bundledDir, "aria.theme.aurora.aria"),
+    });
+    await writeFile(
+      path.join(bundledDir, "catalog.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        updatedAt: "2026-12-06T00:00:00Z",
+        signed: true,
+        plugins: [
+          {
+            id: aurora.manifest.id,
+            version: aurora.manifest.version,
+            filename: "aria.theme.aurora.aria",
+            sha256: aurora.zipSha256,
+            sizeBytes: aurora.zipBytes,
+            signed: true,
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const manager = new PluginManager({
+      dataDir,
+      ariaVersion: "0.9.2",
+      publicKeyPem: keys.publicKeyPem,
+    });
+    const host = new PluginRuntimeHost(manager, {
+      reapIntervalMs: 0,
+      catalogOptions: {
+        bundledPluginsDir: bundledDir,
+        remoteCatalogUrl: null,
+      },
+    });
+    hosts.push(host);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/plugins", createPluginsRouter(host));
+    const apiServer = await startMockServer(app);
+    servers.push(apiServer.server);
+
+    const instRes = await fetch(
+      `${apiServer.baseUrl}/api/plugins/community-showcase/aurora-layout/install`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    );
+    expect(instRes.status).toBe(201);
+    const instJson = (await instRes.json()) as { plugin: { id: string; enabled: boolean } };
+    expect(instJson.plugin.id).toBe("aria.theme.aurora");
+
+    const listAfter = (await (
+      await fetch(`${apiServer.baseUrl}/api/plugins/community-showcase`)
+    ).json()) as { plugins: Array<{ id: string; installed: boolean; installedPluginId?: string | null }> };
+    expect(listAfter.plugins.find((p) => p.id === "aurora-layout")).toMatchObject({
+      installed: true,
+      installedPluginId: "aria.theme.aurora",
+    });
+
+    const themes = (await (await fetch(`${apiServer.baseUrl}/api/plugins/ui-themes`)).json()) as {
+      themes: Array<{ pluginId: string; layout?: Record<string, string> }>;
+    };
+    expect(themes.themes).toHaveLength(1);
+    expect(themes.themes[0].pluginId).toBe("aria.theme.aurora");
   });
 });

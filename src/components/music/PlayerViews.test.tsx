@@ -831,4 +831,64 @@ describe("player and playlist surfaces", () => {
     expect(markup).toContain("48 kHz · 1024 kbps");
     expect(markup).not.toContain("HiFi 优先");
   });
+
+  it("renders standard 6-tier online quality pills for plugin audio sources (no 音源直出 label)", () => {
+    const pluginRadio = {
+      ...tracks[0],
+      id: "plugin:mf-radiobrowser:station-1",
+      source: "plugin:mf-radiobrowser" as const,
+      quality: "128K" as const,
+      currentLevel: "standard" as const,
+      availableLevels: ["standard"] as const,
+    };
+    const markup = renderToStaticMarkup(
+      <PlayerSurface
+        activeTrack={{ ...pluginRadio, availableLevels: [...pluginRadio.availableLevels] }}
+        palette={{ primary: "#777777", secondary: "#999999" }}
+        playing={false}
+        visualizerPlaying={false}
+        visualizerActive={false}
+        shuffleEnabled={false}
+        repeatMode="all"
+        onTogglePlay={vi.fn()}
+        onToggleShuffle={vi.fn()}
+        onCycleRepeatMode={vi.fn()}
+        onNext={vi.fn()}
+        onPrevious={vi.fn()}
+        onOpenImmersive={vi.fn()}
+        videoMode={false}
+        onToggleVideoMode={vi.fn()}
+        videoActive={false}
+        videoControlRef={{ current: null }}
+        onVideoDuration={vi.fn()}
+        onVideoEnded={vi.fn()}
+        onVideoError={vi.fn()}
+        equalizerEnabled={false}
+        onOpenEqualizer={vi.fn()}
+        onReplaceLocalArtwork={vi.fn(async () => undefined)}
+        liked={false}
+        onToggleLike={vi.fn()}
+        volume={60}
+        onVolumeChange={vi.fn()}
+        qualityLevel="hires"
+        onQualityLevelChange={vi.fn()}
+        hifiEnabled
+        masterQualityEnabled={false}
+        onMasterQualityEnabledChange={vi.fn()}
+        exclusiveMode={false}
+        durationSeconds={0}
+        analyserRef={{ current: null }}
+        visualizerMode="system"
+        lyricDisplayMode="original"
+        onLyricDisplayModeChange={vi.fn()}
+        onSeek={vi.fn()}
+      />,
+    );
+
+    const qualitySection = markup.slice(markup.indexOf("player-quality-group"));
+    expect((qualitySection.match(/player-quality-option/g) ?? []).length).toBe(6);
+    expect((qualitySection.match(/is-empty-slot/g) ?? []).length).toBe(5);
+    expect(qualitySection).toContain(">标准</button>");
+    expect(qualitySection).not.toContain("音源直出");
+  });
 });

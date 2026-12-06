@@ -1,13 +1,16 @@
 import type { CommunityScriptProtocol, CommunityScriptRecord } from "./communityRuntime";
+import type { PluginSummary } from "./manager";
 
-export type CommunityShowcaseIconKey = "itunes" | "radio" | "lx" | "community";
+export type CommunityShowcaseIconKey = "itunes" | "radio" | "lx" | "aurora" | "community";
 
 export type CommunityShowcaseDefinition = {
   id: string;
+  kind?: "community-script" | "aria-package";
+  pluginId?: string;
   name: string;
   version: string;
   author: string;
-  protocol: CommunityScriptProtocol;
+  protocol: CommunityScriptProtocol | "aria-theme";
   tagline: string;
   description: string;
   iconKey: CommunityShowcaseIconKey;
@@ -20,6 +23,7 @@ export type CommunityShowcaseDefinition = {
 export type CommunityShowcasePlugin = CommunityShowcaseDefinition & {
   installed: boolean;
   installedScriptId: string | null;
+  installedPluginId?: string | null;
   installedEnabled: boolean;
 };
 
@@ -58,6 +62,8 @@ async function searchCountry(query, limit, offset, country) {
       album: String(item.collectionName || "iTunes Preview"),
       artwork,
       duration: Math.round(Number(item.trackTimeMillis || 0) / 1000),
+      bitrate: 256000,
+      availableLevels: ["standard", "higher", "exhigh"],
     });
   }
   return { rawCount: list.length, data };
@@ -109,6 +115,8 @@ module.exports = {
     return {
       url,
       mimeType: "audio/mp4",
+      bitrate: 256000,
+      currentLevel: "exhigh",
     };
   },
 };
@@ -116,22 +124,27 @@ module.exports = {
 
 const RADIO_BROWSER_CODE = `/**
  * @name 全球开放电台
- * @version 1.2.0
+ * @version 1.2.1
  * @author Aria Community
- * @description 连接 Radio Browser 开源公共电台目录，搜索全球网络音乐电台并直连收听
+ * @description 连接 Radio Browser 开源公共电台目录，免登录搜索 DJ / 流行 / 爵士 / 古典电台并直连实时音频流
  */
 const axios = require("axios");
 
 const DEAD_HOSTS = ["lhttp-hw.qtfm.cn", "0nlineradio.radioho.st", "rautemusik.fm"];
 
 const ZH_TAG_MAP = {
+  "dj": "dance",
+  "DJ": "dance",
+  "舞曲": "dance",
+  "慢摇": "dance",
+  "电音": "electronic",
+  "电子": "electronic",
   "流行": "pop",
   "爵士": "jazz",
   "轻音乐": "ambient",
   "纯音乐": "instrumental",
   "古典": "classical",
   "摇滚": "rock",
-  "电子": "electronic",
   "民谣": "folk",
   "说唱": "hiphop",
   "嘻哈": "hiphop",
@@ -165,11 +178,18 @@ function isDirectPlayableStation(station) {
   return true;
 }
 
+function levelsFromBitrate(kbps) {
+  if (kbps >= 256) return ["standard", "higher", "exhigh"];
+  if (kbps >= 160) return ["standard", "higher"];
+  return ["standard"];
+}
+
 function mapStations(stations) {
   const data = [];
   for (let i = 0; i < stations.length; i += 1) {
     const station = stations[i];
     if (!isDirectPlayableStation(station)) continue;
+    const kbps = Number(station.bitrate || 0) || 128;
     data.push({
       id: String(station.stationuuid),
       title: String(station.name || "开放电台").trim(),
@@ -177,6 +197,8 @@ function mapStations(stations) {
       album: String(station.tags || "Radio Browser").split(",").slice(0, 2).join(" · ") || "Radio Browser",
       artwork: typeof station.favicon === "string" && station.favicon.startsWith("http") ? station.favicon : undefined,
       duration: 0,
+      bitrate: kbps > 0 ? kbps * 1000 : undefined,
+      availableLevels: levelsFromBitrate(kbps),
     });
   }
   return data;
@@ -184,7 +206,7 @@ function mapStations(stations) {
 
 module.exports = {
   platform: "全球开放电台",
-  version: "1.2.0",
+  version: "1.2.1",
   author: "Aria Community",
   description: "连接 Radio Browser 开源公共电台目录，免登录搜索并直连全球高可用 MP3 音乐广播流",
   srcUrl: "https://de1.api.radio-browser.info",
@@ -210,7 +232,7 @@ module.exports = {
     let data = mapStations(rawList);
 
     if (data.length === 0 && trimmed) {
-      const mappedTag = ZH_TAG_MAP[trimmed] || trimmed;
+      const mappedTag = ZH_TAG_MAP[trimmed] || ZH_TAG_MAP[trimmed.toLowerCase()] || trimmed;
       const tagRes = await axios.get("https://de1.api.radio-browser.info/json/stations/search", {
         params: {
           tag: mappedTag,
@@ -254,9 +276,13 @@ module.exports = {
     const station = list[0];
     const url = station && (station.url_resolved || station.url);
     if (!url) return null;
+    const kbps = Number(station.bitrate || 0) || 128;
+    const levels = levelsFromBitrate(kbps);
     return {
       url,
       mimeType: "audio/mpeg",
+      bitrate: kbps > 0 ? kbps * 1000 : undefined,
+      currentLevel: levels[levels.length - 1],
       headers: {
         "User-Agent": "Aria/0.9.2",
         "Icy-MetaData": "0",
@@ -266,52 +292,77 @@ module.exports = {
 };
 `;
 
-const LX_RESOLVER_TEMPLATE_CODE = `/**
- * @name LX 换源参考模板
- * @description 开发者参考脚本：演示洛雪 LX 换源事件注册、音质映射与网络白名单访问，在播放页触发第三方换源时生效
- * @version 1.0.0
- * @author Aria Community
+const AURORA_LAYOUT_DEMO_CODE = `/**
+ * @name 流光百变布局
+ * @version 1.1.0
+ * @domain ui-theme
+ * @description 示范第三方排版重排与视觉美化扩展：一键切换左侧导航、黑胶舞台、镜像分栏与 6 套极光暗金配色
  */
-const { EVENT_NAMES, on, send, request } = globalThis.lx;
+import { defineAriaPlugin } from "aria-plugin-sdk";
 
-on(EVENT_NAMES.request, ({ action, info }) => {
-  if (action !== "musicUrl") {
-    return Promise.reject(new Error("不支持的动作类型: " + action));
-  }
-  const musicInfo = (info && info.musicInfo) || {};
-  const term = [musicInfo.name || "", musicInfo.singer || ""].join(" ").trim();
-  if (!term) {
-    return Promise.reject(new Error("缺少曲目标题或歌手信息"));
-  }
-  const query = encodeURIComponent(term);
-  const url = "https://itunes.apple.com/search?term=" + query + "&media=music&entity=song&limit=1";
-  return new Promise((resolve, reject) => {
-    request(url, { method: "GET" }, (err, resp, body) => {
-      if (err || !resp || resp.statusCode >= 400) {
-        return reject(new Error("请求换源接口失败"));
-      }
-      const list = Array.isArray(body && body.results) ? body.results : [];
-      const hit = list[0];
-      if (!hit || !hit.previewUrl) {
-        return reject(new Error("未匹配到可播放直链"));
-      }
-      resolve(hit.previewUrl);
-    });
-  });
-});
-
-send(EVENT_NAMES.inited, {
-  openDevTools: false,
-  sources: {
-    kw: { name: "酷我兼容通道", type: "music", actions: ["musicUrl"], qualitys: ["128k", "320k"] },
-    wy: { name: "网易云换源参考", type: "music", actions: ["musicUrl"], qualitys: ["128k", "320k", "flac"] },
+export default defineAriaPlugin(async () => ({
+  uiTheme: {
+    getStylesheet(config) {
+      return {
+        css: \`
+          :root { --aria-accent: \${config.preset === "vinyl-noir" ? "#b45309" : "#0d9488"}; }
+          .aria-fruit-wash, .home-ambient::before { animation: aria-aurora-drift 22s ease-in-out infinite; }
+        \`,
+        layout: {
+          navPosition: config.navPosition || "top",             // "top" | "left" | "floating-top"
+          playerLayout: config.playerLayout || "classic",       // "classic" | "vinyl" | "mirrored" | "theater" | "compact"
+          sidePanelPosition: config.sidePanelPosition || "right",// "right" | "left" | "hidden"
+          cornerStyle: config.cornerStyle || "soft",            // "soft" | "round" | "sharp"
+          density: config.density || "comfortable",             // "comfortable" | "compact"
+          lyricsAlign: config.lyricsAlign || "left",            // "left" | "center"
+        },
+        attributes: { preset: String(config.preset || "aurora") },
+      };
+    },
   },
-});
+}));
 `;
 
 export const COMMUNITY_SHOWCASE_DEFINITIONS: CommunityShowcaseDefinition[] = [
   {
+    id: "radiobrowser-open",
+    kind: "community-script",
+    name: "全球开放电台",
+    version: "1.2.1",
+    author: "Aria Community",
+    protocol: "musicfree",
+    tagline: "音源示范 · DJ / 流行 / 爵士开放电台直连",
+    description:
+      "第三方音源开发示范：连接 Radio Browser 公共索引（de1.api.radio-browser.info），支持标准音质档位、实时频谱解码与中文分类搜索，免登录直听全球电台。",
+    iconKey: "radio",
+    tags: ["音源示范", "DJ / 电台", "实时频谱"],
+    detectedHosts: ["de1.api.radio-browser.info"],
+    filename: "radiobrowser-open.js",
+    code: RADIO_BROWSER_CODE,
+  },
+  {
+    id: "aurora-layout",
+    kind: "aria-package",
+    pluginId: "aria.theme.aurora",
+    name: "流光百变布局",
+    version: "1.1.0",
+    author: "Aria Official Demo",
+    protocol: "aria-theme",
+    tagline: "排版美化示范 · 左侧栏 / 旋转黑胶 / 镜像剧场 / 6 套配色",
+    description:
+      "界面重排与美化开发示范：通过 ui-theme 协议零重启切换左侧边栏导航、黑胶旋转唱片舞台、镜像/剧场排版、侧栏方位、锐利直角与 6 套极光暗金配色。",
+    iconKey: "aurora",
+    tags: ["排版美化示范", "黑胶舞台", "零网络权限"],
+    detectedHosts: [],
+    filename: "aria.theme.aurora.aria",
+    code: AURORA_LAYOUT_DEMO_CODE,
+  },
+];
+
+export const LEGACY_COMMUNITY_SHOWCASE_DEFINITIONS: CommunityShowcaseDefinition[] = [
+  {
     id: "itunes-preview",
+    kind: "community-script",
     name: "iTunes 全球试听",
     version: "1.1.0",
     author: "Aria Community",
@@ -325,46 +376,31 @@ export const COMMUNITY_SHOWCASE_DEFINITIONS: CommunityShowcaseDefinition[] = [
     filename: "itunes-preview.js",
     code: ITUNES_PREVIEW_CODE,
   },
-  {
-    id: "radiobrowser-open",
-    name: "全球开放电台",
-    version: "1.2.0",
-    author: "Aria Community",
-    protocol: "musicfree",
-    tagline: "Radio Browser 全球音乐广播电台直连示例",
-    description:
-      "检索社区维护的开源公共电台索引（de1.api.radio-browser.info），在顶部搜索框按关键词搜电台并直接播放网络音频流。",
-    iconKey: "radio",
-    tags: ["MusicFree 音源", "开源电台", "直播流"],
-    detectedHosts: ["de1.api.radio-browser.info"],
-    filename: "radiobrowser-open.js",
-    code: RADIO_BROWSER_CODE,
-  },
-  {
-    id: "lx-resolver-template",
-    name: "LX 换源参考模板",
-    version: "1.0.0",
-    author: "Aria Community",
-    protocol: "lx",
-    tagline: "洛雪协议（LX Music）换源取流与签名模板",
-    description:
-      "完整演示 globalThis.lx 事件监听、musicUrl 回调与域名白名单访问；安装后可用于换源匹配测试或作为编写自定义 LX 脚本的起点。",
-    iconKey: "lx",
-    tags: ["LX 换源解析", "开发模板", "沙箱隔离"],
-    detectedHosts: ["itunes.apple.com"],
-    filename: "lx-resolver-template.js",
-    code: LX_RESOLVER_TEMPLATE_CODE,
-  },
 ];
 
 export function getCommunityShowcaseById(id: string): CommunityShowcaseDefinition | null {
-  return COMMUNITY_SHOWCASE_DEFINITIONS.find((item) => item.id === id) ?? null;
+  return (
+    COMMUNITY_SHOWCASE_DEFINITIONS.find((item) => item.id === id) ??
+    LEGACY_COMMUNITY_SHOWCASE_DEFINITIONS.find((item) => item.id === id) ??
+    null
+  );
 }
 
 export function listCommunityShowcase(
   installedScripts: CommunityScriptRecord[],
+  installedPackages: PluginSummary[] = [],
 ): CommunityShowcasePlugin[] {
   return COMMUNITY_SHOWCASE_DEFINITIONS.map((def) => {
+    if (def.kind === "aria-package" && def.pluginId) {
+      const pkgMatch = installedPackages.find((pkg) => pkg.id === def.pluginId);
+      return {
+        ...def,
+        installed: Boolean(pkgMatch),
+        installedScriptId: null,
+        installedPluginId: pkgMatch?.id ?? null,
+        installedEnabled: Boolean(pkgMatch?.enabled),
+      };
+    }
     const match = installedScripts.find(
       (script) => script.protocol === def.protocol && script.name === def.name,
     );
@@ -372,6 +408,7 @@ export function listCommunityShowcase(
       ...def,
       installed: Boolean(match),
       installedScriptId: match?.id ?? null,
+      installedPluginId: null,
       installedEnabled: Boolean(match?.enabled),
     };
   });

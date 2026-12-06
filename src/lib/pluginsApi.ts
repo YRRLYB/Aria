@@ -160,19 +160,22 @@ export type UiCatalogIconKey =
 
 export type UiCommunityShowcasePlugin = {
   id: string;
+  kind?: "community-script" | "aria-package";
+  pluginId?: string;
   name: string;
   version: string;
   author: string;
-  protocol: "lx" | "musicfree";
+  protocol: "lx" | "musicfree" | "aria-theme";
   tagline: string;
   description: string;
-  iconKey: "itunes" | "radio" | "lx" | "community";
+  iconKey: "itunes" | "radio" | "lx" | "aurora" | "community";
   tags: string[];
   detectedHosts: string[];
   filename: string;
   code: string;
   installed: boolean;
   installedScriptId: string | null;
+  installedPluginId?: string | null;
   installedEnabled: boolean;
 };
 
@@ -473,7 +476,7 @@ export const pluginsApi = {
   installCommunityShowcase(
     exampleId: string,
     payload: { allowedHosts?: string[] } = {},
-  ): Promise<{ script: UiCommunityScript }> {
+  ): Promise<{ script?: UiCommunityScript; plugin?: UiPluginSummary }> {
     return jsonRequest(`/api/plugins/community-showcase/${encodeURIComponent(exampleId)}/install`, {
       method: "POST",
       body: JSON.stringify(payload),

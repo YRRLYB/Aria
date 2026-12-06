@@ -263,6 +263,24 @@ describe("CommunityRuntime (QuickJS-WASM zero-trust sandbox, LX & MusicFree)", (
         if (parsed.searchParams.get("tag") === "不存在的冷门电台") {
           return new Response(JSON.stringify([]), { status: 200 });
         }
+        if (parsed.searchParams.get("tag") === "dance") {
+          return new Response(
+            JSON.stringify([
+              {
+                stationuuid: "dj-dance-1",
+                name: "Club DJ Radio",
+                country: "DE",
+                tags: "dance,dj",
+                url_resolved: "https://radio.example/dj.mp3",
+                lastcheckok: 1,
+                hls: 0,
+                codec: "MP3",
+                bitrate: 192,
+              },
+            ]),
+            { status: 200 },
+          );
+        }
         if (parsed.searchParams.get("tag") === "pop") {
           return new Response(
             JSON.stringify([
@@ -402,5 +420,12 @@ describe("CommunityRuntime (QuickJS-WASM zero-trust sandbox, LX & MusicFree)", (
     const rbFallbackPage = await rbSource.search({ query: "不存在的冷门电台", mode: "tracks", limit: 20, offset: 0 });
     expect(rbFallbackPage.tracks).toHaveLength(1);
     expect(rbFallbackPage.tracks[0]?.id).toBe("fallback-mp3");
+    expect(rbFallbackPage.tracks[0]?.availableLevels).toEqual(["standard"]);
+
+    const djPage = await rbSource.search({ query: "DJ", mode: "tracks", limit: 20, offset: 0 });
+    expect(djPage.tracks).toHaveLength(1);
+    expect(djPage.tracks[0]?.id).toBe("dj-dance-1");
+    expect(djPage.tracks[0]?.availableLevels).toEqual(["standard", "higher"]);
+    expect(djPage.tracks[0]?.bitrate).toBe(192000);
   });
 });

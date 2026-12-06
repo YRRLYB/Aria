@@ -3431,18 +3431,30 @@ export default function App() {
       return;
     }
     if (track?.source === "qq") {
+      if (!qqConnected) {
+        setPlaybackNotice("请先在「设置 → 账号与数据源」登录 QQ 音乐账号后再同步红心");
+        return;
+      }
       void qqData.toggleLike(track).catch((error: unknown) => {
         setPlaybackNotice(error instanceof Error ? error.message : "QQ 音乐红心同步失败，请稍后再试");
       });
       return;
     }
     if (track?.source === "bilibili") {
+      if (!bilibiliConnected) {
+        setPlaybackNotice("请先在「设置 → 账号与数据源」登录哔哩哔哩账号后再同步收藏");
+        return;
+      }
       void bilibiliData.toggleLike(track).catch((error: unknown) => {
         setPlaybackNotice(error instanceof Error ? error.message : "B站收藏同步失败，请稍后再试");
       });
       return;
     }
     if (track?.source === "youtube") {
+      if (!youtubeConnected) {
+        setPlaybackNotice("请先在「设置 → 账号与数据源」登录 YouTube Music 账号后再同步喜欢");
+        return;
+      }
       void youtubeData.toggleLike(track).catch((error: unknown) => {
         setPlaybackNotice(error instanceof Error ? error.message : "YouTube 喜欢同步失败，请稍后再试");
       });
@@ -4229,7 +4241,10 @@ export default function App() {
         return;
       }
       if (event.key === "Escape") {
-        if (immersiveOpen) {
+        if (equalizerOpen) {
+          event.preventDefault();
+          setEqualizerOpen(false);
+        } else if (immersiveOpen) {
           event.preventDefault();
           void closeImmersiveView();
         } else if (videoMode) {
@@ -4252,7 +4267,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handlePlaybackCommand, immersiveOpen, keyboardShortcuts, videoMode]);
+  }, [equalizerOpen, handlePlaybackCommand, immersiveOpen, keyboardShortcuts, videoMode]);
 
   useEffect(() => {
     const sourceTracks = activeView === "radar"
@@ -6772,6 +6787,7 @@ export default function App() {
           activeView={activeView}
           open={navOpen}
           raised={activeView === "player" && videoMode}
+          sidebarOffset={leftSidebarNav}
           visibleIds={floatingNavVisibleIds}
           onOpenChange={(nextOpen) => {
             if (navCloseTimer.current !== null) {

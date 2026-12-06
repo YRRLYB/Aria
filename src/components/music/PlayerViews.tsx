@@ -238,7 +238,8 @@ function MvAudioQualitySelect({
     activeTrack.source === "netease" ||
     activeTrack.source === "qq" ||
     activeTrack.source === "bilibili" ||
-    activeTrack.source === "youtube";
+    activeTrack.source === "youtube" ||
+    activeTrack.source.startsWith("plugin:");
   if (onQualityLevelChange && qualitySwitchableSource) {
     const availableLevels = activeTrack.availableLevels ?? [];
     const hasKnown = availableLevels.length > 0;
@@ -919,7 +920,8 @@ export function PlayerSurface({
     activeTrack.source === "netease" ||
     activeTrack.source === "qq" ||
     activeTrack.source === "bilibili" ||
-    activeTrack.source === "youtube";
+    activeTrack.source === "youtube" ||
+    activeTrack.source.startsWith("plugin:");
   const hasKnownQualityLevels = qualitySwitchableSource && availableLevels.length > 0;
   // When a requested tier (e.g. Hi-Res) is unavailable on the current track,
   // highlight the resolved fallback tier (e.g. 无损) so the pill group never
@@ -1502,10 +1504,10 @@ export function PlayerSurface({
               />
             </div>
 
-            <div className="player-quality mt-3 rounded-[1.25rem] border border-transparent p-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs font-medium text-neutral-500">音质</p>
-                <div className="flex items-center gap-2">
+            <div className="player-quality mt-3 rounded-[1.25rem] border border-transparent px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="shrink-0 whitespace-nowrap text-xs font-medium text-neutral-500">音质</p>
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
                   {qualitySwitchableSource && hifiEnabled && <Badge>HiFi 优先</Badge>}
                   {!qualitySwitchableSource && activeTrack.source === "local" && (() => {
                     const sampleRateKhz =
@@ -1519,7 +1521,7 @@ export function PlayerSurface({
                     const detail = [sampleRateKhz, bitrateKbps].filter(Boolean).join(" · ");
                     return detail ? <Badge>{detail}</Badge> : null;
                   })()}
-                  <div className="player-quality-group flex flex-wrap gap-1 rounded-full bg-white/60 p-1">
+                  <div className="player-quality-group inline-flex flex-wrap items-center gap-0.5 rounded-full bg-white/60 p-1">
                   {qualitySwitchableSource ? (
                     qualityOptions.map((option) => {
                       const isAvailable =
@@ -1532,7 +1534,7 @@ export function PlayerSurface({
                           aria-pressed={isActive}
                           title={isEmptySlot ? "当前音源暂无此档位" : undefined}
                           className={cn(
-                            "player-quality-option rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition",
+                            "player-quality-option whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium text-neutral-500 transition",
                             isActive && "is-active bg-neutral-950 text-white shadow-sm",
                             isEmptySlot && "is-empty-slot border border-dashed border-neutral-300/80 bg-transparent text-neutral-400/75 opacity-60",
                           )}
@@ -1551,23 +1553,19 @@ export function PlayerSurface({
                         ? activeTrack.mediaKind === "audio-cd"
                           ? "CD 原盘"
                           : `本地原音 · ${activeTrack.quality || "无损"}`
-                        : activeTrack.source === "cloud" || activeTrack.source === "subsonic" || activeTrack.source === "webdav"
-                          ? `云端原音 · ${activeTrack.quality || "无损"}`
-                          : `音源直出 · ${activeTrack.quality || "标准"}`;
+                        : `云端原音 · ${activeTrack.quality || "无损"}`;
                     const singleTierTitle = isIdle
                       ? "选择曲目后显示音质"
                       : activeTrack.source === "local"
                         ? "本地原始音频文件直通输出，无需切换在线档位"
-                        : activeTrack.source === "cloud" || activeTrack.source === "subsonic" || activeTrack.source === "webdav"
-                          ? "云端原始音频直通输出"
-                          : "扩展音源当前直出音质";
+                        : "云端原始音频直通输出";
                     return (
                       <button
                         type="button"
                         aria-pressed={!isIdle}
                         title={singleTierTitle}
                         className={cn(
-                          "player-quality-option cursor-default rounded-full px-3 py-1.5 text-xs font-medium transition",
+                          "player-quality-option cursor-default whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition",
                           isIdle
                             ? "text-neutral-500"
                             : "is-active bg-neutral-950 text-white shadow-sm",
@@ -2121,7 +2119,10 @@ function PlaybackProgress({
   timeClassName?: string;
 }) {
   const currentTime = usePlaybackTime();
-  const resolvedDuration = durationSeconds || parseDuration(activeTrack.duration);
+  const isLiveDuration = durationSeconds === Infinity;
+  const resolvedDuration =
+    (Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0) ||
+    parseDuration(activeTrack.duration);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; ratio: number } | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
@@ -2163,9 +2164,11 @@ function PlaybackProgress({
       ? { time: scrubTime, ratio: Math.min(1, Math.max(0, scrubTime / resolvedDuration)) }
       : hoverPreview;
 
-  const rightTimeText = showRemaining && resolvedDuration > 0
-    ? `-${formatDuration(Math.max(0, resolvedDuration - clampedDisplayTime))}`
-    : formatDuration(resolvedDuration);
+  const rightTimeText = isLiveDuration
+    ? "LIVE"
+    : showRemaining && resolvedDuration > 0
+      ? `-${formatDuration(Math.max(0, resolvedDuration - clampedDisplayTime))}`
+      : formatDuration(resolvedDuration);
 
   const rangeElement = (
     <div className="relative flex min-w-0 flex-1 items-center">

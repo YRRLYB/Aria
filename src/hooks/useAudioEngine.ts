@@ -117,6 +117,8 @@ export function useAudioEngine(options: {
   const isAriaRoomStream = Boolean(
     activeTrack.id.startsWith("aria-room:") || activeTrack.streamUrl?.includes("/api/aria-room/"),
   );
+  const isLiveStream =
+    activeTrack.duration === "00:00" || activeTrack.duration === "0:00" || activeTrack.duration === "LIVE";
   const activeStreamUrl = useMemo(() => {
     if (!activeTrack.streamUrl) return null;
     const resolvedUrl = api.resolveUrl(activeTrack.streamUrl);
@@ -125,7 +127,8 @@ export function useAudioEngine(options: {
       (activeTrack.source !== "netease" &&
         activeTrack.source !== "qq" &&
         activeTrack.source !== "bilibili" &&
-        activeTrack.source !== "youtube")
+        activeTrack.source !== "youtube" &&
+        !activeTrack.source.startsWith("plugin:"))
     ) {
       return resolvedUrl;
     }
@@ -157,7 +160,8 @@ export function useAudioEngine(options: {
       (activeTrack.source !== "netease" &&
         activeTrack.source !== "qq" &&
         activeTrack.source !== "bilibili" &&
-        activeTrack.source !== "youtube")
+        activeTrack.source !== "youtube" &&
+        !activeTrack.source.startsWith("plugin:"))
     ) {
       return resolvedUrl;
     }
@@ -553,12 +557,16 @@ export function useAudioEngine(options: {
       outputGainRef.current.gain.setTargetAtTime(initialGain, audioContextRef.current.currentTime, 0.02);
     }
     // The mpv path owns audible lossless playback. Chromium only needs a
-    // lightweight analyser source, so avoid pre-buffering the whole stream.
+    // lightweight analyser source, so avoid pre-buffering the whole stream,
+    // except live radio streams without Content-Length which require "auto"
+    // so Chromium starts decoding frames immediately for SpectrumCanvas.
     audio.preload = nativePlaybackEnabled
       ? nativeAnalyserReady
-        ? "metadata"
+        ? isLiveStream
+          ? "auto"
+          : "metadata"
         : "none"
-      : options.activeTrack.id.startsWith("aria-room:")
+      : options.activeTrack.id.startsWith("aria-room:") || isLiveStream
         ? "auto"
         : "metadata";
 
@@ -572,10 +580,11 @@ export function useAudioEngine(options: {
     }
 
     const alignNativeAnalyser = () => {
-      if (!nativePlaybackEnabled || audio.readyState < 1) return;
+      if (!nativePlaybackEnabled || audio.readyState < 1 || isLiveStream || !Number.isFinite(audio.duration) || audio.duration <= 0) {
+        return;
+      }
       const target = Math.max(0, getPlaybackTime() + (enginePlaying ? 0.04 : 0));
-      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : target;
-      const clampedTarget = Math.min(target, duration);
+      const clampedTarget = Math.min(target, audio.duration);
       if (Math.abs(audio.currentTime - clampedTarget) >= 0.08) {
         try {
           audio.currentTime = clampedTarget;
@@ -688,10 +697,11 @@ export function useAudioEngine(options: {
     if (!audio) return;
     const applyPendingSeek = () => {
       const target = options.pendingSeekRef.current;
-      if (!target || target <= 0 || audio.readyState < 1) return;
-      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : target;
+      if (!target || target <= 0 || audio.readyState < 1 || isLiveStream || !Number.isFinite(audio.duration) || audio.duration <= 0) {
+        return;
+      }
       try {
-        audio.currentTime = Math.min(target, duration);
+        audio.currentTime = Math.min(target, audio.duration);
       } catch {
         return;
       }

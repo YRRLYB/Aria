@@ -41,6 +41,8 @@ describe("playerPresentation", () => {
   it("formats and parses durations", () => {
     expect(formatDuration(null)).toBe("--:--");
     expect(formatDuration(0)).toBe("--:--");
+    expect(formatDuration(Infinity)).toBe("--:--");
+    expect(formatDuration(-5)).toBe("--:--");
     expect(formatDuration(65)).toBe("1:05");
     expect(parseDuration("[01:02.50]")).toBe(62.5);
     expect(parseDuration("1:02:03")).toBe(3723);

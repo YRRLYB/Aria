@@ -331,29 +331,6 @@ export const OFFICIAL_CATALOG_SEED: readonly CatalogSeedItem[] = [
       playbackEvents: true,
     },
   },
-  {
-    id: "aria.theme.aurora",
-    name: "流光极光 · 百变布局",
-    version: "1.1.0",
-    tagline: "6 套极光黑胶配色 · 左侧栏 / 旋转黑胶 / 镜像剧场 / 圆角密度热切换",
-    description:
-      "不仅支持 6 套浅/深双态极光与黑胶暗金配色，还支持通过声明式布局协议自由重排主导航位置（顶部/左侧边栏/灵动岛）、播放页舞台（黑胶唱片/左右镜像/居中剧场/紧凑台）、歌词侧栏方位、全局圆角几何与排版密度。",
-    author: "Aria Official",
-    category: "theme",
-    domains: ["ui-theme"],
-    accentColor: "#14b8a6",
-    iconKey: "aurora",
-    verifiedOfficial: true,
-    builtinEquivalent: null,
-    minAriaVersion: ">=0.9.2 <2.0.0",
-    changelog: "v1.1.0 · 新增左侧边栏导航、黑胶旋转舞台、镜像/剧场布局、侧栏方位、圆角风格与界面密度热切换。",
-    tags: ["界面美化", "布局排版", "黑胶舞台", "左侧导航"],
-    permissions: {
-      network: [],
-      secrets: false,
-      playbackEvents: false,
-    },
-  },
 ];
 
 export function resolveBundledPluginsDir(explicitDir?: string): string | null {

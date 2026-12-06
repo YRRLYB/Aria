@@ -7,7 +7,15 @@ import { z } from "zod";
 import { SourceError, type MusicSource, type SourceId, type SourceManifest } from "../sources/contract";
 import { registerDynamicSource, unregisterDynamicSource } from "../sources/registry";
 import { HttpError } from "../utils/httpError";
-import { COMMUNITY_SHOWCASE_DEFINITIONS } from "./communityShowcase";
+import {
+  COMMUNITY_SHOWCASE_DEFINITIONS,
+  LEGACY_COMMUNITY_SHOWCASE_DEFINITIONS,
+} from "./communityShowcase";
+
+const ALL_SHOWCASE_DEFINITIONS = [
+  ...COMMUNITY_SHOWCASE_DEFINITIONS,
+  ...LEGACY_COMMUNITY_SHOWCASE_DEFINITIONS,
+];
 import { compareSemver } from "./manifest";
 import { isHostAllowedByNetworkPermissions } from "./workerProtocol";
 
@@ -770,8 +778,8 @@ export class CommunityScriptManager {
     }
     let upgradedAny = false;
     for (const record of Object.values(this.registry.scripts)) {
-      const def = COMMUNITY_SHOWCASE_DEFINITIONS.find(
-        (item) => item.protocol === record.protocol && item.name === record.name,
+      const def = ALL_SHOWCASE_DEFINITIONS.find(
+        (item) => item.kind !== "aria-package" && item.protocol === record.protocol && item.name === record.name,
       );
       if (
         def &&
@@ -874,6 +882,17 @@ export class CommunityScriptManager {
           return { tracks: [], artists: [], playlists: [], albums: [] };
         }
         const pageNum = Math.floor(query.offset / Math.max(1, query.limit)) + 1;
+        const validLevelSet = new Set(["standard", "higher", "exhigh", "lossless", "hires", "jymaster"] as const);
+        type StdLevel = "standard" | "higher" | "exhigh" | "lossless" | "hires" | "jymaster";
+        const qualityFromStdLevel = (lvl: StdLevel) => {
+          if (lvl === "jymaster") return "臻品" as const;
+          if (lvl === "hires") return "Hi-Res" as const;
+          if (lvl === "lossless") return "FLAC" as const;
+          if (lvl === "exhigh") return "320K" as const;
+          if (lvl === "higher") return "128K" as const;
+          return "128K" as const;
+        };
+
         const result = await runMusicFree<{
           data?: Array<{
             id?: string | number;
@@ -882,21 +901,47 @@ export class CommunityScriptManager {
             album?: string;
             artwork?: string;
             duration?: number;
+            bitrate?: number;
+            availableLevels?: string[];
+            currentLevel?: string;
           }>;
         }>(`module.exports.search(${JSON.stringify(query.query)}, ${pageNum}, "music")`);
 
         const items = Array.isArray(result?.data) ? result.data : [];
         return {
-          tracks: items.map((item) => ({
-            id: String(item.id ?? ""),
-            title: String(item.title ?? "未知歌曲"),
-            artist: String(item.artist ?? "未知歌手"),
-            album: String(item.album ?? manifest.name),
-            duration: Number(item.duration ?? 0) || 0,
-            quality: "320K",
-            source: sourceId,
-            coverUrl: item.artwork ? String(item.artwork) : undefined,
-          })),
+          tracks: items.map((item) => {
+            const rawBitrate =
+              typeof item.bitrate === "number" && Number.isFinite(item.bitrate) && item.bitrate > 0
+                ? item.bitrate
+                : undefined;
+            const parsedLevels = Array.isArray(item.availableLevels)
+              ? item.availableLevels.filter((lvl): lvl is StdLevel => validLevelSet.has(lvl as StdLevel))
+              : [];
+            const availableLevels: StdLevel[] = parsedLevels.length
+              ? parsedLevels
+              : rawBitrate && rawBitrate >= 256_000
+                ? ["standard", "higher", "exhigh"]
+                : rawBitrate && rawBitrate >= 160_000
+                  ? ["standard", "higher"]
+                  : ["standard"];
+            const currentLevel: StdLevel =
+              typeof item.currentLevel === "string" && validLevelSet.has(item.currentLevel as StdLevel)
+                ? (item.currentLevel as StdLevel)
+                : (availableLevels[availableLevels.length - 1] ?? "standard");
+            return {
+              id: String(item.id ?? ""),
+              title: String(item.title ?? "未知歌曲"),
+              artist: String(item.artist ?? "未知歌手"),
+              album: String(item.album ?? manifest.name),
+              duration: Number(item.duration ?? 0) || 0,
+              quality: qualityFromStdLevel(currentLevel),
+              currentLevel,
+              availableLevels,
+              ...(rawBitrate ? { bitrate: rawBitrate } : {}),
+              source: sourceId,
+              coverUrl: item.artwork ? String(item.artwork) : undefined,
+            };
+          }),
           artists: [],
           playlists: [],
           albums: [],
@@ -908,17 +953,24 @@ export class CommunityScriptManager {
           url?: string;
           headers?: Record<string, string>;
           mimeType?: string;
+          bitrate?: number;
+          currentLevel?: string;
         } | null>(
           `module.exports.getMediaSource({ id: ${JSON.stringify(trackId)} }, ${JSON.stringify(qualityArg)})`,
         );
         if (!result?.url) {
           throw new SourceError("TRACK_GONE", `社区音源未能解析 ${trackId} 的播放地址`, { source: sourceId });
         }
+        const rawBitrate =
+          typeof result.bitrate === "number" && Number.isFinite(result.bitrate) && result.bitrate > 0
+            ? result.bitrate
+            : undefined;
         return {
           url: result.url,
           headers: result.headers,
           mimeType: result.mimeType ?? null,
-          currentLevel: options.level ?? "exhigh",
+          ...(rawBitrate ? { bitrate: rawBitrate } : {}),
+          currentLevel: result.currentLevel ?? options.level ?? "standard",
           egress: "direct",
         };
       },

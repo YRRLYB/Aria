@@ -244,6 +244,7 @@ function PluginConfigForm({
 
 export type PluginCenterPanelProps = {
   section?: "all" | "official" | "community";
+  embedded?: boolean;
   refreshTrigger?: number;
   onOpenMarketplace?: () => void;
   onPluginsChanged?: () => void;
@@ -256,6 +257,7 @@ export type PluginCenterPanelProps = {
 
 export function PluginCenterPanel({
   section = "all",
+  embedded = false,
   refreshTrigger = 0,
   onOpenMarketplace,
   onPluginsChanged,
@@ -956,7 +958,7 @@ export function PluginCenterPanel({
         if (dropped) void handleInstallFile(dropped, dropped.name);
       }}
     >
-      {section !== "community" && (
+      {section !== "community" && !embedded && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -1018,7 +1020,22 @@ export function PluginCenterPanel({
         </div>
       )}
 
-      {section === "all" && (plugins.length > 0 || communityScripts.length > 0) && (
+      {section !== "community" && embedded && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".aria,.ariaplugin,.zip"
+          aria-label="选择 .aria 插件包"
+          className="hidden"
+          onChange={(e) => {
+            const selected = e.target.files?.[0];
+            e.target.value = "";
+            if (selected) void handleInstallFile(selected, selected.name);
+          }}
+        />
+      )}
+
+      {(section === "all" && (plugins.length > 0 || communityScripts.length > 0 || embedded)) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1">
             {(
@@ -1045,16 +1062,36 @@ export function PluginCenterPanel({
             ))}
           </div>
 
-          <div className="relative w-full sm:w-56">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
-            <Input
-              type="search"
-              aria-label="筛选已安装插件"
-              placeholder="筛选已安装…"
-              value={filterQuery}
-              onChange={(e) => setFilterQuery(e.target.value)}
-              className="h-8 rounded-full border-transparent bg-[var(--canvas-wash)] pl-8 text-xs"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            {embedded && killSwitch && (
+              <Badge className="h-7 px-2.5 text-[11px] font-normal">
+                <ShieldCheck className="mr-1 size-3 text-emerald-600" />
+                安全吊销表 rev.{killSwitch.revision}
+              </Badge>
+            )}
+            {(plugins.length > 0 || communityScripts.length > 0) && (
+              <div className="relative w-full sm:w-52">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-secondary)]" />
+                <Input
+                  type="search"
+                  aria-label="筛选已安装插件"
+                  placeholder="筛选已安装…"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  className="h-8 rounded-full border-transparent bg-[var(--canvas-wash)] pl-8 text-xs"
+                />
+              </div>
+            )}
+            {embedded && (
+              <Button
+                size="sm"
+                disabled={installing}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" />
+                {installing ? "安装中…" : "安装 .aria"}
+              </Button>
+            )}
           </div>
         </div>
       )}

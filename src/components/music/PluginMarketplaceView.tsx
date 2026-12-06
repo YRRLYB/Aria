@@ -365,22 +365,22 @@ export function PluginMarketplaceView({
     }
   }
 
-  async function handleConfirmShowcaseInstall() {
-    if (!pendingShowcaseConfirm) return;
-    const { item, hostsInput } = pendingShowcaseConfirm;
+  async function installShowcasePlugin(item: UiCommunityShowcasePlugin, allowedHosts?: string[]) {
     setInstallingId(item.id);
     setBannerError(null);
     setBannerNotice(null);
     try {
-      const allowedHosts = hostsInput
-        .split(/[,\s]+/)
-        .map((h) => h.trim())
-        .filter(Boolean);
-      const res = await pluginsApi.installCommunityShowcase(item.id, { allowedHosts });
+      const res = await pluginsApi.installCommunityShowcase(item.id, {
+        ...(allowedHosts ? { allowedHosts } : {}),
+      });
       setPendingShowcaseConfirm(null);
-      setBannerNotice(`已安装第三方示例「${res.script.name}」，可前往搜索试听并在「已安装」管理`);
+      if (res.plugin) {
+        setBannerNotice(`已安装「${res.plugin.manifest.name}」v${res.plugin.currentVersion}，点击「调整排版与配色」即可定制`);
+      } else if (res.script) {
+        setBannerNotice(`已安装第三方示例「${res.script.name}」，可前往搜索试听并在「已安装」管理`);
+      }
       setRefreshTick((t) => t + 1);
-      await loadShowcase();
+      await Promise.all([loadShowcase(), loadCatalog(false)]);
       window.dispatchEvent(new Event("aria-sources-changed"));
       onPluginsChanged?.();
     } catch (err) {
@@ -388,6 +388,16 @@ export function PluginMarketplaceView({
     } finally {
       setInstallingId(null);
     }
+  }
+
+  async function handleConfirmShowcaseInstall() {
+    if (!pendingShowcaseConfirm) return;
+    const { item, hostsInput } = pendingShowcaseConfirm;
+    const allowedHosts = hostsInput
+      .split(/[,\s]+/)
+      .map((h) => h.trim())
+      .filter(Boolean);
+    await installShowcasePlugin(item, allowedHosts);
   }
 
   function handleCopySnippet(key: string, text: string) {
@@ -729,7 +739,9 @@ export function PluginMarketplaceView({
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1">
-              {CATEGORY_FILTERS.map((cat) => {
+              {CATEGORY_FILTERS.filter(
+                (cat) => cat.id === "all" || catalog.some((item) => item.category === cat.id),
+              ).map((cat) => {
                 const active = categoryFilter === cat.id;
                 return (
                   <button
@@ -774,13 +786,18 @@ export function PluginMarketplaceView({
             </div>
           ) : (
             groupedSections.map((group) => (
-              <section key={group.key} className="space-y-2.5">
+              <section key={group.key} className="space-y-3">
                 {group.title && (
-                  <h2 className="px-1 text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-                    {group.title}
-                  </h2>
+                  <div className="flex items-center gap-2 px-1">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                      {group.title}
+                    </h2>
+                    <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] dark:bg-white/[0.08]">
+                      {group.items.length}
+                    </span>
+                  </div>
                 )}
-                <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
+                <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">
                   {group.items.map(renderPluginRow)}
                 </div>
               </section>
@@ -794,6 +811,7 @@ export function PluginMarketplaceView({
         <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
           <PluginCenterPanel
             section="all"
+            embedded
             refreshTrigger={refreshTick}
             initialExpandedConfigId={focusConfigPluginId}
             onPluginsChanged={handleSubPluginsChanged}
@@ -809,10 +827,10 @@ export function PluginMarketplaceView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  第三方示例扩展（零信任沙箱即点体验）
+                  第三方示例扩展（音源示范 + 排版美化示范）
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  官方维护的可运行开源示例脚本，可直接一键安装并在顶部搜索框搜歌试听，或展开查看源码作为适配参考。
+                  精选可运行的双路线开发示范：1 款独立音源扩展（搜索与直播流）+ 1 款百变排版与视觉美化扩展（左侧栏/黑胶/镜像布局）。
                 </p>
               </div>
               <Button
@@ -898,7 +916,11 @@ export function PluginMarketplaceView({
                                 v{item.version}
                               </span>
                               <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
-                                第三方源 · {item.protocol === "lx" ? "LX 换源" : "MusicFree 音源"}
+                                {item.protocol === "aria-theme"
+                                  ? "第三方示范 · 排版美化"
+                                  : item.protocol === "lx"
+                                    ? "第三方源 · LX 换源"
+                                    : "第三方源 · MusicFree 音源"}
                               </span>
                             </div>
                             <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
@@ -910,7 +932,14 @@ export function PluginMarketplaceView({
                         {item.installed ? (
                           <button
                             type="button"
-                            onClick={() => switchTab("installed")}
+                            onClick={() =>
+                              switchTab("installed", {
+                                focusConfigId:
+                                  item.kind === "aria-package"
+                                    ? (item.installedPluginId ?? item.pluginId ?? null)
+                                    : null,
+                              })
+                            }
                             className="h-8 shrink-0 rounded-full bg-emerald-500/12 px-3.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/18 dark:text-emerald-300"
                           >
                             已安装
@@ -919,12 +948,16 @@ export function PluginMarketplaceView({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() =>
+                            onClick={() => {
+                              if (item.kind === "aria-package" || item.detectedHosts.length === 0) {
+                                void installShowcasePlugin(item);
+                                return;
+                              }
                               setPendingShowcaseConfirm({
                                 item,
                                 hostsInput: item.detectedHosts.join(", "),
-                              })
-                            }
+                              });
+                            }}
                             className="h-8 shrink-0 rounded-full bg-black/[0.07] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-black/[0.12] active:scale-[0.97] dark:bg-white/[0.11] dark:hover:bg-white/[0.18]"
                           >
                             {isBusy ? "安装中…" : "获取"}
@@ -963,10 +996,22 @@ export function PluginMarketplaceView({
                           {item.filename} · by {item.author}
                         </span>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {item.installed && item.kind === "aria-package" && (
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                switchTab("installed", {
+                                  focusConfigId: item.installedPluginId ?? item.pluginId ?? null,
+                                })
+                              }
+                            >
+                              调整排版与配色
+                            </Button>
+                          )}
                           {item.installed && item.protocol === "musicfree" && onTrySearch && (
                             <Button
                               size="sm"
-                              onClick={() => onTrySearch(item.id.includes("radio") ? "jazz" : "周杰伦")}
+                              onClick={() => onTrySearch(item.id.includes("radio") ? "dj" : "周杰伦")}
                             >
                               去搜索试听
                             </Button>

@@ -435,8 +435,11 @@ export function createPluginsRouter(
 
   router.get("/community-showcase", async (_req, res, next) => {
     try {
-      const scripts = runtimeHost ? await runtimeHost.community.listScripts() : [];
-      res.json({ plugins: listCommunityShowcase(scripts) });
+      const [scripts, packages] = await Promise.all([
+        runtimeHost ? runtimeHost.community.listScripts() : Promise.resolve([]),
+        runtimeHost ? runtimeHost.listPlugins() : Promise.resolve([]),
+      ]);
+      res.json({ plugins: listCommunityShowcase(scripts, packages) });
     } catch (error) {
       next(error);
     }
@@ -451,6 +454,15 @@ export function createPluginsRouter(
       if (!item) {
         throw new HttpError(404, `未找到第三方示例插件: ${req.params.exampleId}`, "SHOWCASE_NOT_FOUND");
       }
+      if (item.kind === "aria-package" && item.pluginId) {
+        const pkg = await runtimeHost.catalog.resolveOfficialPluginPackage(item.pluginId);
+        await respondInstallZip(res, next, pkg.zipBuffer, {
+          allowPermissionExpansion: true,
+          allowUnsignedDev: pkg.allowUnsignedDev,
+          trustedBundledOfficial: pkg.trustedBundledOfficial,
+        });
+        return;
+      }
       const body = z
         .object({
           allowedHosts: z.array(z.string().trim().min(1).max(255)).optional(),
@@ -460,7 +472,7 @@ export function createPluginsRouter(
         filename: item.filename,
         code: item.code,
         allowedHosts: body.allowedHosts ?? item.detectedHosts,
-        protocol: item.protocol,
+        protocol: item.protocol as "lx" | "musicfree",
         origin: "example",
       });
       res.status(201).json({ script });

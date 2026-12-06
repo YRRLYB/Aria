@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { AriaIcon, type AriaIconName } from "@/components/icons/aria";
 import { navItems, type ViewId } from "@/data/music";
 import { cn } from "@/lib/utils";
@@ -17,6 +18,7 @@ export function FloatingNav({
   activeView,
   open,
   raised,
+  sidebarOffset,
   visibleIds,
   onOpenChange,
   onRequestClose,
@@ -25,11 +27,22 @@ export function FloatingNav({
   activeView: ViewId;
   open: boolean;
   raised?: boolean;
+  sidebarOffset?: boolean;
   visibleIds?: ViewId[];
   onOpenChange: (open: boolean) => void;
   onRequestClose: () => void;
   onPick: (id: ViewId) => void;
 }) {
+  const openedByHoverAtRef = useRef<number>(0);
+  const pinnedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!open) {
+      pinnedRef.current = false;
+      openedByHoverAtRef.current = 0;
+    }
+  }, [open]);
+
   const targetIds = visibleIds ?? (["player", "cloud", "artists", "explore", "daily", "radar", "stats"] as ViewId[]);
   const nodes = targetIds
     .map((id) => navItems.find((item) => item.id === id))
@@ -44,19 +57,28 @@ export function FloatingNav({
   return (
     <div
       className={cn(
-        "absolute bottom-8 left-7 z-40 h-[468px] w-[188px]",
+        "absolute bottom-8 z-40 h-[468px] w-[188px]",
+        sidebarOffset ? "left-7 sm:left-[232px]" : "left-7",
         open ? "pointer-events-auto" : "pointer-events-none",
         raised && "bottom-24",
       )}
       onMouseEnter={() => {
         if (open) onOpenChange(true);
       }}
-      onMouseLeave={onRequestClose}
+      onMouseLeave={() => {
+        if (!pinnedRef.current) onRequestClose();
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onOpenChange(false);
+        if (event.target === event.currentTarget) {
+          pinnedRef.current = false;
+          onOpenChange(false);
+        }
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onOpenChange(false);
+        if (event.key === "Escape") {
+          pinnedRef.current = false;
+          onOpenChange(false);
+        }
       }}
     >
       <button
@@ -66,8 +88,24 @@ export function FloatingNav({
         aria-label="副导航"
         aria-expanded={open}
         aria-controls="floating-nav-nodes"
-        onMouseEnter={() => onOpenChange(true)}
-        onClick={() => onOpenChange(!open)}
+        onMouseEnter={() => {
+          if (!open) {
+            openedByHoverAtRef.current = Date.now();
+            onOpenChange(true);
+          }
+        }}
+        onClick={() => {
+          if (open && !pinnedRef.current && Date.now() - openedByHoverAtRef.current < 450) {
+            pinnedRef.current = true;
+            openedByHoverAtRef.current = 0;
+            onOpenChange(true);
+            return;
+          }
+          const nextOpen = !open;
+          pinnedRef.current = nextOpen;
+          openedByHoverAtRef.current = 0;
+          onOpenChange(nextOpen);
+        }}
       >
         <AriaIcon
           name="nav-orb"
@@ -134,7 +172,10 @@ export function FloatingNav({
               }}
               aria-label={item.label}
               tabIndex={open ? 0 : -1}
-              onClick={() => onPick(item.id)}
+              onClick={() => {
+                pinnedRef.current = false;
+                onPick(item.id);
+              }}
             >
               <AriaIcon name={iconName} className={cn("size-6", active && "size-[1.65rem]")} />
               <span className="floating-nav-tooltip pointer-events-none absolute left-full ml-2 whitespace-nowrap rounded-full bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">
