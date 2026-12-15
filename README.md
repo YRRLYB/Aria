@@ -164,3 +164,9 @@ npm run dist:mac        # 打出 macOS DMG（自动按架构准备 mpv）
 - **相同方式共享**：基于本作二次开发并分发的衍生项目必须继续沿用 **CC BY-NC-SA 4.0** 协议开源。
 
 > 桌面版可选调用的外部独立进程 `mpv` 遵循其原有的 GPLv2+ / LGPLv2.1+ 协议。
+
+---
+
+<p align="center">
+  <img src="signature.svg" alt="Yrrlyb Signature" width="200">
+</p>
