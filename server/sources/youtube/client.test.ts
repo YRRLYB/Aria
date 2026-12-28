@@ -11,6 +11,7 @@ import {
   getYoutubeRoamTracks,
   normalizeYoutubeProxyInput,
   resetYoutubeStateForTests,
+  reportYoutubePlayback,
   resolveYoutubeStreamMeta,
   resolveYoutubeVideoMeta,
   saveYoutubeCookie,
@@ -142,6 +143,28 @@ describe("YouTube Music client", () => {
     storeMocks.readStore.mockReset();
     storeMocks.readStore.mockResolvedValue({ youtubeProxy: null });
     storeMocks.updateStore.mockReset();
+  });
+
+  it("uses the account's playback tracking URL only for a genuine YouTube stats target", async () => {
+    storeMocks.readStore.mockResolvedValue({ youtubeCookie: VALID_COOKIE });
+    const player = (baseUrl: string) => jsonResponse({
+      playbackTracking: { videostatsPlaybackUrl: { baseUrl } },
+    });
+    undiciMocks.fetch.mockResolvedValueOnce(player("https://www.youtube.com/api/stats/playback?ei=fixture"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await reportYoutubePlayback("exampleID01");
+    const [url, init] = undiciMocks.fetch.mock.calls[1];
+    expect(new URL(url).searchParams.get("ei")).toBe("fixture");
+    expect(new URL(url).searchParams.get("cpn")).toHaveLength(16);
+    expect(init.redirect).toBe("error");
+    expect(init.headers.cookie).toBe(VALID_COOKIE);
+    undiciMocks.fetch.mockResolvedValueOnce(player("https://other.example/api/stats/playback"));
+    await expect(reportYoutubePlayback("exampleID01")).rejects.toThrow();
+    expect(undiciMocks.fetch).toHaveBeenCalledTimes(3);
+  });
+  it("never reports YouTube listens for an anonymous session", async () => {
+    await expect(reportYoutubePlayback("exampleID01")).rejects.toThrow();
+    expect(undiciMocks.fetch).not.toHaveBeenCalled();
   });
 
   it("normalizes proxy input forms and rejects garbage", () => {
@@ -740,7 +763,18 @@ describe("YouTube Music client", () => {
     expect(meta720.qualityId).toBe(720);
     expect(meta720.mode).toBe("dash");
     expect(meta720.availableQualities?.map((item) => item.id)).toEqual([1080, 720]);
-    expect(typeof meta720.fetcher).toBe("function");
+    expect(meta720.egress).toBe("direct");
+  });
+
+  it("emits JSON-serializable proxy egress metadata when youtubeProxy is configured", async () => {
+    storeMocks.readStore.mockResolvedValue({ youtubeProxy: "http://127.0.0.1:7890" });
+    undiciMocks.fetch.mockResolvedValue(playerResponse("OK", [AAC_140, OPUS_251]));
+
+    const meta = await resolveYoutubeStreamMeta("dQw4w9WgXcQ", { level: "exhigh" });
+    expect(meta.egress).toEqual({ proxyUrl: "http://127.0.0.1:7890/" });
+    const roundTripped = JSON.parse(JSON.stringify(meta));
+    expect(roundTripped.egress).toEqual({ proxyUrl: "http://127.0.0.1:7890/" });
+    expect(typeof (meta as Record<string, unknown>).fetcher).toBe("undefined");
   });
 
   it("upgrades to adaptive Opus/1080p DASH when readable and falls back to itag 18 when 403-gated", async () => {

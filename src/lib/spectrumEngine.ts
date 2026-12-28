@@ -69,6 +69,7 @@ export class RealtimeSpectrumEngine {
   private autoGain = 1.35;
   private lastNow = 0;
   private silentFrames = 0;
+  private hasEverHadLiveSignal = false;
 
   constructor() {
     this.noiseFloor.fill(0.012);
@@ -87,6 +88,7 @@ export class RealtimeSpectrumEngine {
     this.autoGain = 1.35;
     this.lastNow = 0;
     this.silentFrames = 0;
+    this.hasEverHadLiveSignal = false;
   }
 
   read(options: SpectrumEngineOptions): SpectrumSnapshot {
@@ -116,13 +118,14 @@ export class RealtimeSpectrumEngine {
     if (!live) {
       this.silentFrames += 1;
       this.decay(deltaMs, true);
-      if (this.silentFrames < 72) {
+      if (this.silentFrames < 180 || (options.outputMode !== "system" && !this.hasEverHadLiveSignal)) {
         this.mixWarmupFallback(options.fallback, now, deltaMs);
       }
       return this.snapshot(dynamics.rms, dynamics.peak, false);
     }
 
     this.silentFrames = 0;
+    this.hasEverHadLiveSignal = true;
     const loudness = Math.max(0.012, dynamics.rms * 1.8 + frequencyEnergy.signal * 0.86 + dynamics.peak * 0.18);
     const targetGain = clamp(0.44 / loudness, 0.78, 4.2);
     this.autoGain += (targetGain - this.autoGain) * 0.06;

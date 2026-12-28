@@ -14,6 +14,20 @@ import {
 } from "./localPlaylists";
 
 describe("local playlists", () => {
+  it("keeps all 502 remote tracks of a Super mix in order after restart", () => {
+    const tracks = Array.from({ length: 502 }, (_, i) => {
+      const source = i < 397 ? "netease" : "youtube";
+      return { id: source + ":" + i, title: String(i), artist: "Artist", source, streamUrl: "/audio/" + i } as Track;
+    });
+    const trackIds = tracks.map(t => t.id);
+    const mix = createLocalPlaylist("Super混合", trackIds, 1, createPlaylistTrackSnapshots(tracks), undefined,
+      { strategy: "shuffle", dedupe: true, sources: [] });
+    let raw = "";
+    const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value; } };
+    expect(writeLocalPlaylists([mix], storage)).toBe(true);
+    const restored = readLocalPlaylists(storage)[0];
+    expect(resolveLocalPlaylistTracks(restored, []).map(t => t.id)).toEqual(trackIds);
+  });
   it("routes empty and mixed selections to the searchable playlist dialog", () => {
     expect(shouldUseLocalPlaylistDialog([])).toBe(false);
     expect(shouldUseLocalPlaylistDialog([{ source: "local" }])).toBe(true);
@@ -51,6 +65,13 @@ describe("local playlists", () => {
   it("recovers from broken JSON and storage write failures", () => {
     expect(readLocalPlaylists({ getItem: () => "{broken", setItem: () => undefined })).toEqual([]);
     expect(writeLocalPlaylists([], { getItem: () => null, setItem: () => { throw new Error("quota"); } })).toBe(false);
+  });
+
+  it("resolves many lists from the same library index and keeps offline snapshots in place", () => {
+    const fresh = { id: "a", title: "Current", streamUrl: "/fresh" } as Track;
+    const cached = { id: "b", title: "Offline", streamUrl: "/cached" } as Track;
+    const list = createLocalPlaylist("Mix", ["b", "a", "missing"], 1, { b: cached });
+    expect(resolveLocalPlaylistTracks(list, new Map([["a", fresh]]))).toEqual([cached, fresh]);
   });
 
   it("resolves tracks in playlist order and skips files missing from the library", () => {

@@ -1,8 +1,10 @@
 import type { Track } from "@/data/music";
+import { neteasePlayback } from "./neteasePlayback";
 import {
   api,
   type AriaRoomMember,
   type AriaRoomPlaybackState,
+  type AriaRoomSnapshot,
   type AriaRoomSyncEvent,
   type AriaRoomTrackPayload,
 } from "./api";
@@ -471,15 +473,16 @@ function resolveAriaFallbackCoverUrl(
 
 function deriveCanonicalStreamUrl(payload: AriaRoomTrackPayload): string | null {
   const pid = payload.providerId?.trim() || "";
-  if (payload.source === "netease" && pid) {
-    return `/api/providers/netease/stream/${encodeURIComponent(pid)}`;
+  if (payload.source === "netease") {
+    return neteasePlayback(payload.id, pid).streamUrl ?? null;
   }
   if (
     (payload.source === "qq" ||
       payload.source === "bilibili" ||
       payload.source === "youtube" ||
       payload.source === "subsonic" ||
-      payload.source === "webdav") &&
+      payload.source === "webdav" ||
+      payload.source.startsWith("plugin:")) &&
     pid
   ) {
     return `/api/sources/${payload.source}/tracks/${encodeURIComponent(pid)}/stream`;
@@ -598,6 +601,18 @@ export function ariaPayloadToGuestTrack(payload: AriaRoomTrackPayload): Track {
     lyrics: [],
     lyricStatus: "searchable",
   };
+}
+
+export function isAriaRoomHostOnline(
+  snapshot: Pick<AriaRoomSnapshot, "active" | "role" | "members" | "signalingState" | "networkMode">,
+): boolean {
+  if (!snapshot.active) return false;
+  if (snapshot.role === "host") return true;
+  if (snapshot.networkMode === "direct" && snapshot.signalingState !== "connected") return false;
+  if (snapshot.signalingState === "error") return false;
+  const host = snapshot.members.find((m) => m.role === "host");
+  if (!host) return false;
+  return host.online !== false && host.presence !== "offline";
 }
 
 export function buildDurationSeconds(durationStr: string): number {

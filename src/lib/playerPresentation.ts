@@ -3,6 +3,7 @@ import { BILIBILI_LYRICS_ENABLED } from "./features";
 import { normalizeBilingualLyrics } from "./lyricNormalize";
 import { getLyricStartTime } from "./lyricTiming";
 import { readCachedArtworkOverride } from "@/lib/artworkOverrides";
+import { neteasePlayback } from "./neteasePlayback";
 
 export type QualityLevel = "standard" | "higher" | "exhigh" | "lossless" | "hires" | "jymaster";
 export type BilibiliDefaultVideoQn = 120 | 116 | 80 | 64;
@@ -29,6 +30,7 @@ export const bilibiliAudioQualityOptions: Array<{ value: BilibiliDefaultAudioLev
 export type CachedPlayerState = {
   activeTrackId?: string;
   activeTrackSnapshot?: Track;
+  activePalette?: CoverPalette;
   activeView?: ViewId;
   playerSideView?: PlayerSideView;
   playQueueIds?: string[];
@@ -44,6 +46,8 @@ export type CachedPlayerState = {
 const playerCacheKey = "aria-player-state";
 const lyricCacheKey = "aria-lyrics-cache";
 const audioSettingsKey = "aria-audio-settings";
+const coverPaletteCacheKey = "aria-cover-palette-cache-v2";
+const maxCoverPaletteCacheEntries = 64;
 export const maxCachedQueueTracks = 400;
 const DEFAULT_WAVEFORM = [24, 40, 66, 48, 78, 56, 36, 84, 62, 42, 70, 52];
 const EMPTY_LYRICS: LyricLine[] = [];
@@ -237,7 +241,7 @@ export function readCachedPlayerState(): CachedPlayerState {
 
     const playQueueSnapshots = Array.isArray(parsed.playQueueSnapshots)
       ? parsed.playQueueSnapshots
-          .map((track) => hydrateTrackLyrics(normalizeTrackSnapshot(track)))
+          .map(restoreTrackSnapshot)
           .filter((track): track is Track => Boolean(track))
           .slice(0, maxCachedQueueTracks)
       : [];
@@ -247,7 +251,8 @@ export function readCachedPlayerState(): CachedPlayerState {
 
     return {
       activeTrackId: typeof parsed.activeTrackId === "string" ? parsed.activeTrackId : undefined,
-      activeTrackSnapshot: hydrateTrackLyrics(normalizeTrackSnapshot(parsed.activeTrackSnapshot)),
+      activeTrackSnapshot: restoreTrackSnapshot(parsed.activeTrackSnapshot),
+      activePalette: normalizeCoverPalette(parsed.activePalette),
       activeView: parsed.activeView && navIds.has(parsed.activeView) ? parsed.activeView : undefined,
       playerSideView: parsed.playerSideView === "queue" ? "queue" : parsed.playerSideView === "lyrics" ? "lyrics" : undefined,
       playQueueIds: mergeTrackIds(cachedQueueIds, playQueueSnapshots.map((track) => track.id)),
@@ -303,6 +308,7 @@ export function createCachedQueueSnapshots(
   return uniqueTracks.map((track) => ({
     id: track.id,
     providerId: track.providerId,
+    privateCloudInstanceId: track.privateCloudInstanceId,
     title: track.title,
     artist: track.artist,
     album: track.album,
@@ -315,6 +321,7 @@ export function createCachedQueueSnapshots(
     hasVideo: track.hasVideo,
     videoQuality: track.videoQuality ?? null,
     coverUrl: track.coverUrl?.startsWith("data:") ? undefined : track.coverUrl,
+    coverFallbackUrl: track.coverFallbackUrl?.startsWith("data:") ? undefined : track.coverFallbackUrl,
     trackNumber: track.trackNumber ?? null,
     discNumber: track.discNumber ?? null,
     bitrate: track.bitrate ?? null,
@@ -348,14 +355,20 @@ function hydrateTrackLyrics(track?: Track): Track | undefined {
   return restoreTrackLyrics(track, readCachedLyrics(track.id));
 }
 
+export function restoreTrackSnapshot(value: unknown): Track | undefined {
+  return hydrateTrackLyrics(normalizeTrackSnapshot(value));
+}
+
 function normalizeTrackSnapshot(value: unknown): Track | undefined {
   if (!value || typeof value !== "object") return undefined;
   const track = value as Partial<Track>;
-  if (typeof track.id !== "string" || typeof track.title !== "string" || typeof track.artist !== "string") {
+  if (typeof track.id !== "string" || !track.id || typeof track.title !== "string" || typeof track.artist !== "string") {
     return undefined;
   }
 
-  const rawLyrics = Array.isArray(track.lyrics) ? track.lyrics : EMPTY_LYRICS;
+  const rawLyrics = validCachedLyrics(track.lyrics);
+  const providerId = typeof track.providerId === "string" ? track.providerId : undefined;
+  const streamUrl = typeof track.streamUrl === "string" ? track.streamUrl : undefined;
   const cleanLyrics = isLegacyPlaceholderLyrics(rawLyrics) ? EMPTY_LYRICS : rawLyrics;
   const normalizedStatus: Track["lyricStatus"] =
     track.lyricStatus === "linked" && !cleanLyrics.some((line) => typeof line?.text === "string" && line.text.trim().length > 0)
@@ -366,7 +379,12 @@ function normalizeTrackSnapshot(value: unknown): Track | undefined {
 
   return {
     id: track.id,
-    providerId: typeof track.providerId === "string" ? track.providerId : undefined,
+    ...(track.source === "netease" ? neteasePlayback(track.id, providerId, streamUrl) : { providerId, streamUrl }),
+    privateCloudInstanceId: typeof track.privateCloudInstanceId === "string" ? track.privateCloudInstanceId : undefined,
+    artistIds: Array.isArray(track.artistIds) ? track.artistIds.filter((id) => typeof id === "string") : undefined,
+    albumId: typeof track.albumId === "string" ? track.albumId : undefined,
+    localPath: typeof track.localPath === "string" ? track.localPath : undefined,
+    matchedLyric: typeof track.matchedLyric === "string" ? track.matchedLyric : undefined,
     title: track.title,
     artist: track.artist,
     album: typeof track.album === "string" ? track.album : "Aria",
@@ -384,14 +402,15 @@ function normalizeTrackSnapshot(value: unknown): Track | undefined {
       track.source === "youtube" ||
       track.source === "subsonic" ||
       track.source === "webdav" ||
+      (typeof track.source === "string" && /^plugin:.+/.test(track.source)) ||
       track.source === "local"
         ? track.source
         : "local",
-    streamUrl: typeof track.streamUrl === "string" ? track.streamUrl : undefined,
     videoUrl: typeof track.videoUrl === "string" ? track.videoUrl : undefined,
     hasVideo: track.hasVideo === true,
     videoQuality: typeof track.videoQuality === "string" ? track.videoQuality : null,
     coverUrl: readCachedArtworkOverride(track.id) ?? (typeof track.coverUrl === "string" ? track.coverUrl : undefined),
+    coverFallbackUrl: typeof track.coverFallbackUrl === "string" ? track.coverFallbackUrl : undefined,
     trackNumber: typeof track.trackNumber === "number" ? track.trackNumber : null,
     discNumber: typeof track.discNumber === "number" ? track.discNumber : null,
     bitrate: typeof track.bitrate === "number" ? track.bitrate : null,
@@ -426,6 +445,97 @@ export function writeCachedPlayerState(state: CachedPlayerState & { updatedAt?: 
   }
 }
 
+const VALID_CSS_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\([^)]{3,64}\))$/;
+
+function normalizeCoverPalette(value: unknown): CoverPalette | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const candidate = value as Partial<CoverPalette>;
+  if (
+    typeof candidate.primary !== "string" ||
+    typeof candidate.secondary !== "string" ||
+    !VALID_CSS_COLOR_RE.test(candidate.primary.trim()) ||
+    !VALID_CSS_COLOR_RE.test(candidate.secondary.trim())
+  ) {
+    return undefined;
+  }
+  return {
+    primary: candidate.primary.trim(),
+    secondary: candidate.secondary.trim(),
+  };
+}
+
+function normalizePaletteCacheKey(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("blob:") || trimmed.length > 512) {
+    return null;
+  }
+  return trimmed;
+}
+
+const paletteCacheByStorage = new WeakMap<Storage, Record<string, CoverPalette>>();
+
+function readPaletteCacheMap(): Record<string, CoverPalette> {
+  try {
+    const storage = window.localStorage;
+    const existing = paletteCacheByStorage.get(storage);
+    if (existing) return existing;
+    const raw = storage.getItem(coverPaletteCacheKey);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const clean: Record<string, CoverPalette> = {};
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed)) {
+        const normalized = normalizeCoverPalette(val);
+        if (normalized) clean[key] = normalized;
+      }
+    }
+    paletteCacheByStorage.set(storage, clean);
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function readCachedCoverPalette(keys: Array<string | null | undefined>): CoverPalette | undefined {
+  const map = readPaletteCacheMap();
+  for (const rawKey of keys) {
+    const key = normalizePaletteCacheKey(rawKey);
+    if (!key) continue;
+    const hit = map[key];
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+export function writeCachedCoverPalette(
+  keys: Array<string | null | undefined>,
+  palette: CoverPalette,
+): void {
+  const normalized = normalizeCoverPalette(palette);
+  if (!normalized) return;
+  const validKeys = Array.from(
+    new Set(keys.map(normalizePaletteCacheKey).filter((k): k is string => Boolean(k))),
+  );
+  if (!validKeys.length) return;
+  try {
+    const storage = window.localStorage;
+    const current = { ...readPaletteCacheMap() };
+    for (const key of validKeys) {
+      delete current[key];
+      current[key] = normalized;
+    }
+    const entries = Object.entries(current);
+    const trimmed =
+      entries.length > maxCoverPaletteCacheEntries
+        ? Object.fromEntries(entries.slice(-maxCoverPaletteCacheEntries))
+        : current;
+    paletteCacheByStorage.set(storage, trimmed);
+    storage.setItem(coverPaletteCacheKey, JSON.stringify(trimmed));
+  } catch {
+    // Palette caching is best-effort.
+  }
+}
+
 // The lyric cache is read once per track while building the library; keeping a
 // module-level copy avoids re-parsing the whole localStorage blob per track.
 let lyricsCacheState: Record<string, LyricLine[]> | null = null;
@@ -441,11 +551,21 @@ function readLyricsCache(): Record<string, LyricLine[]> {
   return lyricsCacheState;
 }
 
+function validCachedLyrics(value: unknown): LyricLine[] {
+  if (!Array.isArray(value) || !value.length) return EMPTY_LYRICS;
+  return value.filter((line): line is LyricLine =>
+    typeof line?.time === "string" && typeof line.text === "string" &&
+    (line.translation == null || typeof line.translation === "string") &&
+    (line.words == null || (Array.isArray(line.words) && line.words.every((word: unknown) =>
+      typeof (word as LyricLine | null)?.text === "string"))),
+  );
+}
+
 export function readCachedLyrics(trackId?: string) {
   if (!trackId) return [];
   if (!BILIBILI_LYRICS_ENABLED && trackId.startsWith("bilibili:")) return [];
-  const cached = readLyricsCache()[trackId];
-  if (!Array.isArray(cached) || isLegacyPlaceholderLyrics(cached)) return [];
+  const cached = validCachedLyrics(readLyricsCache()?.[trackId]);
+  if (!cached.length || isLegacyPlaceholderLyrics(cached)) return [];
   return normalizeBilingualLyrics(cached);
 }
 
@@ -608,7 +728,7 @@ export function writeCachedAudioSettings(settings: {
 }
 
 export function formatDuration(seconds: number | null) {
-  if (!seconds || Number.isNaN(seconds)) return "--:--";
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return "--:--";
   const minutes = Math.floor(seconds / 60);
   const rest = Math.floor(seconds % 60);
   return `${minutes}:${String(rest).padStart(2, "0")}`;
@@ -634,7 +754,7 @@ export function getActiveLyricIndex(lyrics: Track["lyrics"], currentTime: number
   return activeIndex;
 }
 
-export function extractDominantColors(image: HTMLImageElement): CoverPalette {
+export function extractDominantColors(image: HTMLImageElement | ImageBitmap): CoverPalette {
   const canvas = document.createElement("canvas");
   const size = 72;
   canvas.width = size;
@@ -642,45 +762,56 @@ export function extractDominantColors(image: HTMLImageElement): CoverPalette {
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Canvas is unavailable");
 
-  context.drawImage(image, 0, 0, size, size);
+  // Match the centered square crop used by the player, including widescreen thumbnails.
+  const width = "naturalWidth" in image ? image.naturalWidth : image.width;
+  const height = "naturalHeight" in image ? image.naturalHeight : image.height;
+  const side = Math.min(width, height);
+  context.drawImage(image, (width - side) / 2, (height - side) / 2,
+    side, side, 0, 0, size, size);
   const pixels = context.getImageData(0, 0, size, size).data;
-  const buckets = new Map<string, { count: number; saturation: number; lightness: number }>();
-
-  for (let index = 0; index < pixels.length; index += 4) {
-    const alpha = pixels[index + 3];
-    if (alpha < 180) continue;
-
-    const red = pixels[index];
-    const green = pixels[index + 1];
-    const blue = pixels[index + 2];
-    const max = Math.max(red, green, blue);
-    const min = Math.min(red, green, blue);
-    const lightness = (max + min) / 510;
-    const saturation = max === 0 ? 0 : (max - min) / max;
-
-    if (lightness > 0.9 || lightness < 0.08) continue;
-    if (saturation < 0.12 && lightness > 0.62) continue;
-
-    const bucket = [red, green, blue].map((value) => Math.round(value / 24) * 24);
-    const key = rgbToHex(bucket[0], bucket[1], bucket[2]);
-    const current = buckets.get(key);
-    buckets.set(key, {
-      count: (current?.count ?? 0) + 1,
-      saturation,
-      lightness,
-    });
+  // Group nearby hues before ranking. A shaded color may occupy most of an
+  // illustrated cover while a flat border wins any individual RGB bin.
+  type Swatch = { count: number; r: number; g: number; b: number };
+  const colors = new Map<number, Swatch>();
+  const neutrals = new Map<number, Swatch>();
+  let visible = 0;
+  let colored = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const alpha = pixels[i + 3] / 255;
+    if (alpha < 0.5) continue;
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    const { hue, lightness } = rgbToHsl(r, g, b);
+    const hasColor = chroma >= 16;
+    const bucket = hasColor
+      ? (Math.round(hue * 18) % 18) * 4 + Math.floor(lightness * 4)
+      : Math.round(lightness * 6);
+    const group = hasColor ? colors : neutrals;
+    const sample = group.get(bucket) ?? { count: 0, r: 0, g: 0, b: 0 };
+    sample.count += alpha;
+    sample.r += r * alpha;
+    sample.g += g * alpha;
+    sample.b += b * alpha;
+    group.set(bucket, sample);
+    visible += alpha;
+    if (hasColor) colored += alpha;
   }
 
-  const ranked = [...buckets.entries()]
-    .map(([color, item]) => ({
-      color,
-      score: item.count * (0.72 + item.saturation * 0.42) * (item.lightness > 0.82 ? 0.72 : 1),
-    }))
-    .sort((a, b) => b.score - a.score);
+  // Keep monochrome photography monochrome even if it has a small color logo.
+  const group = colored >= visible * 0.055 ? colors : neutrals;
+  const ranked = [...group.values()].map(({ count, r, g, b }) => {
+    const red = Math.round(r / count), green = Math.round(g / count), blue = Math.round(b / count);
+    const chroma = Math.max(red, green, blue) - Math.min(red, green, blue);
+    const color = rgbToHex(red, green, blue);
+    return { color, count, score: count * (1 + chroma / 150) };
+  }).sort((a, b) => b.score - a.score);
 
-  const primary = ranked[0]?.color ?? "#7b8494";
-  const secondary = ranked.find((item) => colorDistance(item.color, primary) > 72)?.color ?? ranked[1]?.color ?? primary;
-  return { primary, secondary };
+  const first = ranked[0];
+  if (!first) return { primary: "#767676", secondary: "#505050" };
+  const second = ranked.find((item) =>
+    item.count >= first.count * 0.08 && colorDistance(item.color, first.color) > 70,
+  );
+  return { primary: first.color, secondary: second?.color ?? first.color };
 }
 
 function rgbToHex(red: number, green: number, blue: number) {
@@ -775,19 +906,26 @@ export function contrastRatio(hexA: string, hexB: string): number {
 export function adaptColorForSurface(hex: string, darkSurface: boolean): string {
   const { red, green, blue } = hexToRgb(hex);
   const { hue, saturation, lightness } = rgbToHsl(red, green, blue);
-  if (darkSurface) {
-    if (saturation < 0.14 && lightness < 0.56) {
-      // 无彩极暗/黑白封面在夜间模式下映射为柔和月光紫银，既保留高级黑白气质又保证 > 7:1 对比度
-      return hslToHex(252 / 360, 0.34, 0.68);
-    }
-    const targetLightness = Math.max(0.58, Math.min(0.74, lightness < 0.56 ? 0.62 : lightness));
-    const targetSaturation = Math.max(0.28, Math.min(0.76, saturation));
-    return hslToHex(hue, targetSaturation, targetLightness);
+  // Keep artwork hues separate from the foreground ink. HSL lightness
+  // alone cannot distinguish fluorescent yellow from saturated blue.
+  const neutral = Math.max(red, green, blue) - Math.min(red, green, blue) < 16;
+  const chroma = Math.min(saturation, neutral ? 0.06 : 0.86);
+  const background = darkSurface ? "#14141d" : "#ffffff";
+  const foreground = darkSurface ? "#111118" : "#ffffff";
+  const usable = (color: string) =>
+    contrastRatio(color, background) >= 5.3 && contrastRatio(color, foreground) >= 5.3;
+  if (!neutral && usable(hex) && (!darkSurface || lightness < .80)) return hex;
+  const start = darkSurface ? Math.max(.58, Math.min(.78, lightness)) : Math.min(.48, lightness);
+  const initial = hslToHex(hue, chroma, neutral ? (darkSurface ? .78 : .37) : start);
+  if (usable(initial)) return initial;
+  let low = darkSurface ? start : 0;
+  let high = darkSurface ? 1 : start;
+  for (let i = 0; i < 10; i++) {
+    const middle = (low + high) / 2;
+    if (usable(hslToHex(hue, chroma, middle)) === darkSurface) high = middle;
+    else low = middle;
   }
-  if (lightness > 0.72) {
-    return hslToHex(hue, Math.min(0.72, Math.max(saturation, 0.22)), 0.44);
-  }
-  return rgbToHex(red, green, blue);
+  return hslToHex(hue, chroma, darkSurface ? high : low);
 }
 
 export function adaptPaletteForTheme(palette: CoverPalette, darkSurface: boolean): CoverPalette {

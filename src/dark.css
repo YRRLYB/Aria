@@ -175,28 +175,8 @@ html.dark[data-window-material="translucent"] {
   background: var(--page);
 }
 
-.dark .home-ambient::before {
-  opacity: 0.55;
-  background:
-    radial-gradient(ellipse at 18% 22%, #3a2a6a80 0 10%, transparent 32%),
-    radial-gradient(ellipse at 82% 76%, #2b2450b3 0 12%, transparent 35%),
-    radial-gradient(ellipse at 54% 100%, #231d3fcc 0 12%, transparent 34%);
-}
-
 .dark .home-greeting {
   color: #9c99b2;
-}
-
-.dark .home-hero-title {
-  color: #eae7f7;
-}
-
-.dark .home-hero-subtitle {
-  color: #a5a2b8;
-}
-
-.dark .home-hero-caption {
-  color: #8b889f;
 }
 
 .dark .home-today {
@@ -288,10 +268,6 @@ html.dark[data-window-material="translucent"] {
   color: #dcd9ea;
 }
 
-.dark .home-heading-english {
-  color: #8b889e;
-}
-
 .dark .home-more {
   border-color: rgba(255, 255, 255, 0.1);
   color: #b0a9cc;
@@ -301,44 +277,6 @@ html.dark[data-window-material="translucent"] {
   border-color: rgba(180, 155, 243, 0.55);
   background: rgba(255, 255, 255, 0.06);
   color: #cdb9ff;
-}
-
-.dark .home-recent-track {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-  color: #d9d6e6;
-}
-
-.dark .home-recent-track:hover {
-  background: rgba(255, 255, 255, 0.045);
-}
-
-.dark .home-recent-index {
-  color: #7f7c91;
-}
-
-.dark .home-recent-art {
-  background: #24222f;
-}
-
-.dark .home-recent-title {
-  color: #e2dff0;
-}
-
-.dark .home-recent-artist {
-  color: #8d8a9e;
-}
-
-.dark .home-recent-date {
-  color: #827f93;
-}
-
-.dark .home-card-play {
-  background: rgba(180, 155, 243, 0.16);
-  color: #c3b0f8;
-}
-
-.dark .home-recent-track:hover .home-card-play {
-  background: rgba(180, 155, 243, 0.24);
 }
 
 .dark .home-recent-empty {
@@ -463,40 +401,6 @@ html.dark[data-window-material="translucent"] {
 
 .dark .player-volume-icon {
   color: rgba(244, 243, 252, 0.82);
-}
-
-/* Quality strip: the light theme tints it with the artwork palette, which turns
-   into a pale band on a dark stage. Rebuild it as a raised dark panel and give
-   the selected level the accent colour instead of near-black. */
-.dark .player-quality {
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 30px rgba(0, 0, 0, 0.26);
-}
-
-.dark .player-quality-group {
-  background-color: rgba(255, 255, 255, 0.05);
-}
-
-.dark .player-quality-option {
-  color: var(--text-secondary);
-}
-
-.dark .player-quality-option.is-empty-slot {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: transparent;
-  color: rgba(255, 255, 255, 0.28);
-  opacity: 0.72;
-}
-
-.dark .player-quality-option:not(:disabled):hover {
-  color: var(--text-primary);
-  background-color: rgba(255, 255, 255, 0.09);
-}
-
-.dark .player-quality-option.is-active {
-  background: linear-gradient(135deg, #8b73e3, #6a56d0);
-  color: #ffffff;
-  box-shadow: 0 8px 18px rgba(106, 86, 208, 0.36);
 }
 
 .dark input[type="range"].aria-range,
@@ -1189,6 +1093,12 @@ html.dark[data-window-material="translucent"] {
   color: #5eead4;
 }
 
+.dark .source-badge-plugin {
+  border-color: rgba(167, 139, 250, 0.32);
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+}
+
 .dark .history-search {
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(20, 21, 30, 0.88);
@@ -1525,5 +1435,3 @@ html.dark[data-window-material="translucent"] {
   background: rgba(18, 18, 26, 0.92);
   color: #f3f2fa;
 }
-
-

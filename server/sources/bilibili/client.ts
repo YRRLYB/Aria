@@ -1,6 +1,7 @@
 import type { ProviderPlaylist, ProviderTrack } from "../../providers/musicProvider";
 import type {
   AriaLevel,
+  PlaybackReport,
   SourceAccount,
   SourceQrLoginCheck,
   SourceQrLoginStart,
@@ -21,6 +22,14 @@ const BILIBILI_HOME = "https://www.bilibili.com/";
 const COOKIE_TTL_MS = 6 * 60 * 60_000;
 const REQUEST_TIMEOUT_MS = 9_000;
 const STREAM_URL_TTL_MS = 90 * 60_000;
+
+export type BilibiliCookieStore = {
+  read(): Promise<string>;
+  write(cookie: string): Promise<void>;
+  clear(): Promise<void>;
+};
+
+let customCookieStore: BilibiliCookieStore | null = null;
 
 type BiliAudio = {
   id: number;
@@ -292,8 +301,11 @@ async function readAuthCookie(force = false): Promise<string> {
   if (!force && authCookieCache && Date.now() - authCookieCache.at < AUTH_COOKIE_CACHE_MS) {
     return authCookieCache.value;
   }
-  const store = await readStore();
-  const value = typeof store.bilibiliCookie === "string" ? store.bilibiliCookie : "";
+  const value = customCookieStore
+    ? await customCookieStore.read()
+    : await readStore().then((store) =>
+        typeof store.bilibiliCookie === "string" ? store.bilibiliCookie : "",
+      );
   authCookieCache = { value, at: Date.now() };
   return value;
 }
@@ -459,7 +471,11 @@ export async function saveBilibiliCookie(cookie: string): Promise<SourceAccount>
       "BILIBILI_COOKIE_INVALID",
     );
   }
-  await updateStore((store) => ({ ...store, bilibiliCookie: trimmed }));
+  if (customCookieStore) {
+    await customCookieStore.write(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, bilibiliCookie: trimmed }));
+  }
   clearBilibiliAuthCaches();
   authCookieCache = { value: trimmed, at: Date.now() };
   const account = accountFromNav(nav);
@@ -468,9 +484,23 @@ export async function saveBilibiliCookie(cookie: string): Promise<SourceAccount>
 }
 
 export async function clearBilibiliCookie(): Promise<SourceAccount> {
-  await updateStore((store) => ({ ...store, bilibiliCookie: null }));
+  if (customCookieStore) {
+    await customCookieStore.clear();
+  } else {
+    await updateStore((store) => ({ ...store, bilibiliCookie: null }));
+  }
   clearBilibiliAuthCaches();
   return disconnectedAccount();
+}
+
+/**
+ * Allows worker-hosted official Bilibili plugin builds to persist cookies via
+ * `ctx.secrets` without importing Core `store.json` on the worker side.
+ */
+export function configureBilibiliCookieStore(store: BilibiliCookieStore | null): void {
+  customCookieStore = store;
+  authCookieCache = null;
+  accountCache = null;
 }
 
 function pruneQrSessions() {
@@ -1046,6 +1076,27 @@ export async function getBilibiliPlaylistTracks(playlistId: string): Promise<{
     return { title: season.title, tracks: season.tracks };
   }
   throw new SourceError("UNAVAILABLE", "无法识别B站歌单编号", { source: "bilibili" });
+}
+
+export async function reportBilibiliPlayback(trackId: string, report: PlaybackReport) {
+  const { cid } = parseBilibiliTrackId(trackId);
+  const session = parseCookiePairs(await readAuthCookie());
+  const csrf = session.get("bili_jct");
+  const mid = session.get("DedeUserID");
+  if (!csrf || !mid || !session.get("SESSDATA")) {
+    throw new SourceError("AUTH_REQUIRED", "请重新登录B站", { source: "bilibili" });
+  }
+  const view = await getBilibiliView(trackId);
+  if (!view.aid || (cid && !view.pages?.some(page => String(page.cid) === cid) && cid !== String(view.cid))) {
+    throw new SourceError("UNAVAILABLE", "未能确认B站分集", { source: "bilibili" });
+  }
+  await biliAuthJson("https://api.bilibili.com/x/v2/history/report", {
+    method: "POST",
+    body: new URLSearchParams({
+      aid: String(view.aid), cid: cid ?? String(view.cid), mid, csrf, type: "3", dt: "2",
+      progress: String(report.positionSec), duration: String(report.durationSec),
+    }),
+  });
 }
 
 export async function setBilibiliLike(trackId: string, liked: boolean): Promise<{ ok: boolean; liked: boolean }> {

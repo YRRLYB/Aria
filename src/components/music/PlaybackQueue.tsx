@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Trash2, X } from "lucide-react";
+import { Trash2, X } from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import { QueueList } from "@/components/music/PlayerSidePanels";
 import type { Track } from "@/data/music";

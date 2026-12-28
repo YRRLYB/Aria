@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, FolderOpen, RotateCcw, Search, Sparkles } from "lucide-react";
+import { Check, FolderOpen, RotateCcw, Search, Sparkles } from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import { api, type ApiScannedTrack } from "@/lib/api";
 import { isUnknownTag, type LocalMetadataApplyOptions, type LocalMetadataPreview } from "@/lib/localMetadata";

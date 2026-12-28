@@ -1,10 +1,15 @@
+import { SettingSwitch } from "@/components/ui/setting-switch";
 import { useEffect, useMemo, useState, useRef, type CSSProperties } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Cloud, Cookie, Copy, Download, FolderPlus, FolderSearch, Keyboard, LogIn, LogOut, Monitor, Moon, QrCode, Radio, RefreshCw, RotateCcw, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, Upload, Volume2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Cloud, Cookie, Copy, Download, FolderPlus, FolderSearch, Keyboard, LogIn, LogOut, Monitor, Moon, QrCode, Radio, RefreshCw, RotateCcw, Settings2, SlidersHorizontal, Sparkles, Sun, Trash2, Upload, Volume2, X } from "@/components/icons/controls";
 import QRCode from "qrcode";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
+import { CanvasDialog } from "@/components/ui/dialog";
+import { LibraryScanStatus } from "./LibraryScanStatus";
+import { MusicSources, RecordSleeve } from "./MusicStart";
+import type { LibraryScanProgress } from "@/lib/libraryScan";
 import { api, type ApiLibraryWatchState, type NeteaseAccountSummary, type NeteaseQrStart, type PrivateCloudInstancePublic, type SourceAccountSummary, type UpdateState } from "@/lib/api";
 import {
   parseAndValidateBackup,
@@ -143,14 +148,16 @@ function UpdateCard() {
   );
 }
 
-type SettingsSection = "all" | "audio" | "sources" | "shortcuts" | "system";
+type SettingsSection = "audio" | "output" | "sources" | "library" | "shortcuts" | "system" | "backup";
 
 const settingsSections: Array<{ id: SettingsSection; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "audio", label: "音频与音质" },
-  { id: "sources", label: "播放源与账号" },
-  { id: "shortcuts", label: "快捷键与曲库" },
+  { id: "audio", label: "音质" },
+  { id: "output", label: "输出" },
+  { id: "sources", label: "音源与账号" },
+  { id: "library", label: "曲库" },
+  { id: "shortcuts", label: "快捷键" },
   { id: "system", label: "系统与外观" },
+  { id: "backup", label: "远程与备份" },
 ];
 
 function SettingRow({
@@ -175,35 +182,6 @@ function SettingRow({
   );
 }
 
-function SettingSwitch({
-  checked,
-  onToggle,
-  ariaLabel,
-  disabled = false,
-}: {
-  checked: boolean;
-  onToggle: () => void;
-  ariaLabel: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={onToggle}
-      className={cn(
-        "relative flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition disabled:cursor-not-allowed disabled:opacity-45",
-        checked ? "bg-neutral-950" : "bg-neutral-200",
-      )}
-    >
-      <span className={cn("size-5 rounded-full bg-white shadow-sm transition", checked && "translate-x-5")} />
-    </button>
-  );
-}
-
 export function SettingsPanel({
   backgroundEnabled,
   onBackgroundEnabledChange,
@@ -211,6 +189,7 @@ export function SettingsPanel({
   libraryMeta,
   libraryAutoScanEnabled,
   libraryWatchState,
+  libraryScanProgress,
   onAddLibraryFolder,
   onRemoveLibraryRoot,
   onToggleLibraryAutoScan,
@@ -250,6 +229,8 @@ export function SettingsPanel({
   onNeteaseAccountChange,
   onSourceAccountChange,
   onOpenPrivateCloud,
+  onOpenPluginMarketplace,
+  installedSources,
   autoCrossSourceEnabled = true,
   onAutoCrossSourceEnabledChange,
   crossSourceBindingCount = 0,
@@ -264,6 +245,7 @@ export function SettingsPanel({
   libraryMeta: { roots: string[]; updatedAt: string | null };
   libraryAutoScanEnabled: boolean;
   libraryWatchState: ApiLibraryWatchState | null;
+  libraryScanProgress?: LibraryScanProgress | null;
   onAddLibraryFolder: () => void;
   onRemoveLibraryRoot: (root: string) => void;
   onToggleLibraryAutoScan: (enabled: boolean) => void;
@@ -305,6 +287,8 @@ export function SettingsPanel({
   /** Fired after a non-NetEase source account changes so the header can refresh. */
   onSourceAccountChange?: () => void;
   onOpenPrivateCloud?: () => void;
+  onOpenPluginMarketplace?: () => void;
+  installedSources?: Set<string>;
   autoCrossSourceEnabled?: boolean;
   onAutoCrossSourceEnabledChange?: (enabled: boolean) => void;
   crossSourceBindingCount?: number;
@@ -317,7 +301,9 @@ export function SettingsPanel({
   ) => { summary: string };
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<SettingsSection>("all");
+  const [section, setSection] = useState<SettingsSection>("audio");
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { panelRef.current?.scrollTo({ top: 0 }); }, [section]);
   const [apiState, setApiState] = useState<"checking" | "online" | "offline">("checking");
   const [refreshingDevices, setRefreshingDevices] = useState(false);
   const desktopReady = typeof window !== "undefined" && Boolean(window.ariaDesktop);
@@ -338,7 +324,13 @@ export function SettingsPanel({
       : audioOutputMode === "shared"
         ? "WASAPI Shared"
         : "System";
-  const showSection = (id: Exclude<SettingsSection, "all">) => section === "all" || section === id;
+  const resolvedInstalledSources =
+    installedSources ?? new Set(["netease", "qq", "bilibili", "youtube"]);
+  const hasNeteaseSource = resolvedInstalledSources.has("netease");
+  const hasQqSource = resolvedInstalledSources.has("qq");
+  const hasBilibiliSource = resolvedInstalledSources.has("bilibili");
+  const hasYoutubeSource = resolvedInstalledSources.has("youtube");
+  const hasAnyOnlineSource = hasNeteaseSource || hasQqSource || hasBilibiliSource || hasYoutubeSource;
   const qualityModeLabel = !hifiEnabled ? "标准 320K" : masterQualityEnabled ? "臻品母带优先" : "Hi-Res 无损优先";
   const qualityStages = [
     { label: "臻品母带 24bit/192kHz", active: hifiEnabled && masterQualityEnabled },
@@ -385,7 +377,7 @@ export function SettingsPanel({
   }, []);
 
   return (
-    <div className="glass settings-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem]">
+    <div className="glass settings-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem]">
       <header className="settings-header flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" aria-label="返回上一页" onClick={onClose} title="返回上一页">
@@ -411,6 +403,7 @@ export function SettingsPanel({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={`settings-${item.id}`}
                 onClick={() => setSection(item.id)}
                 className={cn(
                   "settings-segment-item rounded-lg px-3 py-1.5 text-xs font-medium transition",
@@ -424,10 +417,9 @@ export function SettingsPanel({
         </nav>
       </header>
 
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-[820px] space-y-8">
-          {showSection("audio") && (
-            <section className="settings-section pb-7">
+      <div ref={panelRef} className="settings-scroll scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8">
+        <div className="settings-content mx-auto max-w-[1160px]">
+            <section id="settings-audio" role="tabpanel" className="settings-section" hidden={section !== "audio"}>
               <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
                 <div>
                   <h2 className="text-base font-semibold tracking-tight text-neutral-950">音频与音质</h2>
@@ -457,7 +449,7 @@ export function SettingsPanel({
                 </div>
               </div>
 
-              <div>
+              <div className="settings-audio-grid">
                 <SettingRow title="HiFi 优先" description="优先最高原始音质 Hi-Res，不支持时按上方阶梯自动降级。">
                   <SettingSwitch
                     checked={hifiEnabled}
@@ -521,7 +513,7 @@ export function SettingsPanel({
                   </SettingRow>
                 )}
 
-                {(onBilibiliDefaultVideoQnChange || onBilibiliDefaultAudioLevelChange) && (
+                {hasBilibiliSource && (onBilibiliDefaultVideoQnChange || onBilibiliDefaultAudioLevelChange) && (
                   <div className="settings-row-divider border-b py-3.5">
                     <BilibiliDefaultQualityControls
                       defaultVideoQn={bilibiliDefaultVideoQn}
@@ -532,6 +524,11 @@ export function SettingsPanel({
                   </div>
                 )}
 
+              </div>
+            </section>
+            <section id="settings-output" role="tabpanel" className="settings-section" hidden={section !== "output"}>
+              <h2 className="font-semibold">音频输出</h2>
+              <div>
                 <div className="settings-row-divider border-b py-3.5">
                   <div className="flex items-center justify-between gap-3">
                     <div>
@@ -656,19 +653,34 @@ export function SettingsPanel({
                 </div>
               </div>
             </section>
-          )}
 
-          {showSection("sources") && (
-            <section className="settings-section pb-7">
+            <section id="settings-sources" role="tabpanel" className="settings-section" hidden={section !== "sources"}>
               <div className="pb-2">
                 <h2 className="text-base font-semibold tracking-tight text-neutral-950">播放源与账号</h2>
                 <p className="mt-0.5 text-xs text-neutral-500">管理在线音源登录状态与启用开关；关闭的音源不会参与搜索或请求。</p>
               </div>
-              <div className="settings-divider">
-                <NeteaseSourceCard account={neteaseAccount} onAccountChange={onNeteaseAccountChange} />
-                <QqSourceCard onAccountChange={onSourceAccountChange} />
-                <BilibiliSourceCard onAccountChange={onSourceAccountChange} />
-                <YoutubeSourceCard onAccountChange={onSourceAccountChange} />
+              <div className="settings-accounts-grid">
+                {hasNeteaseSource && (
+                  <NeteaseSourceCard account={neteaseAccount} onAccountChange={onNeteaseAccountChange} />
+                )}
+                {hasQqSource && <QqSourceCard onAccountChange={onSourceAccountChange} />}
+                {hasBilibiliSource && <BilibiliSourceCard onAccountChange={onSourceAccountChange} />}
+                {hasYoutubeSource && <YoutubeSourceCard onAccountChange={onSourceAccountChange} />}
+                {!hasAnyOnlineSource && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
+                      <p className="mt-0.5 text-xs text-neutral-500">
+                        纯核心模式下不内置商业在线音源。前往右上角「插件中心」安装网易云、QQ 音乐、B站、YouTube 或第三方插件后即可管理与使用。
+                      </p>
+                    </div>
+                    {onOpenPluginMarketplace && (
+                      <Button size="sm" onClick={onOpenPluginMarketplace}>
+                        前往插件中心安装音源
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <div className="py-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600">
@@ -690,16 +702,16 @@ export function SettingsPanel({
                 </div>
               </div>
             </section>
-          )}
 
-          {showSection("shortcuts") && (
-            <section className="settings-section pb-7">
+            <section id="settings-shortcuts" role="tabpanel" className="settings-section" hidden={section !== "shortcuts"}>
               <KeyboardShortcutSettings
                 shortcuts={keyboardShortcuts}
                 onChange={onKeyboardShortcutsChange}
               />
 
-              <div className="settings-row-divider mt-7 border-t pt-6">
+            </section>
+            <section id="settings-library" role="tabpanel" className="settings-section" hidden={section !== "library"}>
+              <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-semibold tracking-tight text-neutral-950">本地音乐目录</h2>
@@ -711,13 +723,14 @@ export function SettingsPanel({
                     variant="subtle"
                     size="sm"
                     onClick={onAddLibraryFolder}
-                    disabled={typeof window === "undefined" || !window.ariaDesktop?.chooseMusicFolder}
+                    disabled={libraryScanProgress?.status === "running" || typeof window === "undefined" || !window.ariaDesktop?.chooseMusicFolder}
                   >
                     <FolderPlus />
                     添加文件夹
                   </Button>
                 </div>
 
+                <LibraryScanStatus progress={libraryScanProgress} />
                 {libraryMeta.roots.length > 0 ? (
                   <div className="settings-inline-well settings-divider mt-3 rounded-xl">
                     {libraryMeta.roots.map((root) => (
@@ -762,10 +775,8 @@ export function SettingsPanel({
                 </p>
               </div>
             </section>
-          )}
 
-          {showSection("system") && (
-            <section className="settings-section pb-7">
+            <section id="settings-system" role="tabpanel" className="settings-section" hidden={section !== "system"}>
               <div className="pb-2">
                 <h2 className="text-base font-semibold tracking-tight text-neutral-950">系统与外观</h2>
                 <p className="mt-0.5 text-xs text-neutral-500">
@@ -869,6 +880,12 @@ export function SettingsPanel({
                   </div>
                 </div>
 
+                <UpdateCard />
+              </div>
+            </section>
+            <section id="settings-backup" role="tabpanel" className="settings-section" hidden={section !== "backup"}>
+              <h2 className="font-semibold">远程访问与备份</h2>
+              <div className="settings-divider">
                 <RemoteAccessSettings />
 
                 <BackupRoamingCard
@@ -877,10 +894,8 @@ export function SettingsPanel({
                   onOpenPrivateCloud={onOpenPrivateCloud}
                 />
 
-                <UpdateCard />
               </div>
             </section>
-          )}
         </div>
       </div>
     </div>
@@ -1009,10 +1024,12 @@ export function AccountPanel({
   onClose,
   sourceAccounts = [],
   onManageSources,
+  onOpenMarketplace,
 }: {
   onClose: () => void;
   sourceAccounts?: { id: string; label: string; connected: boolean; nickname: string | null; avatarUrl?: string | null }[];
   onManageSources?: () => void;
+  onOpenMarketplace?: () => void;
 }) {
   return (
     <motion.div
@@ -1030,37 +1047,51 @@ export function AccountPanel({
       </div>
 
       {/* 头像与平台标识分离：头像代表当前账号，右下角小徽标标明所属平台。 */}
-      <div className="settings-divider mt-1">
-        {sourceAccounts.map((source) => {
-          const logo = source.id === "qq" ? "qq" : source.id === "bilibili" ? "bilibili" : source.id === "youtube" ? "youtube" : "netease";
-          return (
-            <div key={source.id} className="flex items-center gap-3 py-2.5">
-              <div className="relative shrink-0">
-                {source.avatarUrl && source.connected ? (
-                  <ArtworkImage src={source.avatarUrl} cacheSize={128} alt="" draggable={false} className="size-10 rounded-full object-cover shadow-xs" />
-                ) : (
-                  <div className="flex size-10 items-center justify-center rounded-full bg-white/80 shadow-xs">
-                    <SourceLogo source={logo} className="size-5" />
-                  </div>
-                )}
-                <span className="settings-qr-box absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full !p-0.5 shadow-xs ring-1 ring-black/5">
-                  <SourceLogo source={logo} className="size-3" />
-                </span>
+      {sourceAccounts.length === 0 ? (
+        <div className="py-3">
+          <p className="text-sm font-medium text-neutral-900">尚未安装在线音源插件</p>
+          <p className="mt-1 text-xs leading-5 text-neutral-500">
+            在插件中心获取网易云、QQ 音乐、B站或 YouTube 插件后即可登录同步账号。
+          </p>
+          {onOpenMarketplace && (
+            <Button className="mt-3 w-full" size="sm" onClick={onOpenMarketplace}>
+              前往插件中心
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="settings-divider mt-1">
+          {sourceAccounts.map((source) => {
+            const logo = source.id === "qq" ? "qq" : source.id === "bilibili" ? "bilibili" : source.id === "youtube" ? "youtube" : "netease";
+            return (
+              <div key={source.id} className="flex items-center gap-3 py-2.5">
+                <div className="relative shrink-0">
+                  {source.avatarUrl && source.connected ? (
+                    <ArtworkImage src={source.avatarUrl} cacheSize={128} alt="" draggable={false} className="size-10 rounded-full object-cover shadow-xs" />
+                  ) : (
+                    <div className="flex size-10 items-center justify-center rounded-full bg-white/80 shadow-xs">
+                      <SourceLogo source={logo} className="size-5" />
+                    </div>
+                  )}
+                  <span className="settings-qr-box absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full !p-0.5 shadow-xs ring-1 ring-black/5">
+                    <SourceLogo source={logo} className="size-3" />
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-neutral-900">
+                    {source.connected ? source.nickname ?? "已登录" : source.label}
+                  </p>
+                  <p className={cn("mt-0.5 text-xs", source.connected ? "text-emerald-600" : "text-neutral-400")}>
+                    {source.connected ? source.label : "未登录"}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-neutral-900">
-                  {source.connected ? source.nickname ?? "已登录" : source.label}
-                </p>
-                <p className={cn("mt-0.5 text-xs", source.connected ? "text-emerald-600" : "text-neutral-400")}>
-                  {source.connected ? source.label : "未登录"}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
-      {onManageSources && (
+      {onManageSources && sourceAccounts.length > 0 && (
         <Button className="mt-3 w-full" size="sm" onClick={onManageSources}>
           <Settings2 />
           前往设置管理账号
@@ -1288,6 +1319,8 @@ function NeteaseSourceCard({
   );
 }
 
+type WelcomePage = "start" | "local" | "accounts" | "preferences";
+
 export function OnboardingDialog({
   neteaseAccount,
   hifiEnabled,
@@ -1301,8 +1334,9 @@ export function OnboardingDialog({
   scanProgress,
   onAccountChange,
   onSourceAccountChange,
-  qqAccount = null,
-  bilibiliAccount = null,
+  installedSources,
+  onOpenMarketplace,
+  onOpenPrivateCloud,
   onComplete,
 }: {
   neteaseAccount: NeteaseAccountSummary | null;
@@ -1312,181 +1346,147 @@ export function OnboardingDialog({
   onBackgroundEnabledChange: (value: boolean) => void;
   gaplessEnabled: boolean;
   onGaplessEnabledChange: (value: boolean) => void;
-  onAddLocalMusic: () => void;
+  onAddLocalMusic: (path?: string) => void;
   localMusicInfo: { path: string; count: number } | null;
-  scanProgress: { phase: string; processed: number; total: number; status: string; error?: string | null } | null;
+  scanProgress: LibraryScanProgress | null;
   onAccountChange: (account: NeteaseAccountSummary) => void;
-  /** Refresh callback fired after an online source account changes. */
-  onSourceAccountChange?: () => void;
-  /** QQ Music account, shown in the summary step. */
-  qqAccount?: SourceAccountSummary | null;
-  /** Bilibili account, shown in the summary step. */
-  bilibiliAccount?: SourceAccountSummary | null;
+  onSourceAccountChange: () => void;
+  installedSources: Set<string>;
+  onOpenMarketplace: () => void;
+  onOpenPrivateCloud: () => void;
   onComplete: () => void;
 }) {
-  const [step, setStep] = useState(0);
+  const [page, setPage] = useState<WelcomePage>("start");
+  const [path, setPath] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const canChooseFolder = typeof window !== "undefined" && Boolean(window.ariaDesktop?.chooseMusicFolder);
+  const scanning = scanProgress?.status === "running";
+  const ready = Boolean(localMusicInfo?.count && !scanning && scanProgress?.status !== "error");
+  const hasAccounts = ["netease", "qq", "bilibili", "youtube"].some((id) => installedSources.has(id));
+  const titles = { start: "欢迎使用 Aria", local: "添加本地音乐", accounts: "连接在线音源", preferences: "播放偏好" };
 
   function finish() {
     try {
       window.localStorage.setItem("aria-onboarding-complete", "1");
     } catch {
-      // The wizard should never block normal playback when storage is unavailable.
+      // Storage may be unavailable. Never block playback.
     }
     onComplete();
   }
 
+  function openMarketplace() {
+    finish();
+    onOpenMarketplace();
+  }
+
+  function goBack() {
+    if (page === "start") finish();
+    else setPage("start");
+  }
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, [page]);
+
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950/25 p-4 backdrop-blur-sm"
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 16, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="max-h-[min(90vh,52rem)] w-full max-w-2xl overflow-y-auto rounded-[1.5rem] border border-white/80 bg-[#f7f8fa]/95 p-5 shadow-[0_30px_100px_rgba(20,24,35,0.24)] sm:p-7"
-      >
-        <div className="flex items-center justify-between gap-3">
+    <CanvasDialog open onClose={goBack} labelledBy="welcome-title" maxWidthClassName="max-w-[42rem]" sheetClassName="welcome-sheet">
+      <header className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          {page !== "start" && (
+            <Button variant="ghost" size="icon" aria-label="返回音乐来源" onClick={goBack}><ArrowLeft /></Button>
+          )}
+          <h1 ref={heading} id="welcome-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">{titles[page]}</h1>
+        </div>
+        <Button variant="ghost" size="sm" onClick={finish}>{page === "start" ? "稍后设置" : "关闭"}</Button>
+      </header>
+
+      {page === "start" && (
+        <div className="welcome-main">
+          <div className="welcome-art"><RecordSleeve /></div>
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-neutral-400">Aria</p>
-            <h1 className="mt-1 text-2xl font-semibold">开始使用 Aria</h1>
-          </div>
-          <div className="flex items-center gap-1.5" aria-label={`第 ${step + 1} 步，共 4 步`}>
-            {[0, 1, 2, 3].map((item) => (
-              <span key={item} className={cn("size-2 rounded-full", item === step ? "bg-neutral-950" : "bg-neutral-300")} />
-            ))}
+            <p className="mb-3 text-sm text-[var(--text-secondary)]">想从哪里开始听？</p>
+            <MusicSources
+              onLocal={() => setPage("local")}
+              hasAccounts={hasAccounts}
+              onOnline={() => hasAccounts ? setPage("accounts") : openMarketplace()}
+              onCloud={() => { finish(); onOpenPrivateCloud(); }}
+            />
           </div>
         </div>
+      )}
 
-        {step === 0 && (
-          <div className="mt-8 grid gap-5 sm:grid-cols-[1.1fr_0.9fr] sm:items-center">
-            <div>
-              <h2 className="text-3xl font-semibold leading-tight">你的音乐，<br />从这里开始。</h2>
-              <p className="mt-4 text-sm leading-6 text-neutral-500">Aria 把本地音乐、网易云、QQ 音乐与 B站三个在线音源，以及高音质播放集中在一个安静的工作台里。</p>
+      {page === "local" && (
+        <div className="welcome-local">
+          <FolderSearch className="mx-auto mb-3 size-8 text-[var(--accent)]" aria-hidden="true" />
+          <p className="font-medium">选择存放音乐的文件夹</p>
+          <p className="mt-1 text-sm leading-6 text-[var(--text-secondary)]">
+            Aria 会读取歌曲信息和封面，原文件保留在原处。
+          </p>
+          {canChooseFolder ? (
+            <Button className="mt-5" disabled={scanning} onClick={() => onAddLocalMusic()}>
+              <FolderPlus />{localMusicInfo ? "重新选择文件夹" : "选择本地音乐文件夹"}
+            </Button>
+          ) : (
+            <form className="mt-5 flex items-center gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              if (path.trim() && !scanning) onAddLocalMusic(path.trim());
+            }}>
+              <Input value={path} onChange={(event) => setPath(event.target.value)} disabled={scanning}
+                aria-label="本地音乐目录路径" placeholder="输入运行 Aria 的电脑上的音乐文件夹路径" />
+              <Button type="submit" disabled={scanning || !path.trim()}>扫描目录</Button>
+            </form>
+          )}
+          {scanProgress && scanProgress.status !== "complete" && (
+            <div className="mt-5"><LibraryScanStatus progress={scanProgress} /></div>
+          )}
+          {localMusicInfo && !scanning && scanProgress?.status !== "error" && (
+            <div className="mt-5" role="status">
+              <p className="truncate text-xs text-[var(--text-secondary)]" title={localMusicInfo.path}>{localMusicInfo.path}</p>
+              <p className="mt-1 text-sm font-medium tabular-nums">
+                {ready ? `找到 ${localMusicInfo.count} 首歌曲` : "这个文件夹里没有可播放的音乐，请换个文件夹。"}
+              </p>
             </div>
-            <div className="rounded-[1.25rem] bg-neutral-950 p-5 text-white shadow-lg">
-              <div className="space-y-3 text-sm text-white/80">
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />本地无损音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />网易云音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />QQ 音乐</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />B站视频与音频</p>
-                <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#9db2ff]" />{window.ariaDesktop?.platform === "darwin" ? "系统媒体控制" : "任务栏快捷控制"}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === 1 && (
-          <div className="mt-8">
-            <h2 className="text-xl font-semibold">添加你的本地音乐</h2>
-            <p className="mt-2 text-sm leading-6 text-neutral-500">选择一个音乐文件夹，Aria 会扫描歌曲、封面、码率和采样率。文件不会被复制或移动，扫描完成后可以在左侧“本地音乐”查看。</p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-[1.1rem] bg-white/70 p-4 shadow-sm"><p className="font-medium">选择文件夹</p><p className="mt-1 text-xs leading-5 text-neutral-500">支持 FLAC、ALAC、WAV、MP3 等常见格式。</p></div>
-              <div className="rounded-[1.1rem] bg-white/70 p-4 shadow-sm"><p className="font-medium">自动识别</p><p className="mt-1 text-xs leading-5 text-neutral-500">读取内嵌封面、艺术家、专辑和真实音频参数。</p></div>
-              <div className="rounded-[1.1rem] bg-white/70 p-4 shadow-sm"><p className="font-medium">随时管理</p><p className="mt-1 text-xs leading-5 text-neutral-500">设置中的本地音乐入口可以重新扫描或清除索引。</p></div>
-            </div>
-            {localMusicInfo && (
-              <div className="mt-5 grid gap-3 rounded-[1.1rem] border border-emerald-200/70 bg-emerald-50/70 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium uppercase tracking-[0.18em] text-emerald-700/70">已选择本地音乐</p>
-                  <p className="mt-1 truncate text-sm font-semibold text-emerald-950" title={localMusicInfo.path}>{localMusicInfo.path}</p>
-                </div>
-                <p className="text-lg font-semibold text-emerald-900">{localMusicInfo.count} 首</p>
-              </div>
-            )}
-            {scanProgress?.status === "running" && (
-              <div className="mt-4 rounded-[1rem] border border-sky-200/70 bg-sky-50/70 p-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium">正在扫描本地音乐</span>
-                  <span className="text-sky-700">{scanProgress.total ? String(scanProgress.processed) + "/" + String(scanProgress.total) : "准备中"}</span>
-                </div>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-sky-100">
-                  <div className="h-full rounded-full bg-sky-500 transition-[width] duration-200" style={{ width: (scanProgress.total ? Math.min(100, scanProgress.processed / scanProgress.total * 100) : 8) + "%" }} />
-                </div>
-              </div>
-            )}
-            <Button className="mt-5" onClick={onAddLocalMusic}><FolderSearch />{localMusicInfo ? "重新选择文件夹" : "选择本地音乐文件夹"}</Button>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="mt-5">
-            <h2 className="text-xl font-semibold">连接你的播放源</h2>
-            <p className="mt-2 text-sm text-neutral-500">
-              Aria 支持多个音源：网易云音乐提供每日推荐、私人漫游与歌单，QQ 音乐提供搜索、播放、歌词、我喜欢、歌单读取和每日推荐，B站提供视频/音频双模式与收藏同步。也可以稍后在设置或右上角完成。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-emerald-200/70 bg-emerald-50/70 px-4 py-3 text-xs leading-6 text-emerald-900/80">
-              QQ 音乐提示：建议用手机 QQ 扫码登录，登录后才能同步「我喜欢」和读取歌单；歌曲旁出现 VIP 表示整首收听需要绿钻，只有高音质受限的歌曲不会标 VIP。QQ 音乐歌单目前在 Aria 内只读，编辑请回到 QQ 音乐。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-sky-200/70 bg-sky-50/70 px-4 py-3 text-xs leading-6 text-sky-900/80">
-              B站提示：扫码登录后可同步「Aria」收藏夹与「我的收藏夹」歌单；播放页红心会在第一次使用时自动创建该收藏夹，之后加入或移出。登录状态下视频清晰度更高。匿名搜索与播放无需登录。
-            </p>
-            <p className="mt-3 rounded-[1rem] border border-rose-200/70 bg-rose-50/60 px-4 py-3 text-xs leading-6 text-rose-900/80">
-              YouTube 提示：无需登录即可搜索与播放；无法直连时，可在设置 → 播放源里为 YouTube 单独配置代理端口，其它音源不受影响。
-            </p>
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <NeteaseSourceCard embedded account={neteaseAccount} onAccountChange={onAccountChange} />
-              <QqSourceCard embedded onAccountChange={onSourceAccountChange} />
-              <div className="lg:col-span-2">
-                <BilibiliSourceCard embedded onAccountChange={onSourceAccountChange} />
-              </div>
-              <div className="lg:col-span-2">
-                <YoutubeSourceCard embedded onAccountChange={onSourceAccountChange} />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="mt-8">
-            <h2 className="text-xl font-semibold">设置你的播放偏好</h2>
-            <p className="mt-2 text-sm text-neutral-500">这些选项之后都可以在设置中修改。</p>
-            <div className="mt-5 space-y-3">
-              {[
-                ["后台托管", "关闭主窗口后继续播放，并保留系统媒体快捷控制。", backgroundEnabled, onBackgroundEnabledChange],
-                ["HiFi 优先", "优先最高原始音质 Hi-Res，不支持时自动降级。", hifiEnabled, onHifiEnabledChange],
-                ["无缝衔接", "提前加载下一首，减少歌曲切换时的空隙。", gaplessEnabled, onGaplessEnabledChange],
-              ].map(([label, description, enabled, onChange]) => (
-                <div key={String(label)} className="flex items-center justify-between gap-4 rounded-[1.1rem] bg-white/70 p-4 shadow-sm">
-                  <div><p className="font-medium">{String(label)}</p><p className="mt-1 text-xs leading-5 text-neutral-500">{String(description)}</p></div>
-                  <button
-                    className={cn("flex h-8 w-14 shrink-0 items-center rounded-full p-1 transition", enabled ? "bg-neutral-950" : "bg-neutral-200")}
-                    onClick={() => (onChange as (value: boolean) => void)(!enabled)}
-                    aria-label={`切换 ${String(label)}`}
-                    aria-pressed={Boolean(enabled)}
-                  >
-                    <span className={cn("size-6 rounded-full bg-white shadow-sm transition", enabled && "translate-x-6")} />
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 space-y-2">
-              {neteaseAccount?.connected && (
-                <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />网易云音乐：{neteaseAccount.nickname ?? "已登录"}</p>
-              )}
-              {qqAccount?.connected && (
-                <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />QQ 音乐：{qqAccount.nickname ?? "已登录"}</p>
-              )}
-              {bilibiliAccount?.connected && (
-                <p className="flex items-center gap-2 text-sm text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" />B站：{bilibiliAccount.nickname ?? "已登录"}</p>
-              )}
-              {!neteaseAccount?.connected && !qqAccount?.connected && !bilibiliAccount?.connected && (
-                <p className="text-sm text-neutral-500">还没有登录在线音源，随时可以在右上角或设置里连接。</p>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="mt-8 flex items-center justify-between gap-3">
-          <button className="text-sm text-neutral-500 transition hover:text-neutral-950" onClick={finish}>稍后设置</button>
-          <Button onClick={() => (step < 3 ? setStep((value) => value + 1) : finish())}>
-            {step < 3 ? "继续" : "完成"}
-            {step < 3 ? <ArrowRight /> : <CheckCircle2 />}
-          </Button>
+          )}
         </div>
-      </motion.div>
-    </motion.div>
+      )}
+
+      {page === "accounts" && (
+        <div className="my-5 space-y-3">
+          {installedSources.has("netease") && <NeteaseSourceCard embedded account={neteaseAccount} onAccountChange={onAccountChange} />}
+          {installedSources.has("qq") && <QqSourceCard embedded onAccountChange={onSourceAccountChange} />}
+          {installedSources.has("bilibili") && <BilibiliSourceCard embedded onAccountChange={onSourceAccountChange} />}
+          {installedSources.has("youtube") && <YoutubeSourceCard embedded onAccountChange={onSourceAccountChange} />}
+          <Button variant="glass" size="sm" onClick={openMarketplace}>去插件中心添加音源 <ArrowRight /></Button>
+        </div>
+      )}
+
+      {page === "preferences" && (
+        <div className="my-5">
+          <SettingRow title="后台托管" description="关闭主窗口后继续播放。">
+            <SettingSwitch checked={backgroundEnabled} ariaLabel="切换后台托管" onToggle={() => onBackgroundEnabledChange(!backgroundEnabled)} />
+          </SettingRow>
+          <SettingRow title="HiFi 优先" description="优先播放音源可用的高音质版本。">
+            <SettingSwitch checked={hifiEnabled} ariaLabel="切换 HiFi 优先" onToggle={() => onHifiEnabledChange(!hifiEnabled)} />
+          </SettingRow>
+          <SettingRow title="无缝衔接" description="提前加载下一首，减少切歌时的空隙。">
+            <SettingSwitch checked={gaplessEnabled} ariaLabel="切换无缝衔接" onToggle={() => onGaplessEnabledChange(!gaplessEnabled)} />
+          </SettingRow>
+        </div>
+      )}
+
+      <footer className="welcome-footer">
+        {page === "preferences" ? (
+          <Button variant="ghost" size="sm" onClick={goBack}>返回音乐来源</Button>
+        ) : (
+          <Button variant="ghost" size="sm" onClick={() => setPage("preferences")}><SlidersHorizontal />播放偏好</Button>
+        )}
+        {page === "start" ? (
+          <span className="text-xs text-[var(--text-secondary)]">随时可以在设置中修改</span>
+        ) : (
+          <Button onClick={finish}>{page === "local" && ready ? "打开本地音乐" : scanning ? "后台扫描" : "完成"}<ArrowRight /></Button>
+        )}
+      </footer>
+    </CanvasDialog>
   );
 }
 
@@ -2159,16 +2159,21 @@ function SourceToggle({ sourceId }: { sourceId: "netease" | "qq" | "bilibili" | 
 
   useEffect(() => {
     let alive = true;
-    void api
-      .listSources()
-      .then((result) => {
-        if (!alive) return;
-        const source = result.sources.find((item) => item.id === sourceId);
-        if (source) setEnabled(source.enabled !== false);
-      })
-      .catch(() => undefined);
+    const loadState = () => {
+      void api
+        .listSources()
+        .then((result) => {
+          if (!alive) return;
+          const source = result.sources.find((item) => item.id === sourceId);
+          if (source) setEnabled(source.enabled !== false);
+        })
+        .catch(() => undefined);
+    };
+    loadState();
+    window.addEventListener("aria-sources-changed", loadState);
     return () => {
       alive = false;
+      window.removeEventListener("aria-sources-changed", loadState);
     };
   }, [sourceId]);
 
@@ -2180,6 +2185,7 @@ function SourceToggle({ sourceId }: { sourceId: "netease" | "qq" | "bilibili" | 
       const result = await api.setSourceEnabled(sourceId, next);
       const source = result.sources.find((item) => item.id === sourceId);
       if (source) setEnabled(source.enabled !== false);
+      window.dispatchEvent(new Event("aria-sources-changed"));
     } catch {
       setEnabled(!next);
     } finally {
@@ -2254,6 +2260,12 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
       const result = await api.saveYoutubeProxy(value);
       const normalized = result.youtubeProxy ?? null;
       applySavedProxyState(normalized);
+      void api
+        .getSourceAccount("youtube")
+        .then((res) => setAccount(res.account))
+        .catch(() => undefined);
+      onAccountChange?.();
+      window.dispatchEvent(new Event("aria-sources-changed"));
       setMessage(normalized ? "代理已保存" : "已恢复直连");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "保存失败，请稍后重试");
@@ -2375,6 +2387,10 @@ function YoutubeSourceCard({ onAccountChange, embedded = false }: { onAccountCha
       const saved = await api.saveSourceCookie("youtube", result.cookie);
       setAccount(saved.account);
       setHasStoredCookie(true);
+      void api
+        .getSettings()
+        .then((settings) => applySavedProxyState(settings.youtubeProxy ?? null))
+        .catch(() => undefined);
       onAccountChange?.();
       window.dispatchEvent(new Event("aria-sources-changed"));
       setMessage(

@@ -3,6 +3,7 @@ import {
   adaptPaletteForTheme,
   contrastRatio,
   createCachedQueueSnapshots,
+  extractDominantColors,
   fallbackReachableQuality,
   formatAudioDetail,
   formatBitrate,
@@ -14,16 +15,21 @@ import {
   normalizeQuality,
   parseDuration,
   readCachedAudioSettings,
+  readCachedCoverPalette,
   readCachedPlayerState,
   readableForegroundForAccent,
   resolveDisplayedQualityLevel,
   restoreTrackLyrics,
+  restoreTrackSnapshot,
   selectPlaybackQuality,
   trimTrackCache,
   writeCachedAudioSettings,
+  writeCachedCoverPalette,
   writeCachedLyrics,
+  writeCachedPlayerState,
 } from "./playerPresentation";
 import { mergeQueueTrackSources } from "./playQueue";
+import { tracks } from "@/data/music";
 
 function mockLocalStorage() {
   const values = new Map<string, string>();
@@ -38,9 +44,84 @@ function mockLocalStorage() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("playerPresentation", () => {
+  function sampleCover(...swatches: Array<[number, number, number, number, number]>) {
+    const data = new Uint8ClampedArray(swatches.flatMap(([n, ...rgba]) => Array(n).fill(rgba).flat()));
+    vi.stubGlobal("document", {
+      createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: () => ({ data }) }) }),
+    });
+    return extractDominantColors({ naturalWidth: 72, naturalHeight: 72 } as HTMLImageElement);
+  }
+
+  it("samples only the visible square in the middle of a wide cover", () => {
+    const drawImage = vi.fn();
+    vi.stubGlobal("document", {
+      createElement: () => ({ getContext: () => ({ drawImage, getImageData: () => ({ data: [] }) }) }),
+    });
+    const cover = { naturalWidth: 1280, naturalHeight: 720 } as HTMLImageElement;
+    extractDominantColors(cover);
+    expect(drawImage).toHaveBeenCalledWith(cover, 280, 0, 720, 720, 0, 0, 72, 72);
+    const bitmap = { width: 320, height: 480 } as ImageBitmap;
+    extractDominantColors(bitmap);
+    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 80, 320, 320, 0, 0, 72, 72);
+  });
+
+  it("keeps the artwork's pigment and the second hue even with black margins and white type", () => {
+    const colors = sampleCover([65, 24, 24, 24, 255], [15, 250, 250, 250, 255],
+      [13, 37, 141, 145, 255], [7, 232, 137, 76, 255], [70, 0, 255, 0, 0]);
+    expect(colors).toEqual({ primary: "#258d91", secondary: "#e8894c" });
+  });
+
+  it("retains the hue of dark and high-key covers without rounding them to a preset", () => {
+    expect(sampleCover([10, 4, 17, 30, 255]).primary).toBe("#04111e");
+    expect(sampleCover([10, 247, 227, 219, 255]).primary).toBe("#f7e3db");
+  });
+
+  it("keeps monochrome covers neutral even on a dark stage", () => {
+    const raw = sampleCover([50, 12, 12, 12, 255], [48, 244, 244, 244, 255], [2, 255, 0, 0, 255]);
+    expect(raw).toEqual({ primary: "#0c0c0c", secondary: "#f4f4f4" });
+    const palette = adaptPaletteForTheme(raw, true);
+    for (const hex of [palette.primary, palette.secondary]) {
+      expect(hex.slice(1, 3)).toEqual(hex.slice(3, 5));
+      expect(hex.slice(3, 5)).toEqual(hex.slice(5));
+      expect(contrastRatio(hex, "#14141d")).toBeGreaterThan(4.5);
+    }
+  });
+
+  it("preserves the fallback artwork for both the restored player and its queue", () => {
+    mockLocalStorage();
+    const track = { ...tracks[0], coverUrl: undefined, coverFallbackUrl: "/covers/fallback.jpg" };
+    writeCachedPlayerState({
+      activeTrackId: track.id,
+      activeTrackSnapshot: track,
+      playQueueSnapshots: createCachedQueueSnapshots([track]),
+    });
+    const restored = readCachedPlayerState();
+    expect(restored.activeTrackSnapshot?.coverFallbackUrl).toBe(track.coverFallbackUrl);
+    expect(restored.playQueueSnapshots?.[0].coverFallbackUrl).toBe(track.coverFallbackUrl);
+  });
+
+  it("restores a plugin track and the private cloud instance in a mixed queue after restart", () => {
+    mockLocalStorage();
+    const radio = { ...tracks[0], id: "plugin:radio:42", source: "plugin:radio" as const, providerId: "42" };
+    const cloud = { ...tracks[1], id: "webdav:nas:3", source: "webdav" as const, privateCloudInstanceId: "nas" };
+    writeCachedPlayerState({
+      activeTrackId: radio.id,
+      activeTrackSnapshot: radio,
+      playQueueSnapshots: createCachedQueueSnapshots([radio, cloud]),
+    });
+    const restored = readCachedPlayerState();
+    expect(restored.activeTrackSnapshot).toMatchObject({ source: "plugin:radio", providerId: "42" });
+    expect(restored.playQueueSnapshots).toMatchObject([
+      { source: "plugin:radio" },
+      { source: "webdav", privateCloudInstanceId: "nas" },
+    ]);
+  });
+
   it("formats and parses durations", () => {
     expect(formatDuration(null)).toBe("--:--");
     expect(formatDuration(0)).toBe("--:--");
+    expect(formatDuration(Infinity)).toBe("--:--");
+    expect(formatDuration(-5)).toBe("--:--");
     expect(formatDuration(65)).toBe("1:05");
     expect(parseDuration("[01:02.50]")).toBe(62.5);
     expect(parseDuration("1:02:03")).toBe(3723);
@@ -102,6 +183,35 @@ describe("playerPresentation", () => {
     expect(trimTrackCache([stale, fresh])[0].streamUrl).toBe(fresh.streamUrl);
     // Never trade a playable cached copy for a metadata-only refresh.
     expect(trimTrackCache([fresh, stale])[0].streamUrl).toBe(fresh.streamUrl);
+  });
+
+  it("restores a NetEase song with metadata only in the active slot and queue before a library refresh", () => {
+    const storage = mockLocalStorage();
+    const song = { id: "netease:7210", title: "Restored", artist: "Singer", source: "netease" };
+    storage.setItem("aria-player-state", JSON.stringify({
+      activeTrackId: song.id, activeTrackSnapshot: song, playQueueIds: [song.id],
+      playQueueSnapshots: [{ ...song, streamUrl: " " }],
+    }));
+    const restored = readCachedPlayerState();
+    const expected = { providerId: "7210", streamUrl: "/api/providers/netease/tracks/7210/stream" };
+    expect(restored.activeTrackSnapshot).toMatchObject(expected);
+    const queue = mergeQueueTrackSources(restored.playQueueIds!, [], restored.playQueueSnapshots!);
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject(expected);
+  });
+
+  it("rebinds obsolete NetEase proxy routes to the current session without touching room relays, custom streams or invalid ids", () => {
+    const song = { id: "netease:72", providerId: "netease:72", source: "netease", title: "Song", artist: "Singer" };
+    for (const streamUrl of ["/api/providers/netease/stream/72", "http://127.0.0.1:3637/api/providers/netease/tracks/72/stream?level=hires&token=old"]) {
+      expect(restoreTrackSnapshot({ ...song, streamUrl })).toMatchObject({
+        providerId: "72", streamUrl: "/api/providers/netease/tracks/72/stream",
+      });
+    }
+    const relay = "/api/aria-room/guest/stream/local-test";
+    expect(restoreTrackSnapshot({ ...song, id: "aria-room:guest", streamUrl: relay })?.streamUrl).toBe(relay);
+    expect(restoreTrackSnapshot({ ...song, streamUrl: "/custom/test.wav" })?.streamUrl).toBe("/custom/test.wav");
+    expect(restoreTrackSnapshot({ ...song, id: "netease:x", providerId: "../broken" })?.streamUrl).toBeUndefined();
+    expect(restoreTrackSnapshot({ ...song, source: "local" })?.streamUrl).toBeUndefined();
   });
 
   it("creates compact queue snapshots without losing playback metadata", () => {
@@ -247,6 +357,18 @@ describe("playerPresentation", () => {
     expect(formatted).not.toContain("320K");
   });
 
+  it("keeps bright, saturated and near-white artwork readable on light and dark controls", () => {
+    for (const color of ["#ffff00", "#f0ff7c", "#fffffb", "#00ff00", "#00ffff", "#ffffcc", "#ff2368", "#2043ff", "#9900ff", "#101010"]) {
+      for (const dark of [true, false]) {
+        const swatch = adaptPaletteForTheme({ primary: color, secondary: color }, dark);
+        for (const hex of Object.values(swatch)) {
+          expect(contrastRatio(hex, dark ? "#14141d" : "#ffffff")).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(hex, readableForegroundForAccent(hex))).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
   it("lifts very dark album cover accents in dark mode for crisp control contrast", () => {
     const pitchBlack = adaptPaletteForTheme({ primary: "#141418", secondary: "#0e1116" }, true);
     expect(contrastRatio(pitchBlack.primary, "#14141d")).toBeGreaterThanOrEqual(4.5);
@@ -368,5 +490,29 @@ describe("playerPresentation", () => {
     expect(resolveDisplayedQualityLevel("hires", [], "lossless", true)).toBe("lossless");
     // Explicit available lower tier stays selected even when currentLevel is higher.
     expect(resolveDisplayedQualityLevel("standard", ["standard", "lossless"], "lossless", false)).toBe("standard");
+  });
+
+  it("persists and restores activePalette and bounded cover palette cache for instant startup", () => {
+    mockLocalStorage();
+    writeCachedPlayerState({
+      activeTrackId: "local:1",
+      activePalette: { primary: "#c85a32", secondary: "#3b2c59" },
+    });
+    const restored = readCachedPlayerState();
+    expect(restored.activePalette).toEqual({ primary: "#c85a32", secondary: "#3b2c59" });
+
+    writeCachedCoverPalette(
+      ["/api/tracks/local:1/cover", "local:1", "data:image/png;base64,ignored"],
+      { primary: "#1f7a8c", secondary: "#bfdbf7" },
+    );
+    expect(readCachedCoverPalette(["/api/tracks/local:1/cover"])).toEqual({
+      primary: "#1f7a8c",
+      secondary: "#bfdbf7",
+    });
+    expect(readCachedCoverPalette(["missing", "local:1"])).toEqual({
+      primary: "#1f7a8c",
+      secondary: "#bfdbf7",
+    });
+    expect(readCachedCoverPalette(["data:image/png;base64,ignored"])).toBeUndefined();
   });
 });

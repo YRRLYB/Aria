@@ -1,0 +1,131 @@
+/* The primary links stay in one row in every theme. */
+.app-header .app-nav-slot { display: flex; align-items: center; gap: 4px; }
+.app-nav-slot .app-navigation { flex: 0 1 auto; min-width: 0; }
+
+.floating-nav-dock { -webkit-app-region: no-drag; }
+/* Align the first column with Home and leave the orb clear of controls
+   that sit at the lower left in mirrored and vertical player themes. */
+.floating-nav-dock + .app-workspace > .app-browse:not(.app-content-home) {
+  padding-inline-start: max(6rem, 7.8125rem - 1.8vw);
+}
+html:is([data-aria-layout-player="mirrored"], [data-aria-layout-player="theater"], [data-aria-layout-side="left"])
+  .floating-nav-dock + .app-workspace > .app-content:not(.app-browse) {
+  padding-inline-start: 7.25rem;
+}
+
+/* Include the soft edge in the hover area without intercepting the whole
+   shortcut column when the orb is collapsed. */
+@media (hover: hover) and (pointer: fine) {
+  .floating-nav-orb::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .floating-nav-dock *, .floating-nav-dock .floating-nav-orb,
+  .floating-nav-dock .floating-nav-node {
+    transition: none !important;
+  }
+  .floating-nav-dock .nav-wave-flow { animation: none; }
+}
+
+.app-header .app-search [role=listbox] {
+  position: absolute;
+  z-index: 60;
+  inset-block-start: calc(100% + 9px);
+  margin: 0;
+  background: var(--canvas-popover-bg);
+  border: 1px solid var(--canvas-border-subtle);
+  box-shadow: 0 14px 40px -12px #11152a32, 0 2px 6px #171b2908;
+  color: var(--text-primary);
+  border-radius: 17px;
+  padding: 7px;
+  overflow-y: auto;
+  max-height: min(430px, 64dvh);
+  scrollbar-width: thin;
+}
+.app-header .app-search [role=listbox] { inset-inline: auto 0; width: max(100%, 310px); }
+.app-header .app-search [role=option]:is(:hover,[aria-selected=true]) { background: var(--canvas-wash); color: var(--text-primary); }
+.app-header .app-search [role=option] { min-height: 39px; }
+.app-header .app-search [role=option] svg { flex: none; }
+.aria-stage .app-header .app-search {
+  height: 40px;
+  padding-inline: 5px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--text-primary) 5%, var(--page));
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: 999px;
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+.aria-stage .app-header .app-search:focus-within {
+  background: var(--surface);
+  border-color: color-mix(in srgb,var(--aria-accent, var(--accent)) 56%, var(--surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--aria-accent, var(--accent)) 10%, transparent);
+}
+.app-header .app-search input { font-size: 13px; caret-color: var(--aria-accent, var(--accent)); color: var(--text-primary); }
+.aria-stage .app-header .app-search > button { border-radius: 50%; color: var(--text-secondary); background-color: transparent; box-shadow: none; }
+.aria-stage .app-header .app-search > button:hover { background-color: var(--canvas-wash); color: var(--text-primary); }
+.aria-stage .app-header .app-search:focus-within .app-search-trigger { color: var(--aria-accent, var(--accent)); }
+.app-header .app-search > [aria-label=设置] { flex: none; }
+.app-browse .settings-shell .settings-section { padding: 0 0 16px; }
+.app-browse .settings-shell .settings-section[hidden] { display: none; }
+.app-browse .settings-header .settings-segment { flex-wrap: wrap; border-radius: 19px; }
+.app-browse .settings-header .settings-segment-item { font-weight: 550; padding: 6px 14px; font-size: 14px; }
+.app-browse .settings-header .settings-segment-item.is-active { background: var(--text-primary); color: var(--page); }
+.settings-audio-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 15px; }
+.settings-audio-grid > .settings-row-divider {
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--canvas-border-subtle);
+  background-color: var(--surface);
+  border-radius: 15px;
+}
+.settings-audio-grid > .settings-row-divider:last-child:not(.flex) { grid-column: 1/-1; }
+.settings-audio-grid .settings-row-divider .text-xs { text-wrap: pretty; }
+@container (max-width: 560px) {
+  .app-nav-group .app-nav-link { gap: 4px; padding-inline: 5px; }
+  .app-nav-group { padding-inline: 2px; gap: 1px; }
+}
+@container (max-width: 475px) {
+  .app-nav-group .app-nav-link :is(svg,[data-aria-icon]) { display: none; }
+  .app-nav-group .app-nav-link { padding-inline: 6px; }
+}
+@container (max-width: 385px) {
+  .app-nav-group .app-nav-link { padding-inline: 3px; font-size: 12px; }
+}
+@media (max-width: 1100px) {
+  .app-header .app-nav-slot { gap: 1px; }
+  .app-header .app-nav-slot .app-nav-link { padding-inline: 3px; }
+  .app-header .app-header-actions { gap: 3px; }
+  .settings-audio-grid { gap: 9px; }
+}
+@media (max-width: 760px) {
+  .settings-audio-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-header .app-search [role=listbox] { animation: aria-menu-appear 140ms var(--ease-out); }
+  @keyframes aria-menu-appear { from { opacity: 0; transform: translateY(-4px); } }
+}
+
+.settings-accounts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  align-items: start;
+}
+.settings-accounts-grid > div { min-width: 0; background-color: var(--surface); padding: 16px 18px; border: 1px solid var(--canvas-border-subtle); border-radius: 16px; }
+.settings-accounts-grid > div:last-child:nth-child(odd) { grid-column: 1/-1; }
+.settings-accounts-grid > div button { max-width: 100%; }
+.settings-accounts-grid .flex:has(> input) { flex-wrap: wrap; }
+@media (max-width: 1000px) {
+  .settings-accounts-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-height: 780px) {
+  .app-browse .settings-scroll { padding-block: 13px; }
+  .settings-audio-grid { gap: 9px; }
+  .settings-audio-grid > .settings-row-divider { padding-block: 11px; }
+}

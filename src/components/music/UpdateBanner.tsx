@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, ExternalLink, RefreshCw, RotateCw, Sparkles, X } from "lucide-react";
+import { Download, ExternalLink, RefreshCw, RotateCw, Sparkles, X } from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import type { UpdateState } from "@/lib/api";
 import { cn } from "@/lib/utils";

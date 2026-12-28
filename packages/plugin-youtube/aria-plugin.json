@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.source.youtube",
+  "name": "YouTube Music",
+  "version": "1.0.2",
+  "description": "Aria 官方 YouTube Music 音源插件（支持独立代理 egress、OAuth/Cookie 登录与视频流）",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "source"
+  ],
+  "entry": "dist/index.mjs",
+  "sourceMeta": {
+    "sourceId": "youtube",
+    "shortLabel": "YT",
+    "accentColor": "#ff0033"
+  },
+  "traits": [
+    "source.core",
+    "source.video",
+    "auth.cookie",
+    "collection.liked",
+    "collection.playlists",
+    "discovery.daily",
+    "discovery.explore"
+  ],
+  "permissions": {
+    "network": [
+      "music.youtube.com",
+      "www.youtube.com",
+      "oauth2.googleapis.com",
+      "www.googleapis.com",
+      "*.googlevideo.com",
+      "*.ytimg.com"
+    ],
+    "secrets": true,
+    "storageQuotaMb": 16,
+    "playbackEvents": false,
+    "webviewLogin": false
+  },
+  "configSchema": [
+    {
+      "key": "proxyUrl",
+      "type": "string",
+      "label": "HTTP 代理地址",
+      "description": "可选，仅用于 YouTube 访问（例如 http://127.0.0.1:7890）"
+    }
+  ]
+}

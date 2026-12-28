@@ -27,7 +27,7 @@ import {
   UserPlus,
   Users,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import type {
   AriaRoomConfigSnapshot,
@@ -42,7 +42,7 @@ import type {
   AriaSourceAccountSummary,
   ResolvedAriaRoomIdentity,
 } from "@/lib/ariaRoomProfile";
-import { ariaPayloadToGuestTrack, normalizeAriaRoomCode } from "@/lib/ariaRoomSync";
+import { ariaPayloadToGuestTrack, isAriaRoomHostOnline, normalizeAriaRoomCode } from "@/lib/ariaRoomSync";
 import type { LocalPlaylist } from "@/lib/localPlaylists";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import { Button } from "@/components/ui/button";
@@ -370,7 +370,9 @@ export function AriaRoomSection({
   }, [config.turnUrls, config.turnUsername, config.turnCredential]);
 
   const isHost = snapshot.role === "host";
-  const canControl = isHost || snapshot.controlMode === "collaborative";
+  const hostOnline = isAriaRoomHostOnline(snapshot);
+  const guestFreePlay = !isHost && snapshot.active && !hostOnline;
+  const canControl = isHost || snapshot.controlMode === "collaborative" || guestFreePlay;
   const activePayload = snapshot.playback.track;
 
   const galleryAvatars = useMemo(() => {
@@ -401,12 +403,15 @@ export function AriaRoomSection({
   }, [accounts, profile.avatarHistory, profile.customAvatarDataUrl]);
 
   const displayTrack = useMemo<Track | null>(() => {
+    if (guestFreePlay && activeTrack) {
+      return activeTrack;
+    }
     if (isHost && activeTrack && (!activePayload || activePayload.id === activeTrack.id)) {
       return activeTrack;
     }
     if (activePayload) return ariaPayloadToGuestTrack(activePayload);
     return activeTrack;
-  }, [activePayload, activeTrack, isHost]);
+  }, [activePayload, activeTrack, guestFreePlay, isHost]);
 
   const queueItems = useMemo(
     () => snapshot.playback.queue.map((item) => ({ payload: item, track: ariaPayloadToGuestTrack(item) })),
@@ -1500,13 +1505,19 @@ export function AriaRoomSection({
               <span
                 className={cn(
                   "lt-live-dot",
-                  snapshot.signalingState === "reconnecting" && "!bg-amber-400",
+                  (snapshot.signalingState === "reconnecting" || guestFreePlay) && "!bg-amber-400",
                   snapshot.signalingState === "error" && "!bg-rose-500",
                 )}
                 aria-hidden="true"
               />
               <span>
-                {isSynced ? "已同步" : snapshot.signalingState === "reconnecting" ? "重连中" : "连接异常"}
+                {guestFreePlay
+                  ? "房主离线 · 自由听歌"
+                  : isSynced
+                    ? "已同步"
+                    : snapshot.signalingState === "reconnecting"
+                      ? "重连中"
+                      : "连接异常"}
               </span>
               {rttMs !== null && (
                 <span className="tabular-nums text-[var(--text-secondary)]">· {rttMs}ms</span>
@@ -1581,6 +1592,18 @@ export function AriaRoomSection({
         >
           <AlertTriangle className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">{combinedError}</span>
+        </div>
+      )}
+
+      {guestFreePlay && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <Headphones className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">
+            房主当前不在房间内，已切换为自由听歌模式，你可以自由切歌、控制进度或播放本地与在线曲库；房主上线后将自动恢复同步。
+          </span>
         </div>
       )}
 
@@ -1797,7 +1820,7 @@ export function AriaRoomSection({
               </span>
             </div>
 
-            {superMixItems.length > 0 && canControl && (
+            {superMixItems.length > 0 && canControl && !guestFreePlay && (
               <div className="no-scrollbar mb-3 flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
                 {superMixItems.map(({ playlist, tracks: mixTracks }) => (
                   <Button
@@ -1831,7 +1854,9 @@ export function AriaRoomSection({
             {filteredQueueItems.length > 0 ? (
               <div className="no-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
                 {filteredQueueItems.map(({ payload, track }, idx) => {
-                  const isCurrent = payload.nonce === snapshot.playback.nonce;
+                  const isCurrent = guestFreePlay
+                    ? activeTrack?.id === track.id
+                    : payload.nonce === snapshot.playback.nonce;
                   return (
                     <button
                       key={`${payload.nonce}-${idx}`}

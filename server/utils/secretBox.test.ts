@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +15,13 @@ afterEach(async () => {
 });
 
 describe("secretBox", () => {
+  it("does not replace an unreadable key or silently save data with a transient key", async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "aria-secretbox-"));
+    const file = path.join(dir, ".secret-key");
+    await writeFile(file, "incomplete");
+    expect(() => encryptSecret("test", file)).toThrow();
+    expect(await readFile(file, "utf8")).toBe("incomplete");
+  });
   it("encrypts and decrypts secrets cleanly with AES-256-GCM", async () => {
     dir = await mkdtemp(path.join(tmpdir(), "aria-secretbox-"));
     const keyFile = path.join(dir, ".secret-key");

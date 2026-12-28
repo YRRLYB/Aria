@@ -153,11 +153,12 @@ function buildMpvArguments(pipePath, exclusive = false, supportedOptions = null,
     "--cache-pause=yes",
     "--cache-pause-initial=no",
     "--cache-pause-wait=0.8",
-    // Keep enough readahead headroom so P2P/HTTP audio jitter never causes choppy dropouts.
-    "--demuxer-readahead-secs=20",
-    "--demuxer-max-bytes=24MiB",
-    "--demuxer-max-back-bytes=8MiB",
-    "--stream-buffer-size=512KiB",
+    // Keep enough readahead headroom so P2P/HTTP audio jitter never causes choppy dropouts,
+    // while keeping mpv's demuxer working set lean (~12MiB holds >90s of lossless FLAC).
+    "--demuxer-readahead-secs=15",
+    "--demuxer-max-bytes=12MiB",
+    "--demuxer-max-back-bytes=4MiB",
+    "--stream-buffer-size=256KiB",
     // Keep the decoder/AO chain warm across playlist entries so appended
     // tracks start without reopening the audio device.
     "--gapless-audio=yes",
@@ -258,6 +259,7 @@ class MpvAudioEngine {
     this.pendingSeek = 0;
     this.pendingPause = true;
     this.pauseToken = 0;
+    this.volumeFaded = false;
     this.seekToken = 0;
     this.volumeToken = 0;
     this.normalizationQueue = Promise.resolve();
@@ -404,13 +406,13 @@ class MpvAudioEngine {
     }
     const requestedExclusive = Boolean(exclusive);
     if (this.process && this.socket && !this.socket.destroyed && this.launchExclusive === requestedExclusive) return;
-    if (this.ensurePromise) {
+    while (this.ensurePromise) {
       await this.ensurePromise;
       if (this.process && this.socket && !this.socket.destroyed && this.launchExclusive === requestedExclusive) return;
     }
 
     this.ensurePromise = (async () => {
-      await this.teardown();
+      await this.teardown({ preserveLoadToken: true });
 
       this.pipePath = buildIpcPipePath(process.platform);
       this.buffer = "";
@@ -448,7 +450,8 @@ class MpvAudioEngine {
         this.emit({ kind: "stopped" });
       });
 
-      await this.connectPipe();
+      await this.connectPipe(child);
+      if (this.process !== child) return;
       await this.observeProperties();
     })();
 
@@ -459,12 +462,20 @@ class MpvAudioEngine {
     }
   }
 
-  async connectPipe() {
+  async connectPipe(expectedChild = this.process) {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
+      if (expectedChild && (this.process !== expectedChild || expectedChild.killed || expectedChild.exitCode !== null)) {
+        throw new Error("Native audio process exited before IPC connected.");
+      }
       try {
         await new Promise((resolve, reject) => {
           const socket = net.createConnection(this.pipePath, () => {
+            if (expectedChild && this.process !== expectedChild) {
+              socket.destroy();
+              reject(new Error("Native audio process was replaced."));
+              return;
+            }
             this.socket = socket;
             socket.setEncoding("utf8");
             socket.on("data", (chunk) => this.handleChunk(chunk));
@@ -537,12 +548,14 @@ class MpvAudioEngine {
         const nextPosition = Math.max(0, message.data);
         this.state.position = nextPosition;
         const now = Date.now();
-        const minIntervalMs = this.windowVisible === false ? 1500 : 150;
-        const minDeltaSec = this.windowVisible === false ? 0.24 : 0.14;
-        if (
-          Math.abs(nextPosition - this.lastEmittedPosition) < minDeltaSec &&
-          now - this.lastProgressEmitAt < minIntervalMs
-        ) {
+        const delta = Math.abs(nextPosition - this.lastEmittedPosition);
+        if (this.windowVisible === false) {
+          // When minimized/hidden in tray, throttle routine progress IPC to
+          // once per 1.5s unless a genuine seek/jump (>= 2s) occurred.
+          if (now - this.lastProgressEmitAt < 1500 && delta < 2.0) {
+            return;
+          }
+        } else if (delta < 0.14 && now - this.lastProgressEmitAt < 150) {
           return;
         }
         this.lastEmittedPosition = nextPosition;
@@ -587,6 +600,7 @@ class MpvAudioEngine {
       }
       const pendingSeek = this.pendingSeek;
       const loadToken = this.loadToken;
+      const pauseTokenAtLoad = this.pauseToken;
       this.pendingSeek = 0;
       this.state.position = pendingSeek;
       this.lastEmittedPosition = pendingSeek;
@@ -597,7 +611,9 @@ class MpvAudioEngine {
           if (pendingSeek > 0) {
             await this.command("seek", pendingSeek, "absolute+exact");
           }
-          if (this.isCurrentLoad(loadToken)) await this.setPaused(this.pendingPause);
+          if (this.isCurrentLoad(loadToken) && this.pauseToken === pauseTokenAtLoad) {
+            await this.setPaused(this.pendingPause);
+          }
         })
         .catch((error) => {
           const message = error instanceof Error ? error.stack || error.message : String(error);
@@ -611,6 +627,11 @@ class MpvAudioEngine {
 
     if (message.event === "end-file") {
       const advanced = this.pendingAutoAdvance;
+      // Ignore stale end-file events from an outgoing track while a new load
+      // is already in flight (this.state.active === false).
+      if (!this.state.active && !advanced) {
+        return;
+      }
       if (message.reason === "eof" && advanced) {
         // mpv moves to the appended entry itself; suppress the renderer's
         // own advance so the track does not skip.
@@ -631,6 +652,10 @@ class MpvAudioEngine {
         // The preloaded entry failed to load; fall back to the renderer's
         // normal advance path instead of stalling.
         this.emit({ kind: "ended" });
+        return;
+      }
+      if (message.reason === "error") {
+        this.emit({ kind: "error", reason: message.file_error || "error" });
         return;
       }
       this.emit({ kind: message.reason === "eof" ? "ended" : "stopped" });
@@ -769,13 +794,13 @@ class MpvAudioEngine {
   }
 
   async load(options) {
+    const token = ++this.loadToken;
     if (this.isCdLoad(options)) {
-      const token = ++this.loadToken;
       return this.performCdLoad(options, token);
     }
 
     await this.ensureProcess(Boolean(options?.exclusive));
-    const token = ++this.loadToken;
+    if (!this.isCurrentLoad(token)) return this.snapshot({ kind: "superseded" });
     return this.performLoad(options, token);
   }
 
@@ -873,11 +898,25 @@ class MpvAudioEngine {
     const url = String(options.url ?? "");
     const trackId = typeof options.trackId === "string" ? options.trackId : null;
     if (!url || !trackId) return this.snapshot({ kind: "preload-skipped" });
-    if (this.pendingAutoAdvance?.trackId === trackId) return this.snapshot();
+    if (this.pendingAutoAdvance?.trackId === trackId && this.pendingAutoAdvance?.url === url) {
+      return this.snapshot();
+    }
 
+    // Clear any previously appended entry so queue/mode edits never leave
+    // stale audio ahead of the newly requested gapless track.
+    await this.command("playlist-clear").catch(() => undefined);
     await this.command("loadfile", url, "append");
     this.pendingAutoAdvance = { trackId, url };
     this.writeLog("native-audio.log", `gapless preload: ${trackId}`);
+    return this.snapshot();
+  }
+
+  async clearNext() {
+    this.pendingAutoAdvance = null;
+    if (!this.process || !this.socket || this.socket.destroyed) {
+      return this.snapshot();
+    }
+    await this.command("playlist-clear").catch(() => undefined);
     return this.snapshot();
   }
 
@@ -1011,10 +1050,16 @@ class MpvAudioEngine {
       equalizerChain = this.state.equalizerChain,
       channelBalance = this.state.channelBalance,
       monoAudio = this.state.monoAudio,
+      speed = 1,
     },
     token,
   ) {
     if (!this.isCurrentLoad(token)) return this.snapshot({ kind: "superseded" });
+
+    const parsedSpeed = Number(speed);
+    const resolvedSpeed = Number.isFinite(parsedSpeed)
+      ? Math.max(0.5, Math.min(2, Math.round(parsedSpeed * 1000) / 1000))
+      : 1;
 
     this.pendingAutoAdvance = null;
     this.pendingSeek = Math.max(0, Number(position) || 0);
@@ -1027,12 +1072,12 @@ class MpvAudioEngine {
     this.state.duration = 0;
     this.state.active = false;
     this.state.paused = this.pendingPause;
-    this.state.speed = 1;
+    this.state.speed = resolvedSpeed;
     this.state.bitrate = null;
     this.emit({ kind: "switching" });
 
     await this.command("set_property", "pause", true).catch(() => undefined);
-    await this.command("set_property", "speed", 1).catch(() => undefined);
+    await this.command("set_property", "speed", resolvedSpeed).catch(() => undefined);
     if (!this.isCurrentLoad(token)) return this.snapshot({ kind: "superseded" });
 
     await this.applyOutputSettings({
@@ -1088,6 +1133,7 @@ class MpvAudioEngine {
       const targetVol = this.state.volume;
       const steps = 4;
       const stepDelay = Math.max(15, Math.round(fadeMs / steps));
+      this.volumeFaded = true;
       for (let i = steps - 1; i >= 0; i -= 1) {
         if (token !== this.pauseToken || this.process !== child) return this.snapshot({ kind: "superseded" });
         await this.command("set_property", "volume", Math.round((targetVol * i) / steps)).catch(() => undefined);
@@ -1096,8 +1142,10 @@ class MpvAudioEngine {
       if (token !== this.pauseToken || this.process !== child) return this.snapshot({ kind: "superseded" });
       await this.command("set_property", "pause", true);
       await this.command("set_property", "volume", targetVol).catch(() => undefined);
+      this.volumeFaded = false;
     } else if (canFade && !desiredPaused && this.state.paused) {
       const targetVol = this.state.volume;
+      this.volumeFaded = true;
       await this.command("set_property", "volume", 0).catch(() => undefined);
       await this.command("set_property", "pause", false);
       const steps = 4;
@@ -1107,7 +1155,13 @@ class MpvAudioEngine {
         await this.command("set_property", "volume", Math.round((targetVol * i) / steps)).catch(() => undefined);
         if (i < steps) await new Promise((resolve) => setTimeout(resolve, stepDelay));
       }
+      this.volumeFaded = false;
     } else {
+      if (this.volumeFaded) {
+        // Restore target volume if an earlier micro-fade was superseded mid-ramp.
+        this.volumeFaded = false;
+        await this.command("set_property", "volume", this.state.volume).catch(() => undefined);
+      }
       await this.command("set_property", "pause", desiredPaused);
     }
     if (token !== this.pauseToken || this.process !== child) return this.snapshot({ kind: "superseded" });
@@ -1181,14 +1235,22 @@ class MpvAudioEngine {
 
     const wasPaused = this.state.paused;
     const position = this.state.position;
+    const loadToken = this.loadToken;
+    const pauseToken = this.pauseToken;
     this.writeLog("native-audio.log", `recover output: reason=${reason} paused=${wasPaused} position=${position}`);
 
     try {
       await this.command("set_property", "pause", true).catch(() => undefined);
       await this.command("ao-reload").catch(() => undefined);
       await this.command("audio-reload", 1).catch(() => undefined);
+      if (!this.isCurrentLoad(loadToken)) {
+        return this.snapshot({ kind: "superseded" });
+      }
       if (position > 0) {
         await this.command("seek", Math.max(0, position), "absolute+exact").catch(() => undefined);
+      }
+      if (!this.isCurrentLoad(loadToken) || this.pauseToken !== pauseToken) {
+        return this.snapshot({ kind: "superseded" });
       }
       await this.command("set_property", "pause", wasPaused);
       this.state.paused = wasPaused;
@@ -1205,6 +1267,10 @@ class MpvAudioEngine {
     this.seekToken += 1;
     const token = ++this.loadToken;
     this.pendingAutoAdvance = null;
+    if (this.ensurePromise) {
+      await this.ensurePromise.catch(() => undefined);
+      if (!this.isCurrentLoad(token)) return this.snapshot({ kind: "superseded" });
+    }
     if (!this.process) return this.snapshot();
     await this.command("stop").catch(() => undefined);
     if (!this.isCurrentLoad(token)) return this.snapshot({ kind: "superseded" });
@@ -1222,8 +1288,9 @@ class MpvAudioEngine {
     return this.snapshot();
   }
 
-  async teardown() {
-    this.loadToken += 1;
+  async teardown({ preserveLoadToken = false } = {}) {
+    if (!preserveLoadToken) this.loadToken += 1;
+    this.volumeFaded = false;
     this.pendingAutoAdvance = null;
     this.rejectPending(new Error("Native audio engine is being restarted."));
     if (this.socket && !this.socket.destroyed) {

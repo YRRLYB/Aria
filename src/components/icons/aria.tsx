@@ -88,15 +88,22 @@ const ICONS: Record<AriaIconName, string> = {
   "nav-orb": navOrbSvg,
 };
 
-/** aria-icons 套件图标:去掉固定宽高,尺寸交给 className,颜色跟随 currentColor。 */
+// React writes innerHTML again when the object identity changes. Keep each
+// SVG stable across status refreshes and leave pointer targeting to the
+// owning button, even if the icon changes while a mouse button is down.
+const iconMarkup = Object.fromEntries(Object.entries(ICONS).map(([name, svg]) =>
+  [name, { __html: svg.replace(/width="\d+" height="\d+" /, "") }],
+));
+
 export function AriaIcon({ name, className }: { name: AriaIconName; className?: string }) {
+  const classes = cn("pointer-events-none inline-flex items-center justify-center [&>svg]:size-full", className);
   // 播放态音柱直接用 React SVG + 全局 CSS @keyframes，避免部分 Windows / Chromium 环境下
   // dangerouslySetInnerHTML 注入 SMIL 或内联 <style> 时时间轴延迟冻结。
   if (name === "playing") {
     return (
       <span
         aria-hidden="true"
-        className={cn("inline-flex items-center justify-center [&>svg]:size-full", className)}
+        className={classes}
       >
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
           <rect className="aria-eq aria-eq-1" x="4.5" y="4.5" width="3" height="15" rx="1.5" />
@@ -106,14 +113,12 @@ export function AriaIcon({ name, className }: { name: AriaIconName; className?: 
       </span>
     );
   }
-  const markup = (ICONS[name] ?? "")
-    .replace(/width="\d+" height="\d+" /, "")
-    .replace(/style="fill:var\(--aria-dot,currentColor\)"/g, 'style="fill:var(--aria-dot,currentColor)"');
   return (
     <span
       aria-hidden="true"
-      className={cn("inline-flex items-center justify-center [&>svg]:size-full", className)}
-      dangerouslySetInnerHTML={{ __html: markup }}
+      data-aria-icon={name}
+      className={classes}
+      dangerouslySetInnerHTML={iconMarkup[name]}
     />
   );
 }

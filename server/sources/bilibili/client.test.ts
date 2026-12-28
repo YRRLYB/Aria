@@ -10,6 +10,7 @@ import {
   parseBilibiliDuration,
   parseBilibiliTrackId,
   resetBilibiliStateForTests,
+  reportBilibiliPlayback,
   resolveBilibiliLink,
   resolveBilibiliStreamMeta,
   resolveBilibiliVideoMeta,
@@ -56,6 +57,21 @@ describe("Bilibili client", () => {
     storeMocks.readStore.mockResolvedValue({ bilibiliCookie: null });
     storeMocks.updateStore.mockResolvedValue({});
     vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it("records the actual Bilibili part and playhead with local session credentials", async () => {
+    storeMocks.readStore.mockResolvedValue({ bilibiliCookie: "SESSDATA=session; bili_jct=csrf; DedeUserID=100" });
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes("/view?")) return jsonResponse({ code: 0, data: { ...viewData, aid: 123,
+        pages: [{ cid: 1, page: 1, duration: 44 }, { cid: 2, page: 2, duration: 180 }] } });
+      return jsonResponse({ code: 0 });
+    });
+    await reportBilibiliPlayback(viewData.bvid + ":2", { durationSec: 180, positionSec: 103, playedSec: 92 });
+    const post = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/x/v2/history/report"))!;
+    expect(post[1]?.method).toBe("POST");
+    expect(Object.fromEntries(new URLSearchParams(String(post[1]?.body)))).toMatchObject({
+      aid: "123", cid: "2", progress: "103", duration: "180", csrf: "csrf",
+    });
   });
 
   it("parses durations and track ids", () => {

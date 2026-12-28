@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  scrobble: vi.fn(),
+  recentSongs: vi.fn(),
+  mvDetail: vi.fn(), mvUrl: vi.fn(),
   create: vi.fn(),
   wiki: vi.fn(), creators: vi.fn(),
   playlists: vi.fn(),
@@ -16,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("NeteaseCloudMusicApi", () => ({
   default: {
+    scrobble: mocks.scrobble, record_recent_song: mocks.recentSongs, mv_detail: mocks.mvDetail, mv_url: mocks.mvUrl,
     playlist_create: mocks.create, user_playlist: mocks.playlists,
     song_wiki_summary: mocks.wiki, song_creators: mocks.creators,
     cloudsearch: mocks.search, search_suggest: mocks.suggest, user_detail: mocks.user,
@@ -54,6 +58,56 @@ beforeEach(() => {
   });
   mocks.clearPersistent.mockImplementation(async (prefix: string) => {
     for (const key of mocks.persistent.keys()) if (key.startsWith(prefix)) mocks.persistent.delete(key);
+  });
+});
+
+describe("NetEase playback history", () => {
+  it("includes the real playlist and checks the recent plays returned by the account", async () => {
+    mocks.scrobble.mockResolvedValue({ body: { code: 200 } });
+    const client = new NeteaseClient();
+    await client.reportPlayback("198", 30, "8848");
+    expect(mocks.scrobble.mock.calls[0][0]).toMatchObject({ id: "198", time: 30, sourceid: "8848" });
+    mocks.recentSongs.mockResolvedValue({ body: { code: 200, data: { list: [
+      { playTime: 1777777777123, data: { id: 198, name: "Example", ar: [{ name: "Artist" }], unrelated: true } },
+      { resourceId: null, playTime: 0, data: null },
+    ] } } });
+    expect(await client.getRecentPlays()).toEqual([{ id: "198", title: "Example", artist: "Artist", playedAt: 1777777777123 }]);
+  });
+  it("reports only the track id and listened seconds to the connected account", async () => {
+    mocks.scrobble.mockResolvedValue({ body: { code: 200 } });
+    await new NeteaseClient().reportPlayback("128", 94);
+    expect(mocks.scrobble).toHaveBeenCalledTimes(1);
+    expect(mocks.scrobble.mock.calls[0][0]).toMatchObject({ id: "128", time: 94, cookie: "test-cookie" });
+  });
+  it("rejects missing accounts, declined reports and non-song identifiers", async () => {
+    const client = new NeteaseClient();
+    mocks.store.mockResolvedValueOnce({});
+    await expect(client.reportPlayback("128", 94)).rejects.toThrow();
+    await expect(client.reportPlayback("qq:128", 94)).rejects.toThrow();
+    expect(mocks.scrobble).not.toHaveBeenCalled();
+    mocks.scrobble.mockResolvedValueOnce({ body: { code: 403 } });
+    await expect(client.reportPlayback("128", 94)).rejects.toThrow();
+  });
+});
+
+describe("NetEase official video", () => {
+  it("handles keyed MV qualities and reports the actual tier when a link falls back", async () => {
+    const client = new NeteaseClient();
+    normalizeSong({ id: 92001, name: "Fixture", mv: 40001 });
+    mocks.mvDetail.mockResolvedValue({ body: { data: { brs: { 480: 125, 720: 268, 1080: 352 } } } });
+    mocks.mvUrl.mockResolvedValueOnce({ body: { data: { url: null } } })
+      .mockResolvedValueOnce({ body: { data: { url: "//cdn.example.org/demo.mp4", r: 720 } } });
+    const meta = await client.getMvMeta("92001");
+    expect(meta).toMatchObject({ url: "https://cdn.example.org/demo.mp4", qualityId: 720, mode: "muxed" });
+    expect(meta.availableQualities?.map(q => q.id)).toEqual([1080, 720, 480]);
+  });
+
+  it("still plays a valid stream if optional MV detail is temporarily unavailable", async () => {
+    const client = new NeteaseClient();
+    normalizeSong({ id: 92002, name: "Fixture", mv: 40002 });
+    mocks.mvDetail.mockRejectedValue(new Error("No quality list"));
+    mocks.mvUrl.mockResolvedValue({ body: { data: { url: "https://cdn.example.org/video.mp4", r: 480 } } });
+    await expect(client.getMvMeta("92002")).resolves.toMatchObject({ quality: "480P", mimeType: "video/mp4" });
   });
 });
 

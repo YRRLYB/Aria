@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 
 export type VirtualRow = {
   index: number;
@@ -45,28 +45,32 @@ export function useVirtualRows({
   rowHeight: number;
   overscan?: number;
 }) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const frameRef = useRef<number | null>(null);
-  const [metrics, setMetrics] = useState({ scrollTop: 0, viewportHeight: 0 });
+  // A filter, tab or loading state can unmount the scrolling element while
+  // the list component remains mounted. Follow the element itself.
+  const [container, containerRef] = useState<HTMLDivElement | null>(null);
+  const [range, setRange] = useState(() =>
+    calculateVirtualRange({ count, rowHeight, overscan, scrollTop: 0, viewportHeight: 0 }),
+  );
 
-  useEffect(() => {
-    const container = containerRef.current;
+  useLayoutEffect(() => {
     if (!container) return;
-
+    let frame: number | null = null;
     const update = () => {
-      frameRef.current = null;
-      const scrollTop = container.scrollTop;
-      const viewportHeight = container.clientHeight;
-      setMetrics((current) => current.scrollTop === scrollTop && current.viewportHeight === viewportHeight
-        ? current
-        : { scrollTop, viewportHeight });
+      frame = null;
+      const next = calculateVirtualRange({
+        count, rowHeight, overscan,
+        scrollTop: container.scrollTop,
+        viewportHeight: container.clientHeight,
+      });
+      setRange((current) =>
+        current.startIndex === next.startIndex && current.endIndex === next.endIndex
+          ? current
+          : next,
+      );
     };
-
     const requestUpdate = () => {
-      if (frameRef.current !== null) return;
-      frameRef.current = window.requestAnimationFrame(update);
+      if (frame === null) frame = window.requestAnimationFrame(update);
     };
-
     update();
     container.addEventListener("scroll", requestUpdate, { passive: true });
     window.addEventListener("resize", requestUpdate);
@@ -76,21 +80,13 @@ export function useVirtualRows({
       observer?.disconnect();
       container.removeEventListener("scroll", requestUpdate);
       window.removeEventListener("resize", requestUpdate);
-      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+      if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [count, rowHeight]);
-
-  const range = calculateVirtualRange({
-    count,
-    rowHeight,
-    overscan,
-    scrollTop: metrics.scrollTop,
-    viewportHeight: metrics.viewportHeight,
-  });
+  }, [container, count, rowHeight, overscan]);
 
   const rows = useMemo<VirtualRow[]>(
     () =>
-      Array.from({ length: range.endIndex - range.startIndex }, (_, offset) => {
+      Array.from({ length: Math.max(0, range.endIndex - range.startIndex) }, (_, offset) => {
         const index = range.startIndex + offset;
         return { index, offsetTop: index * rowHeight };
       }),
@@ -98,8 +94,9 @@ export function useVirtualRows({
   );
 
   return {
+    container,
     containerRef,
     rows,
-    totalHeight: range.totalHeight,
+    totalHeight: count > 0 && rowHeight > 0 ? count * rowHeight : 0,
   };
 }

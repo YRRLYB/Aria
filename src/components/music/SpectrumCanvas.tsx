@@ -19,6 +19,7 @@ export function SpectrumCanvas({
   fallback,
   outputMode,
   outputVolume,
+  className,
 }: {
   analyserRef: { current: AnalyserNode | null };
   playing: boolean;
@@ -27,9 +28,11 @@ export function SpectrumCanvas({
   fallback: number[];
   outputMode: AudioOutputMode;
   outputVolume: number;
+  className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPaintAtRef = useRef(0);
+  const scheduleRef = useRef<(() => void) | null>(null);
   // The stored waveform is a short 12-point sketch. Repeating it every 12 bars
   // made whole sections of the visualizer rise and fall in lockstep; expand it
   // to one deterministic value per band so the idle/fallback spectrum looks
@@ -45,7 +48,13 @@ export function SpectrumCanvas({
   }, [fallback]);
   // Latest inputs are kept in a ref so the animation loop keeps running across
   // palette/track changes instead of being torn down and restarted every time.
-  const inputsRef = useRef<SpectrumInputs>({ analyserRef, fallback: expandedFallback, outputMode, outputVolume, palette });
+  const inputsRef = useRef<SpectrumInputs>({
+    analyserRef,
+    fallback: expandedFallback,
+    outputMode,
+    outputVolume,
+    palette,
+  });
   inputsRef.current = { analyserRef, fallback: expandedFallback, outputMode, outputVolume, palette };
 
   useEffect(() => {
@@ -79,10 +88,7 @@ export function SpectrumCanvas({
       }
       lastPaintAtRef.current = now;
       if (!prepared) prepared = syncCanvas(canvas);
-      if (!prepared) {
-        schedule();
-        return;
-      }
+      if (!prepared) return; // ResizeObserver wakes the canvas when it has a size again.
 
       const engine = getSpectrumEngine(inputs.analyserRef.current);
       const snapshot = engine.read({
@@ -100,6 +106,7 @@ export function SpectrumCanvas({
       }
     };
 
+    scheduleRef.current = schedule;
     prepared = syncCanvas(canvas);
     const resizeObserver = new ResizeObserver(() => {
       prepared = syncCanvas(canvas);
@@ -143,6 +150,7 @@ export function SpectrumCanvas({
 
     draw();
     return () => {
+      scheduleRef.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       resizeObserver.disconnect();
       intersectionObserver?.disconnect();
@@ -151,10 +159,15 @@ export function SpectrumCanvas({
     };
   }, [active, playing]);
 
+  // While paused there is no animation loop to pick up a late cover color.
+  useEffect(() => {
+    if (!playing) scheduleRef.current?.();
+  }, [playing, palette.primary, palette.secondary]);
+
   return (
     <canvas
       ref={canvasRef}
-      className={`block h-32 w-full sm:h-36 2xl:h-48 ${active ? "opacity-100" : "opacity-0"}`}
+      className={`block w-full ${className ?? "h-32 sm:h-36 2xl:h-48"} ${active ? "opacity-100" : "opacity-0"}`}
       aria-hidden="true"
     />
   );
@@ -237,10 +250,11 @@ function renderSpectrum(
   const cache = renderCacheRef.current;
 
   const bandCount = levels.length;
-  const gap = Math.max(2.2 * dpr, Math.min(5.5 * dpr, width / 180));
-  const barWidth = Math.max(2.8 * dpr, (width - gap * (bandCount - 1)) / bandCount);
-  const baseline = height * 0.82;
-  const maxBarHeight = height * 0.7;
+  const step = width / Math.max(1, bandCount);
+  const gap = Math.min(5.5 * dpr, Math.max(1 * dpr, step * 0.34));
+  const barWidth = Math.max(1.2 * dpr, (width - gap * (bandCount - 1)) / Math.max(1, bandCount));
+  const baseline = height * 0.84;
+  const maxBarHeight = height * 0.72;
   const radius = Math.min(barWidth / 2, 6 * dpr);
 
   context.strokeStyle = cache.baselineGradient;

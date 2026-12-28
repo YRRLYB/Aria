@@ -1,4 +1,5 @@
-import neteaseApi from "NeteaseCloudMusicApi";
+import { loadNeteaseApi } from "./neteaseApi";
+import { firstMvUrl } from "../sources/mvUrl";
 import type {
   NeteaseSearchMode,
   NeteaseSearchResults,
@@ -200,6 +201,32 @@ type NeteaseStreamMeta = {
 };
 
 export class NeteaseClient {
+  async reportPlayback(songId: string, playedSec: number, playlistId?: string) {
+    assertNeteaseId(songId);
+    if (playlistId) assertNeteaseId(playlistId);
+    const { cookie } = await this.requireSession();
+    // The SDK's play log includes sourceId. Zero denotes no provider playlist
+    // (search, the local queue, or a cross-source playback).
+    const body = await callNetease("scrobble", {
+      id: songId, sourceid: playlistId ?? 0, time: playedSec, cookie, timestamp: Date.now(),
+    });
+    if (Number(body.code) !== 200) {
+      throw new SourceError("UPSTREAM_FAILED", "网易云未确认播放记录", { source: "netease" });
+    }
+  }
+
+  async getRecentPlays() {
+    const { cookie } = await this.requireSession();
+    const response = await callNetease("record_recent_song", { cookie, limit: 30, timestamp: Date.now() });
+    const items = (response.data as { list?: { playTime?: number; data?: NeteaseSong }[] } | null)?.list;
+    if (!Array.isArray(items)) throw new SourceError("UPSTREAM_FAILED", "网易云没有返回最近播放列表", { source: "netease" });
+    return items.slice(0, 30).flatMap(({ data, playTime }) => {
+      if (!data?.id || !data.name || !playTime || !Number.isFinite(playTime)) return [];
+      const { id, title, artist } = normalizeSong(data);
+      return [{ id, title, artist, playedAt: playTime }];
+    });
+  }
+
   async getAccount() {
     return getNeteaseAccountSummary();
   }
@@ -244,6 +271,7 @@ export class NeteaseClient {
   async getLikedTracks() {
     const { cookie, userId } = await this.requireSession();
     const tracks = await rememberPersistent(`netease:liked:v2:${userId}`, shortTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const liked = await neteaseApi.likelist({ uid: userId, cookie });
       const ids = ((liked.body?.ids as Array<number | string> | undefined) ?? []).slice(0, maxLikedTracks);
       if (!ids.length) return [];
@@ -272,6 +300,7 @@ export class NeteaseClient {
     const cookie = await this.getOptionalCookie();
     const orderById = new Map(cleanIds.map((id, index) => [id, index]));
     const groups = chunk(cleanIds, 100);
+    const neteaseApi = await loadNeteaseApi();
     const detailChunks: Array<{ body?: Record<string, unknown> }> = [];
     for (let i = 0; i < groups.length; i += 4) {
       const wave = await Promise.all(
@@ -314,6 +343,7 @@ export class NeteaseClient {
       throw new HttpError(400, "歌单名称需要 1–40 个字符", "NETEASE_PLAYLIST_NAME_INVALID");
     }
     const { cookie, userId } = await this.requireSession();
+    const neteaseApi = await loadNeteaseApi();
     const response = await neteaseApi.playlist_create({
       name: trimmedName,
       privacy: isPrivate ? 10 : 0,
@@ -355,6 +385,7 @@ export class NeteaseClient {
     const { cookie, userId } = await this.requireSession();
     const cacheKey = `netease:daily:v2:${userId}`;
     const loadDaily = async (): Promise<ProviderDailyBundle> => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await neteaseApi.recommend_songs({ cookie });
       const data = response.body?.data as { dailySongs?: NeteaseSong[] } | undefined;
       return {
@@ -425,6 +456,7 @@ export class NeteaseClient {
         tracks.push(normalizeSong(song));
       };
 
+      const neteaseApi = await loadNeteaseApi();
       const maxAttempts = Math.max(8, Math.ceil(safeLimit / 3) + 6);
       for (let attempt = 0; attempt < maxAttempts && tracks.length < safeLimit; attempt += 1) {
         const response = await neteaseApi.personal_fm({ cookie, timestamp: Date.now() + attempt } as never);
@@ -496,6 +528,7 @@ export class NeteaseClient {
     if (!safeKeywords) return [];
     const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
     const tracks = await rememberPersistent(`netease:search:tracks:v2:${safeKeywords}:${safeLimit}`, 5 * 60_000, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await retryOnNetworkError(async () => neteaseApi.cloudsearch(await withNeteaseIdentity({
         keywords: safeKeywords,
         type: 1,
@@ -514,6 +547,7 @@ export class NeteaseClient {
     if (!safeKeywords) return [];
     const safeLimit = Math.max(1, Math.min(40, Math.floor(limit)));
     return rememberPersistent(`netease:search:artists:${safeKeywords}:${safeLimit}`, dayTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await retryOnNetworkError(async () => neteaseApi.cloudsearch(await withNeteaseIdentity({
         keywords: safeKeywords,
         type: 100,
@@ -532,6 +566,7 @@ export class NeteaseClient {
     if (!safeKeywords) return [];
     const safeLimit = Math.max(1, Math.min(40, Math.floor(limit)));
     return rememberPersistent(`netease:search:playlists:${safeKeywords}:${safeLimit}`, shortTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await retryOnNetworkError(async () => neteaseApi.cloudsearch(await withNeteaseIdentity({
         keywords: safeKeywords,
         type: 1000,
@@ -546,6 +581,7 @@ export class NeteaseClient {
   async getArtistTopTracks(artistId: string | number) {
     const cookie = await this.getOptionalCookie();
     const tracks = await rememberPersistent(`netease:artist-top:v2:${artistId}`, dayTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await neteaseApi.artist_top_song({ id: artistId, cookie });
       const songs = (response.body?.songs as NeteaseSong[] | undefined) ?? [];
       return songs.slice(0, 60).map((song) => normalizeSong(song));
@@ -912,6 +948,7 @@ export class NeteaseClient {
 
   async setLike(songId: string | number, liked: boolean) {
     const { cookie, userId } = await this.requireSession();
+    const neteaseApi = await loadNeteaseApi();
     const likeFn = (neteaseApi as unknown as { like?: (query: Record<string, unknown>) => Promise<unknown> }).like;
     if (!likeFn) throw new HttpError(500, "Netease like API is unavailable", "NETEASE_LIKE_UNAVAILABLE");
     await likeFn({ id: songId, like: liked, cookie, timestamp: Date.now() });
@@ -1019,6 +1056,7 @@ export class NeteaseClient {
 
   private async getLikedTimeMap(userId: string | number, cookie: string) {
     return rememberPersistent(`netease:liked-times:${userId}`, shortTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const playlists = await neteaseApi.user_playlist({ uid: userId, cookie, limit: 1 });
       const likedPlaylist = ((playlists.body?.playlist as NeteasePlaylist[] | undefined) ?? [])[0];
       if (!likedPlaylist?.id) return {} as Record<string, number>;
@@ -1106,6 +1144,7 @@ export class NeteaseClient {
         if (!(error instanceof HttpError && error.status === 404) || !cookie) throw error;
         return cloudSongToSong(await this.getCloudSongCached(String(songId), cookie, userId));
       });
+      const neteaseApi = await loadNeteaseApi();
       // eapi 通道在部分网络会被网易云判为“环境异常”（-460），而同一账号
       // 的 api 通道可以正常拿到标准/较高/极高/无损/Hi-Res 地址。播放地址
       // 必须走 api；登录、搜索等仍保持各自默认通道。
@@ -1167,6 +1206,7 @@ export class NeteaseClient {
 
   private async getSongDetailCached(songId: string | number, cookie: string) {
     return rememberPersistent(`netease:song-detail:${songId}`, dayTtl, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const detail = await neteaseApi.song_detail({ ids: String(songId), cookie: cookie || undefined });
       const song = (detail.body?.songs as NeteaseSong[] | undefined)?.[0];
       if (!song) throw new HttpError(404, "Track detail is unavailable", "NETEASE_TRACK_DETAIL_UNAVAILABLE");
@@ -1190,7 +1230,7 @@ export class NeteaseClient {
       mvMissingCache.delete(songId);
 
       const song = await this.getSongDetailCached(songId, cookie);
-      mvId = nonnegativeNumber(song.mv ?? song.mvid) ?? 0;
+      mvId = nonnegativeNumber(song.mv) || nonnegativeNumber(song.mvid) || 0;
 
       if (!mvId && song.name) {
         const artistNames = (song.ar ?? song.artists ?? []).map((a) => a.name).filter(Boolean);
@@ -1227,19 +1267,19 @@ export class NeteaseClient {
     }
 
     const detailBody = await rememberPersistent(`netease:mv-detail:${mvId}`, 2 * 60 * 60_000, async () => {
+      const neteaseApi = await loadNeteaseApi();
       const response = await neteaseApi.mv_detail(await withNeteaseIdentity({ mvid: mvId, cookie: cookie || undefined }));
-      return response.body as { data?: { brs?: Array<{ br?: number; size?: number }> } } | undefined;
-    });
-    const rawBrs = (detailBody?.data?.brs ?? [])
-      .map((entry) => Number(entry?.br ?? 0))
-      .filter((br) => Number.isFinite(br) && br > 0);
-    const uniqueBrs = [...new Set(rawBrs)].sort((a, b) => b - a);
+      return response.body as { data?: { brs?: Array<{ br?: number }> | Record<string, unknown> } } | undefined;
+    }).catch(() => undefined);
+    // The quality list is advisory. Only mv_url decides whether this user
+    // can actually play the video.
+    const brs = detailBody?.data?.brs;
+    const rawBrs = Array.isArray(brs) ? brs.map(entry => Number(entry?.br)) :
+      brs && typeof brs === "object" ? Object.keys(brs).map(Number) : [];
+    const uniqueBrs = [...new Set(rawBrs.filter(br => Number.isInteger(br) && br > 0 && br <= 4320))].sort((a, b) => b - a);
     const availableQualities: SourceVideoQuality[] = uniqueBrs.map((br) => ({ id: br, label: `${br}P` }));
 
-    const requestedBr =
-      options.qn && uniqueBrs.includes(options.qn)
-        ? options.qn
-        : (options.qn || uniqueBrs[0] || 1080);
+    const requestedBr = options.qn || uniqueBrs[0] || 1080;
 
     const cacheKey = `${mvId}:${requestedBr}`;
     if (!options.refresh) {
@@ -1250,6 +1290,7 @@ export class NeteaseClient {
       mvUrlCache.delete(cacheKey);
     }
 
+    const neteaseApi = await loadNeteaseApi();
     const mvUrlFn = (neteaseApi as unknown as {
       mv_url?: (query: Record<string, unknown>) => Promise<{ body?: { data?: { url?: string | null; r?: number } } }>;
     }).mv_url;
@@ -1262,7 +1303,7 @@ export class NeteaseClient {
       try {
         const res = await mvUrlFn(await withNeteaseIdentity({ id: mvId, r: br, cookie: cookie || undefined }));
         const data = res.body?.data;
-        const rawUrl = typeof data?.url === "string" ? data.url.trim() : "";
+        const rawUrl = firstMvUrl(data?.url);
         if (!rawUrl) continue;
         const actualBr = Number(data?.r ?? br) || br;
         const meta: SourceVideoMeta = {
@@ -1271,7 +1312,8 @@ export class NeteaseClient {
           mode: "muxed",
           quality: `${actualBr}P`,
           qualityId: actualBr,
-          availableQualities: availableQualities.length ? availableQualities : [{ id: actualBr, label: `${actualBr}P` }],
+          availableQualities: uniqueBrs.includes(actualBr) ? availableQualities
+            : [...availableQualities, { id: actualBr, label: `${actualBr}P` }].sort((a, b) => b.id - a.id),
           expiresAt: Date.now() + MV_URL_TTL_MS,
         };
         if (mvUrlCache.size >= 400) {
@@ -1293,7 +1335,7 @@ export function normalizeSong(song: NeteaseSong, extra: Partial<ProviderTrack> =
   const availableLevels = availableLevelsFromSong(song);
   const currentLevel = extra.currentLevel ?? availableLevels.filter((level) => level !== "jymaster").at(-1) ?? null;
   const qualityInfo = qualityInfoForLevel(song, currentLevel) ?? song.hr ?? song.sq ?? song.h ?? song.m ?? song.l ?? null;
-  const mvId = nonnegativeNumber(song.mv ?? song.mvid);
+  const mvId = nonnegativeNumber(song.mv) || nonnegativeNumber(song.mvid);
   const hasMv = mvId != null && mvId > 0;
   if (hasMv && song.id != null) {
     rememberNeteaseMvId(String(song.id), mvId);
@@ -1572,6 +1614,7 @@ function isNeteaseRateLimited(error: unknown): boolean {
 }
 
 async function callNetease(name: string, query: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const neteaseApi = await loadNeteaseApi();
   const fn = (neteaseApi as unknown as Record<string, (query: Record<string, unknown>) => Promise<{ body?: Record<string, unknown> }>>)[name];
   if (!fn) throw new HttpError(501, "当前网易云接口不支持该功能", "NETEASE_API_UNAVAILABLE");
   for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -68,7 +68,8 @@ export function WordLyricText({
         lastFrame = now;
         // Smooth only the active lyric between playback clock samples. The cap
         // prevents a buffered/stalled audio source from running ahead visually.
-        const sampleTime = anchorTime + Math.min(0.4, (now - anchorNow) / 1000);
+        const elapsed = Math.max(0, (now - anchorNow) / 1000);
+        const sampleTime = anchorTime + Math.min(0.4, elapsed);
         applyWordProgress(sampleTime);
       }
       schedule();

@@ -18,6 +18,7 @@ const config = {
     "!dist/player-demo/**/*",
     "!dist/win-unpacked/**/*",
     "dist-server/**/*",
+    "dist-plugins/**/*",
     "electron/**/*",
     "!electron/native/**/build/**/*",
     "vendor/**/*",
@@ -29,6 +30,7 @@ const config = {
   ],
   asarUnpack: [
     "dist-server/**/*",
+    "dist-plugins/**/*",
     "vendor/mpv/**/*",
     "electron/native/**/*.node",
     "build/**/*",

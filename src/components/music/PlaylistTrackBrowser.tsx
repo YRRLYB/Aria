@@ -10,11 +10,11 @@ import {
   LoaderCircle,
   Search,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import { api, type ProviderPlaylist } from "@/lib/api";
 import {
-  resolveLocalPlaylistTracks,
+  indexPlaylistTracks, resolveLocalPlaylistTracks,
   type LocalPlaylist,
   type PlaylistInsertPosition,
 } from "@/lib/localPlaylists";
@@ -88,11 +88,12 @@ export function PlaylistTrackBrowser({
   initialOpenPlaylistNonce?: number;
   disabled?: boolean;
 }) {
+  const trackIndex = useMemo(() => indexPlaylistTracks(catalog.allTracks), [catalog.allTracks]);
   const sourcePlaylists = useMemo<UnifiedSourcePlaylist[]>(() => {
     const items: UnifiedSourcePlaylist[] = [];
     for (const pl of catalog.localPlaylists ?? []) {
       if (pl.id === excludePlaylistId) continue;
-      const resolved = resolveLocalPlaylistTracks(pl, catalog.allTracks);
+      const resolved = resolveLocalPlaylistTracks(pl, trackIndex);
       const neteaseTracks = resolved.filter((track) => track.source === "netease");
       if (mode === "netease" && !neteaseTracks.length) continue;
       const shown = mode === "netease" ? neteaseTracks : resolved;
@@ -159,7 +160,7 @@ export function PlaylistTrackBrowser({
     }
     return items;
   }, [
-    catalog.allTracks,
+    trackIndex,
     catalog.bilibiliPlaylists,
     catalog.localPlaylists,
     catalog.neteasePlaylists,
@@ -223,7 +224,7 @@ export function PlaylistTrackBrowser({
     () => (libraryQuery.trim() ? searchLocalTrackIndex(libraryPool, libraryIndex, libraryQuery, libraryPool.length) : libraryPool),
     [libraryPool, libraryIndex, libraryQuery],
   );
-  const libraryVirtual = useVirtualRows({ count: visibleLibraryTracks.length, rowHeight: 68, overscan: 8 });
+  const libraryVirtual = useVirtualRows({ count: visibleLibraryTracks.length, rowHeight: 76, overscan: 8 });
 
   const filteredOpenedTracks = useMemo(() => {
     const keyword = playlistFilter.trim().toLowerCase();
@@ -232,12 +233,12 @@ export function PlaylistTrackBrowser({
       `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(keyword),
     );
   }, [openedPlaylistTracks, playlistFilter]);
-  const playlistVirtual = useVirtualRows({ count: filteredOpenedTracks.length, rowHeight: 68, overscan: 8 });
+  const playlistVirtual = useVirtualRows({ count: filteredOpenedTracks.length, rowHeight: 76, overscan: 8 });
 
   useEffect(() => {
     if (!openedPlaylist) return;
     if (openedPlaylist.source === "local" && openedPlaylist.localPlaylist) {
-      const resolved = resolveLocalPlaylistTracks(openedPlaylist.localPlaylist, catalog.allTracks);
+      const resolved = resolveLocalPlaylistTracks(openedPlaylist.localPlaylist, trackIndex);
       setOpenedPlaylistTracks(mode === "netease" ? resolved.filter((t) => t.source === "netease") : resolved);
       setOpenedPlaylistLoading(false);
       setOpenedPlaylistError(null);
@@ -279,7 +280,7 @@ export function PlaylistTrackBrowser({
     return () => {
       cancelled = true;
     };
-  }, [openedPlaylist, catalog.allTracks, mode]);
+  }, [openedPlaylist, trackIndex, mode]);
 
   useEffect(() => {
     const trimmed = searchKeyword.trim();
@@ -389,12 +390,12 @@ export function PlaylistTrackBrowser({
         aria-pressed={checked}
         onClick={() => toggleTrack(track)}
         className={cn(
-          "flex h-16 w-full items-center gap-3 rounded-xl bg-white px-3 py-2 text-left transition hover:bg-violet-50 disabled:opacity-55",
+          "aria-flat-row flex h-[72px] w-full items-center gap-3 rounded-xl bg-white px-3 py-2 text-left transition hover:bg-violet-50 disabled:opacity-55",
           checked && !existing && "bg-violet-50 ring-1 ring-violet-200",
           extraClassName,
         )}
       >
-        <CoverArt track={track} className="size-11 shrink-0 rounded-lg" />
+        <CoverArt track={track} className="size-14 shrink-0 rounded-xl" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold text-neutral-900" title={track.title}>
             {track.title}
@@ -413,7 +414,7 @@ export function PlaylistTrackBrowser({
                 ? "border-neutral-300 bg-neutral-200 text-neutral-500"
                 : orderNum
                   ? "border-violet-500 bg-violet-600 text-white shadow-sm"
-                  : "border-neutral-300 bg-white text-transparent",
+                  : "border-[var(--line)] bg-transparent text-transparent",
             )}
           >
             {existing ? <Check className="size-3.5" /> : orderNum ?? ""}
@@ -427,7 +428,7 @@ export function PlaylistTrackBrowser({
     <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Mode tabs */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="选歌来源" className="inline-flex rounded-full bg-neutral-200/70 p-1 text-xs font-medium">
+        <div role="tablist" aria-label="选歌来源" className="aria-segment inline-flex rounded-full p-1 text-xs font-medium">
           {(
             [
               ["playlists", "从其他歌单", ListMusic],
@@ -442,8 +443,8 @@ export function PlaylistTrackBrowser({
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3 py-1.5 transition",
-                tab === id ? "bg-white text-neutral-950 shadow-sm" : "text-neutral-600 hover:text-neutral-950",
+                "aria-segment-item flex items-center gap-1.5 rounded-full px-3 py-1.5",
+                tab === id && "is-active",
               )}
             >
               <Icon className="size-3.5" />
@@ -488,7 +489,7 @@ export function PlaylistTrackBrowser({
           {!openedPlaylist ? (
             <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
               {sourcePlaylists.length ? (
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="playlist-shelf picker-shelf">
                   {sourcePlaylists.map((pl) => (
                     <button
                       key={pl.key}
@@ -497,28 +498,28 @@ export function PlaylistTrackBrowser({
                         setOpenedPlaylist(pl);
                         setPlaylistFilter("");
                       }}
-                      className="flex items-center gap-3 rounded-2xl border border-neutral-200/80 bg-white p-3 text-left transition hover:border-violet-300 hover:bg-violet-50/40"
+                      className="playlist-tile group"
                     >
                       {pl.coverTrack ? (
-                        <CoverArt track={pl.coverTrack} className="size-14 shrink-0 rounded-xl" />
+                        <CoverArt track={pl.coverTrack} className="playlist-art" />
                       ) : pl.coverUrl ? (
                         <ArtworkImage
                           src={pl.coverUrl}
                           cacheSize={160}
                           alt=""
-                          className="size-14 shrink-0 rounded-xl object-cover"
+                          className="playlist-art object-cover"
                         />
                       ) : (
                         <span
-                          className="flex size-14 shrink-0 items-center justify-center rounded-xl text-white"
+                          className="playlist-art flex items-center justify-center text-white"
                           style={{ background: pl.coverColor ?? "#7c5ce6" }}
                         >
                           <ListMusic className="size-6" />
                         </span>
                       )}
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 text-sm font-semibold leading-snug text-neutral-900">{pl.name}</span>
-                        <span className="mt-1 flex items-center gap-2 text-xs text-neutral-500">
+                      <span className="min-w-0 w-full">
+                        <span className="playlist-title line-clamp-2">{pl.name}</span>
+                        <span className="flex items-center gap-2 text-xs text-neutral-500">
                           <SourceBadge source={pl.source} compact />
                           <span>{pl.trackCount} 首</span>
                         </span>
@@ -735,10 +736,10 @@ export function PlaylistTrackBrowser({
 
       {/* Ordered Selection Preview & Adjustment Bar */}
       {selected.length > 0 && (
-        <div className="mt-3 shrink-0 rounded-2xl border border-violet-100 bg-violet-50/70 p-2.5">
+        <div className="mt-2 shrink-0 rounded-xl bg-[var(--canvas-wash)] p-2">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-violet-950">
-              待加入队列 · 已选 {selected.length} 首（按序号顺序加入）
+            <span className="font-semibold text-[var(--text-primary)]">
+              已选 {selected.length} 首 · 按当前顺序加入
             </span>
             <div className="flex items-center gap-2">
               {selected.length > 1 && (

@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { findTrack } from "../libraryStore";
 import { readOrExtractLocalCover } from "../localCoverCache";
-import { isSourceId, parseTrackKey, type AriaLevel } from "../sources/contract";
+import { isSourceId, parseTrackKey, type AriaLevel, type StreamEgress } from "../sources/contract";
+import { resolveEgressFetch } from "../sources/egressPool";
 import { getSource } from "../sources/registry";
 import { HttpError } from "../utils/httpError";
 
@@ -32,7 +33,7 @@ export type AriaRoomTrackPayload = {
   nonce: string;
   id: string;
   providerId?: string;
-  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | `plugin:${string}`;
   title: string;
   artist: string;
   album: string;
@@ -275,7 +276,9 @@ export async function resolveExternalUpstream(
   quality?: AriaRoomTrackPayload["quality"] | null;
   isTrial?: boolean;
   trialDurationSec?: number | null;
-  fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+  egress?: StreamEgress;
+  allowInsecureTls?: boolean;
+  stripAuthOnRedirect?: boolean;
 }> {
   const trimmedStreamUrl = track.streamUrl?.trim() ?? "";
   const localLoopbackMatch = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/api\/.*)$/i.exec(
@@ -290,8 +293,11 @@ export async function resolveExternalUpstream(
     const externalId = parsed?.externalId ?? (track.providerId || track.id);
     try {
       const source = await getSource(track.source);
+      const communityCapped =
+        source.manifest.capabilities.communitySandboxed === true &&
+        process.env.ARIA_ROOM_ALLOW_COMMUNITY_LOSSLESS !== "1";
       const targetLevel: AriaLevel =
-        track.source === "youtube"
+        communityCapped || track.source === "youtube"
           ? "exhigh"
           : track.source === "netease" && track.currentLevel === "jymaster"
             ? "jymaster"
@@ -311,7 +317,9 @@ export async function resolveExternalUpstream(
         quality: meta.quality ?? track.quality ?? null,
         isTrial: meta.isTrial,
         trialDurationSec: meta.trialDurationSec ?? null,
-        fetcher: meta.fetcher,
+        egress: meta.egress,
+        allowInsecureTls: meta.allowInsecureTls,
+        stripAuthOnRedirect: meta.stripAuthOnRedirect,
       };
     } catch (error) {
       if (!normalizedApiPath) {
@@ -551,7 +559,9 @@ export class TrackByteCache {
       bitrate?: number | null;
       sampleRate?: number | null;
       currentLevel?: string | null;
-      fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+      egress?: StreamEgress;
+      allowInsecureTls?: boolean;
+      stripAuthOnRedirect?: boolean;
       sanitizeHeaders?: boolean;
     },
   ): Promise<BufferedTrackEntry> {
@@ -596,7 +606,11 @@ export class TrackByteCache {
     await this.evictOldEntries();
 
     const safeHeaders = meta?.sanitizeHeaders === false ? headers : sanitizeSafeHeaders(headers);
-    const upstreamFetch = meta?.fetcher ?? fetch;
+    const upstreamFetch = resolveEgressFetch({
+      egress: meta?.egress,
+      allowInsecureTls: meta?.allowInsecureTls,
+      stripAuthOnRedirect: meta?.stripAuthOnRedirect,
+    });
     const runFetch = async () => {
       const connect = createConnectSignal(abortController.signal, 8_000);
       try {
@@ -642,7 +656,11 @@ export class TrackByteCache {
         if (resolved.isTrial) {
           throw new HttpError(403, "Source returned trial clip", "TRIAL_ONLY");
         }
-        const upstreamFetch = resolved.fetcher ?? fetch;
+        const upstreamFetch = resolveEgressFetch({
+          egress: resolved.egress,
+          allowInsecureTls: resolved.allowInsecureTls,
+          stripAuthOnRedirect: resolved.stripAuthOnRedirect,
+        });
         const connect = createConnectSignal(signal, 8_000);
         try {
           response = await upstreamFetch(resolved.url, {

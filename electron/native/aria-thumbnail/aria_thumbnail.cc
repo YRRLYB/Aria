@@ -36,12 +36,14 @@ WNDPROC g_origWndProc = nullptr;
 bool g_subclassed = false;
 UINT g_taskbarButtonCreatedMessage = 0;
 bool g_taskbarButtonReady = false;
+napi_threadsafe_function g_taskbarCreatedCallback = nullptr;
 
 struct ThumbStats {
   uint32_t thumbRequests = 0;
   uint32_t thumbOk = 0;
   uint32_t liveRequests = 0;
   uint32_t liveOk = 0;
+  uint32_t taskbarButtonCount = 0;
   int32_t lastThumbHr = 0;
   int32_t lastLiveHr = 0;
   int32_t lastThumbW = 0;
@@ -50,6 +52,21 @@ struct ThumbStats {
   bool taskbarButtonReady = false;
 };
 ThumbStats g_stats;
+
+void ReleaseTaskbarCallback(void* = nullptr) {
+  if (g_taskbarCreatedCallback != nullptr) {
+    napi_release_threadsafe_function(g_taskbarCreatedCallback, napi_tsfn_abort);
+    g_taskbarCreatedCallback = nullptr;
+  }
+}
+
+void ApplyIconicDwmAttributes(HWND hwnd) {
+  if (hwnd == nullptr) return;
+  BOOL has_iconic_bitmap = TRUE;
+  BOOL force_iconic_representation = TRUE;
+  DwmSetWindowAttribute(hwnd, kDwmwaForceIconicRepresentation, &force_iconic_representation, sizeof(force_iconic_representation));
+  DwmSetWindowAttribute(hwnd, kDwmwaHasIconicBitmap, &has_iconic_bitmap, sizeof(has_iconic_bitmap));
+}
 
 HBITMAP CreateDib(int32_t width, int32_t height, bool top_down, void** bits) {
   BITMAPINFO bmi = {};
@@ -144,7 +161,14 @@ LRESULT CALLBACK AriaThumbWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
   if (g_taskbarButtonCreatedMessage != 0 && msg == g_taskbarButtonCreatedMessage) {
     g_taskbarButtonReady = true;
     g_stats.taskbarButtonReady = true;
-    return CallWindowProcW(g_origWndProc, hwnd, msg, wParam, lParam);
+    g_stats.taskbarButtonCount += 1;
+    // Let Electron's own NativeWindowViews handler run first so it resets its
+    // internal thumbar_buttons_added_ state before JS re-applies buttons.
+    LRESULT result = CallWindowProcW(g_origWndProc, hwnd, msg, wParam, lParam);
+    if (g_taskbarCreatedCallback != nullptr) {
+      napi_call_threadsafe_function(g_taskbarCreatedCallback, nullptr, napi_tsfn_nonblocking);
+    }
+    return result;
   }
 
   if (msg == kMsgDwmSendIconicThumbnail && (g_thumbnailBitmap != nullptr || g_liveBitmap != nullptr)) {
@@ -247,8 +271,8 @@ void ReplaceSource(HBITMAP& target,
 }
 
 napi_value Attach(napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value argv[1];
+  size_t argc = 2;
+  napi_value argv[2];
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
   if (argc < 1) {
     napi_throw_error(env, nullptr, "attach expects a native window handle buffer");
@@ -260,7 +284,53 @@ napi_value Attach(napi_env env, napi_callback_info info) {
     napi_throw_error(env, nullptr, "invalid window handle buffer");
     return nullptr;
   }
-  std::memcpy(&g_hwnd, data, sizeof(HWND));
+  HWND next_hwnd = nullptr;
+  std::memcpy(&next_hwnd, data, sizeof(HWND));
+
+  if (argc >= 2) {
+    napi_valuetype cb_type = napi_undefined;
+    if (napi_typeof(env, argv[1], &cb_type) == napi_ok && cb_type == napi_function) {
+      ReleaseTaskbarCallback();
+      napi_value name;
+      napi_create_string_utf8(env, "Aria taskbar created", NAPI_AUTO_LENGTH, &name);
+      if (napi_create_threadsafe_function(
+              env,
+              argv[1],
+              nullptr,
+              name,
+              16,
+              1,
+              nullptr,
+              nullptr,
+              nullptr,
+              [](napi_env env, napi_value js, void*, void*) {
+                if (!env || !js) return;
+                napi_value receiver;
+                napi_get_undefined(env, &receiver);
+                napi_call_function(env, receiver, js, 0, nullptr, nullptr);
+              },
+              &g_taskbarCreatedCallback) == napi_ok) {
+        napi_unref_threadsafe_function(env, g_taskbarCreatedCallback);
+      }
+    }
+  }
+
+  // Re-attaching to the already-subclassed window must NOT reset
+  // g_taskbarButtonReady, otherwise show/restore loops drop thumbar readiness.
+  if (g_subclassed && g_hwnd == next_hwnd && next_hwnd != nullptr) {
+    ApplyIconicDwmAttributes(g_hwnd);
+    napi_value result;
+    napi_get_boolean(env, true, &result);
+    return result;
+  }
+
+  if (g_hwnd != nullptr && g_subclassed && g_origWndProc != nullptr) {
+    SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
+    g_subclassed = false;
+    g_origWndProc = nullptr;
+  }
+
+  g_hwnd = next_hwnd;
   g_taskbarButtonCreatedMessage = RegisterWindowMessageW(L"TaskbarButtonCreated");
   g_taskbarButtonReady = false;
   g_stats.taskbarButtonReady = false;
@@ -268,12 +338,7 @@ napi_value Attach(napi_env env, napi_callback_info info) {
   // Opt into app-provided taskbar thumbnails. ForceIconicRepresentation is
   // required together with HasIconicBitmap for a static media-player card;
   // otherwise DWM keeps using a live capture of the complete Electron window.
-  BOOL has_iconic_bitmap = TRUE;
-  // Ask DWM to use our cover bitmap for the compact thumbnail. The live
-  // preview handler below captures the real Electron window separately.
-  BOOL force_iconic_representation = TRUE;
-  DwmSetWindowAttribute(g_hwnd, kDwmwaForceIconicRepresentation, &force_iconic_representation, sizeof(force_iconic_representation));
-  DwmSetWindowAttribute(g_hwnd, kDwmwaHasIconicBitmap, &has_iconic_bitmap, sizeof(has_iconic_bitmap));
+  ApplyIconicDwmAttributes(g_hwnd);
 
   if (!g_subclassed && g_hwnd != nullptr) {
     g_origWndProc = reinterpret_cast<WNDPROC>(
@@ -368,12 +433,15 @@ napi_value ClearBitmap(napi_env env, napi_callback_info) {
 }
 
 napi_value Detach(napi_env env, napi_callback_info) {
+  ReleaseTaskbarCallback();
   if (g_hwnd != nullptr && g_subclassed && g_origWndProc != nullptr) {
     SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
   }
   g_subclassed = false;
   g_origWndProc = nullptr;
   g_hwnd = nullptr;
+  g_taskbarButtonReady = false;
+  g_stats.taskbarButtonReady = false;
   if (g_thumbnailBitmap != nullptr) {
     DeleteObject(g_thumbnailBitmap);
     g_thumbnailBitmap = nullptr;
@@ -415,12 +483,40 @@ napi_value GetStats(napi_env env, napi_callback_info) {
   napi_set_named_property(env, result, "lastOkVariant", value);
   napi_get_boolean(env, g_taskbarButtonReady, &value);
   napi_set_named_property(env, result, "taskbarButtonReady", value);
+  napi_create_uint32(env, g_stats.taskbarButtonCount, &value);
+  napi_set_named_property(env, result, "taskbarButtonCount", value);
   napi_get_boolean(env, g_subclassed, &value);
   napi_set_named_property(env, result, "subclassed", value);
   napi_get_boolean(env, g_thumbnailBitmap != nullptr || g_liveBitmap != nullptr, &value);
   napi_set_named_property(env, result, "hasSource", value);
   napi_get_boolean(env, g_liveBitmap != nullptr, &value);
   napi_set_named_property(env, result, "hasLive", value);
+  return result;
+}
+
+napi_value TrimWorkingSet(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  uint32_t pid = 0;
+  if (argc >= 1) {
+    napi_valuetype arg_type = napi_undefined;
+    if (napi_typeof(env, argv[0], &arg_type) == napi_ok && arg_type == napi_number) {
+      napi_get_value_uint32(env, argv[0], &pid);
+    }
+  }
+  BOOL ok = FALSE;
+  if (pid == 0 || pid == GetCurrentProcessId()) {
+    ok = SetProcessWorkingSetSizeEx(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+  } else {
+    HANDLE process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (process != nullptr) {
+      ok = SetProcessWorkingSetSizeEx(process, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+      CloseHandle(process);
+    }
+  }
+  napi_value result;
+  napi_get_boolean(env, ok != FALSE, &result);
   return result;
 }
 
@@ -433,8 +529,10 @@ napi_value Init(napi_env env, napi_value exports) {
       {"clearBitmap", nullptr, ClearBitmap, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"detach", nullptr, Detach, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"getStats", nullptr, GetStats, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"trimWorkingSet", nullptr, TrimWorkingSet, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(props) / sizeof(props[0]), props);
+  napi_add_env_cleanup_hook(env, ReleaseTaskbarCallback, nullptr);
   return exports;
 }
 

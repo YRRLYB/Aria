@@ -20,12 +20,24 @@ function serializeError(value) {
   return value;
 }
 
+const sensitiveKey = /cookie|authorization|password|token|secret|credential|api[_-]?key|session[_-]?key|oauth|aria-desktop/i;
+
+function redactText(value) {
+  return String(value)
+    .replace(/(https?:\/\/)[^/\s?#]+@/gi, "$1")
+    .replace(/(\/resolved-stream\/)[^\s/?#]+/gi, "$1[redacted]")
+    .replace(/(https?:\/\/[^\s?#]+|\/api\/[^\s?#]*)[?#][^\s]*/gi, "$1?[redacted]")
+    .replace(/\b(?:cookie|authorization|x-aria-desktop)\s*[:=]\s*[^\r\n]+/gi, "[redacted]")
+    .replace(/\b(?:bearer\s+|(?:[\w-]*token|password|[\w-]*secret|credential|sessionkey)=)[^\s&]+/gi, "[redacted]");
+}
+
 function stringifyDetails(details) {
   if (details == null) return "";
   try {
-    return ` ${JSON.stringify(details)}`;
+    return " " + JSON.stringify(details, (key, value) =>
+      sensitiveKey.test(key) ? "[redacted]" : typeof value === "string" ? redactText(value) : value);
   } catch {
-    return ` ${String(details)}`;
+    return " [unavailable]";
   }
 }
 
@@ -56,7 +68,7 @@ function writeLog(fileName, message, details) {
     fs.mkdirSync(dir, { recursive: true });
     const logPath = path.join(dir, fileName);
     rotateLogIfOversized(logPath);
-    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}${stringifyDetails(details)}\n`, "utf8");
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${redactText(message)}${stringifyDetails(details)}\n`, { mode: 0o600 });
   } catch {
     // Logging should never become a reason for the app to exit.
   }

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AppStore } from "./types";
 import { dataDir } from "./utils/paths";
+import { readProfileAuth, sealProfileAuth } from "../electron/profileSecrets.cjs";
 
 const storePath = path.join(dataDir, "store.json");
 
@@ -29,20 +30,25 @@ export async function readStore(): Promise<AppStore> {
       return storeCache.value;
     }
     const raw = await readFile(storePath, "utf8");
-    const parsed: AppStore = { ...defaultStore, ...JSON.parse(raw) };
+    const parsed: AppStore = { ...defaultStore, ...readProfileAuth(JSON.parse(raw), dataDir) };
     storeCache = { mtimeMs: fileStat.mtimeMs, size: fileStat.size, value: parsed };
     return parsed;
-  } catch {
+  } catch (error) {
     storeCache = null;
+    // Never overwrite an unreadable profile with an empty account on the
+    // next unrelated preference change.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error("无法读取本地配置，请检查数据目录和密钥。", { cause: error });
+    }
     return defaultStore;
   }
 }
 
 export async function writeStore(nextStore: AppStore) {
   await mkdir(dataDir, { recursive: true });
-  const serialized = JSON.stringify(nextStore, null, 2);
+  const serialized = JSON.stringify(sealProfileAuth(nextStore, dataDir), null, 2);
   const temporary = `${storePath}.${randomUUID()}.tmp`;
-  await writeFile(temporary, serialized, "utf8");
+  await writeFile(temporary, serialized, { encoding: "utf8", mode: 0o600 });
   await rename(temporary, storePath);
   try {
     const fileStat = await stat(storePath);

@@ -1,5 +1,5 @@
-import type { MusicSource, SourceId, SourceManifest } from "./contract";
-import { SourceError } from "./contract";
+import type { BuiltinSourceId, MusicSource, SourceId, SourceManifest } from "./contract";
+import { isBuiltinSourceId, isCircuitBreakerErrorCode, isPluginSourceId, SourceError } from "./contract";
 import { neteaseManifest } from "./netease/manifest";
 import { qqManifest } from "./qq/manifest";
 import { bilibiliManifest } from "./bilibili/manifest";
@@ -14,7 +14,7 @@ import type { AppStore } from "../types";
  * source implementations load through dynamic import on first use, so an
  * unused source's client never runs and issues no requests.
  */
-const manifests: Partial<Record<SourceId, SourceManifest>> = {
+const BUILTIN_MANIFESTS: Partial<Record<BuiltinSourceId, SourceManifest>> = {
   netease: neteaseManifest,
   qq: qqManifest,
   bilibili: bilibiliManifest,
@@ -23,7 +23,7 @@ const manifests: Partial<Record<SourceId, SourceManifest>> = {
   webdav: webdavManifest,
 };
 
-const loaders: Partial<Record<SourceId, () => Promise<MusicSource>>> = {
+const BUILTIN_LOADERS: Partial<Record<BuiltinSourceId, () => Promise<MusicSource>>> = {
   netease: () => import("./netease/source").then((module) => module.neteaseSource),
   qq: () => import("./qq/source").then((module) => module.qqSource),
   bilibili: () => import("./bilibili/source").then((module) => module.bilibiliSource),
@@ -31,6 +31,41 @@ const loaders: Partial<Record<SourceId, () => Promise<MusicSource>>> = {
   subsonic: () => import("./subsonic/source").then((module) => module.subsonicSource),
   webdav: () => import("./webdav/source").then((module) => module.webdavSource),
 };
+
+const COMMERCIAL_BUILTIN_IDS = new Set<BuiltinSourceId>(["netease", "qq", "bilibili", "youtube"]);
+
+const manifests: Partial<Record<SourceId, SourceManifest>> = { ...BUILTIN_MANIFESTS };
+const loaders: Partial<Record<SourceId, () => Promise<MusicSource>>> = { ...BUILTIN_LOADERS };
+const officialOverrides = new Set<BuiltinSourceId>();
+
+export function isPureCoreMode(): boolean {
+  const flag = process.env.ARIA_PURE_CORE?.trim().toLowerCase();
+  if (flag === "0" || flag === "false") return false;
+  if (flag === "1" || flag === "true") return true;
+  return !process.env.VITEST;
+}
+
+export function isSourceAvailable(id: string): boolean {
+  return isActiveSourceId(id);
+}
+
+export async function isSourceActiveAndEnabled(id: string): Promise<boolean> {
+  if (!isActiveSourceId(id)) return false;
+  const enabledMap = await readSourceEnabledMap();
+  return enabledMap[id] !== false;
+}
+
+function isActiveSourceId(id: string): id is SourceId {
+  if (!Object.prototype.hasOwnProperty.call(loaders, id)) return false;
+  if (
+    isPureCoreMode() &&
+    COMMERCIAL_BUILTIN_IDS.has(id as BuiltinSourceId) &&
+    !officialOverrides.has(id as BuiltinSourceId)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 const instances = new Map<SourceId, MusicSource>();
 
@@ -55,14 +90,23 @@ export type SourceRuntimeState = {
   unavailableUntil: number | null;
 };
 
+export function getBuiltinSourceManifest(id: BuiltinSourceId): SourceManifest | undefined {
+  return BUILTIN_MANIFESTS[id];
+}
+
+export function clearSourceEnabledCache(): void {
+  enabledCache = null;
+}
+
 export function getSourceManifest(id: string): SourceManifest | undefined {
-  return manifests[id as SourceId];
+  return isActiveSourceId(id) ? manifests[id] : undefined;
 }
 
 export function listSourceManifests(): SourceManifest[] {
   return Object.keys(loaders)
+    .filter(isActiveSourceId)
     .sort()
-    .map((id) => manifests[id as SourceId])
+    .map((id) => manifests[id])
     .filter((manifest): manifest is SourceManifest => Boolean(manifest));
 }
 
@@ -72,7 +116,7 @@ export async function readSourceEnabledMap(): Promise<Record<string, boolean>> {
   const store = await readStore().catch(() => null);
   const stored = (store as AppStore | null)?.sources ?? {};
   const value: Record<string, boolean> = {};
-  for (const id of Object.keys(loaders)) {
+  for (const id of Object.keys(loaders).filter(isActiveSourceId)) {
     value[id] = stored[id]?.enabled !== false;
   }
   enabledCache = { expiresAt: Date.now() + enabledCacheTtl, value };
@@ -142,7 +186,6 @@ export function resetSourceCircuit(id?: string) {
  * not a broken source.
  */
 function withCircuitBreaker(sourceId: SourceId, source: MusicSource): MusicSource {
-  const breakerCodes = new Set(["UPSTREAM_FAILED", "TIMEOUT", "RATE_LIMITED"]);
   const wrap = (value: unknown) => {
     if (typeof value !== "function") return value;
     const original = value as (...args: unknown[]) => Promise<unknown>;
@@ -153,7 +196,7 @@ function withCircuitBreaker(sourceId: SourceId, source: MusicSource): MusicSourc
         return result;
       } catch (error) {
         if (error instanceof SourceError) {
-          if (breakerCodes.has(error.code)) recordFailure(sourceId);
+          if (isCircuitBreakerErrorCode(error.code)) recordFailure(sourceId);
         } else {
           recordFailure(sourceId);
         }
@@ -164,7 +207,7 @@ function withCircuitBreaker(sourceId: SourceId, source: MusicSource): MusicSourc
   return new Proxy(source, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
-      if (property === "manifest") return value;
+      if (property === "manifest" || property === "reportPlayback" || property === "getRecentPlays") return value;
       return wrap(value);
     },
   }) as MusicSource;
@@ -190,5 +233,85 @@ function recordFailure(sourceId: SourceId) {
 }
 
 function isRegisteredSource(id: string): id is SourceId {
-  return id in loaders;
+  return isActiveSourceId(id);
+}
+
+/**
+ * Replaces a built-in source implementation with an Ed25519-verified official
+ * `.aria` worker at runtime (also enables that source in Pure Core mode).
+ */
+export function registerOfficialSourceOverride(
+  sourceId: BuiltinSourceId,
+  manifest: SourceManifest,
+  loader: () => Promise<MusicSource>,
+): void {
+  if (!isBuiltinSourceId(sourceId) || manifest.id !== sourceId) {
+    throw new SourceError("INVALID_CONFIG", `非法官方热更新覆盖目标: ${sourceId}`);
+  }
+  manifests[sourceId] = manifest;
+  loaders[sourceId] = loader;
+  officialOverrides.add(sourceId);
+  instances.delete(sourceId);
+  circuits.delete(sourceId);
+  enabledCache = null;
+}
+
+/**
+ * Restores the built-in implementation for `sourceId` when an official plugin
+ * override is disabled, rolled back, revoked, or uninstalled.
+ */
+export function clearOfficialSourceOverride(sourceId: BuiltinSourceId): boolean {
+  if (!officialOverrides.has(sourceId)) return false;
+  const builtinManifest = BUILTIN_MANIFESTS[sourceId];
+  const builtinLoader = BUILTIN_LOADERS[sourceId];
+  if (builtinManifest && builtinLoader) {
+    manifests[sourceId] = builtinManifest;
+    loaders[sourceId] = builtinLoader;
+  }
+  officialOverrides.delete(sourceId);
+  instances.delete(sourceId);
+  circuits.delete(sourceId);
+  enabledCache = null;
+  return true;
+}
+
+export function isOfficialSourceOverridden(sourceId: BuiltinSourceId): boolean {
+  return officialOverrides.has(sourceId);
+}
+
+/**
+ * Registers a runtime-loaded plugin source (`plugin:<shortId>`). Built-in
+ * sources cannot be replaced or unregistered through this API.
+ */
+export function registerDynamicSource(
+  manifest: SourceManifest,
+  loader: () => Promise<MusicSource>,
+  options: { replace?: boolean } = {},
+): void {
+  if (!isPluginSourceId(manifest.id) || isBuiltinSourceId(manifest.id)) {
+    throw new SourceError("INVALID_CONFIG", `非法动态插件播放源 ID: ${manifest.id}`);
+  }
+  if (Object.prototype.hasOwnProperty.call(loaders, manifest.id) && !options.replace) {
+    throw new SourceError("INVALID_CONFIG", `动态插件播放源已存在: ${manifest.id}`);
+  }
+  manifests[manifest.id] = manifest;
+  loaders[manifest.id] = loader;
+  instances.delete(manifest.id);
+  circuits.delete(manifest.id);
+  enabledCache = null;
+}
+
+/**
+ * Unregisters a previously registered dynamic plugin source (`plugin:<shortId>`).
+ */
+export function unregisterDynamicSource(id: string): boolean {
+  if (!isPluginSourceId(id)) return false;
+  if (!Object.prototype.hasOwnProperty.call(loaders, id)) return false;
+  const sourceId = id as SourceId;
+  delete manifests[sourceId];
+  delete loaders[sourceId];
+  instances.delete(sourceId);
+  circuits.delete(sourceId);
+  enabledCache = null;
+  return true;
 }

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ListPlus, LoaderCircle, X } from "lucide-react";
+import { Check, ListPlus, LoaderCircle, X } from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import type { LocalPlaylist } from "@/lib/localPlaylists";
 import { type ProviderPlaylist } from "@/lib/api";

@@ -20,8 +20,8 @@ export type ArtistSummary = {
 };
 
 export function trackSourceToArtistChannel(source: Track["source"]): ArtistSourceChannel {
-  if (source === "subsonic" || source === "webdav") return "privateCloud";
-  return source;
+  if (source === "subsonic" || source === "webdav" || source.startsWith("plugin:")) return "privateCloud";
+  return source as ArtistSourceChannel;
 }
 
 export function isUsableArtistCoverUrl(url?: string | null): url is string {
@@ -44,7 +44,9 @@ export function providerArtistToUiArtist(artist: ProviderArtist): ArtistSummary 
     name: artist.name,
     source,
     avatarUrl: artist.avatarUrl
-      ? source === "qq"
+      ? artist.source.startsWith("plugin:mf-") && artist.avatarUrl.startsWith("/api/")
+        ? api.resolveUrl(artist.avatarUrl)
+        : source === "qq"
         ? api.getSourceCoverUrl("qq", artist.avatarUrl)
         : api.getNeteaseCoverUrl(artist.avatarUrl)
       : null,

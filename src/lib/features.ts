@@ -6,18 +6,23 @@ import type { Track } from "@/data/music";
 export const BILIBILI_VIDEO_ENABLED = true;
 export const BILIBILI_LYRICS_ENABLED = false;
 
+type VideoTrack = Pick<Track, "source" | "videoUrl" | "providerId"> & Partial<Pick<Track, "id">>;
+
+// Old queue snapshots may have only a canonical source:id key. Strip just
+// the source prefix, never the rest of a multi-part provider ID.
+export function videoProviderId(track: VideoTrack) {
+  const prefix = track.source + ":";
+  const id = track.providerId?.trim() || (track.id?.startsWith(prefix) ? track.id : "");
+  return (id.startsWith(prefix) ? id.slice(prefix.length) : id).trim();
+}
+
 export function canPlayTrackVideo(
-  track: Pick<Track, "source" | "videoUrl">,
+  track: VideoTrack,
   enabled = BILIBILI_VIDEO_ENABLED,
 ): boolean {
-  return Boolean(
-    enabled &&
-      (track.source === "bilibili" ||
-        track.source === "youtube" ||
-        track.source === "netease" ||
-        track.source === "qq") &&
-      track.videoUrl,
-  );
+  if (!enabled) return false;
+  if (isStandaloneMvSource(track.source)) return Boolean(track.videoUrl || videoProviderId(track));
+  return (track.source === "bilibili" || track.source === "youtube") && Boolean(track.videoUrl);
 }
 
 export function isStandaloneMvSource(source: Track["source"]): boolean {
@@ -25,15 +30,13 @@ export function isStandaloneMvSource(source: Track["source"]): boolean {
 }
 
 /**
- * Keeps live video open across consecutive Bilibili tracks, automatically
- * closes it when switching to a non-Bilibili source, and stays closed until
- * the listener explicitly clicks the camera button again.
+ * A lookup is available on demand. Only carry video mode across a track
+ * change when the new track already has a playable video route.
  */
 export function resolveNextVideoMode(
   currentVideoMode: boolean,
-  nextTrack: Pick<Track, "source" | "videoUrl">,
+  nextTrack: VideoTrack,
   enabled = BILIBILI_VIDEO_ENABLED,
 ): boolean {
-  if (!currentVideoMode) return false;
-  return canPlayTrackVideo(nextTrack, enabled);
+  return currentVideoMode && Boolean(nextTrack.videoUrl) && canPlayTrackVideo(nextTrack, enabled);
 }

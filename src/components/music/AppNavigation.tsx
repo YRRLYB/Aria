@@ -6,7 +6,13 @@ import { cn } from "@/lib/utils";
 // in the floating secondary navigation so the header remains a single row.
 const primaryIds: ViewId[] = ["home", "player", "local", "liked", "history", "playlists"];
 
-export function AppNavigation({ activeView, onPick }: { activeView: ViewId; onPick: (id: ViewId) => void }) {
+export function AppNavigation({
+  activeView,
+  onPick,
+}: {
+  activeView: ViewId;
+  onPick: (id: ViewId) => void;
+}) {
   const links = primaryIds
     .map((id) => navItems.find((item) => item.id === id))
     .filter((item): item is (typeof navItems)[number] => Boolean(item));

@@ -1,7 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
+  ArrowRight,
   ChevronDown,
   Cloud,
+  Disc3,
   FolderSync,
   HardDrive,
   Info,
@@ -10,11 +12,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Server,
   Settings2,
   Trash2,
   Wifi,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import { CanvasDialog } from "@/components/ui/dialog";
 import { FormField, Input, PasswordInput, SearchInput } from "@/components/ui/input";
@@ -395,13 +398,13 @@ export function PrivateCloudSurface({
     () => filterPrivateCloudTracks(tracks, instances, selectedInstanceId, qualityFilter, searchFilter),
     [tracks, instances, selectedInstanceId, qualityFilter, searchFilter],
   );
-  const virtual = useVirtualRows({ count: filteredTracks.length, rowHeight: 68, overscan: 8 });
+  const virtual = useVirtualRows({ count: filteredTracks.length, rowHeight: 80, overscan: 8 });
   const currentPreset = QUICK_PRESETS.find((p) => p.id === activePresetId) ?? QUICK_PRESETS[0];
   const selectedInstance =
     selectedInstanceId !== "all" ? instances.find((item) => item.id === selectedInstanceId) ?? null : null;
 
   return (
-    <section className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7" aria-label="私有云曲库">
+    <section className="aria-page-shell cloud-library flex h-full min-h-0 flex-col overflow-hidden" aria-label="私有云曲库">
       <header className="aria-page-header flex shrink-0 flex-wrap items-center justify-between gap-4 pb-4">
         <div className="flex min-w-0 flex-wrap items-center gap-4">
           <div className="min-w-0">
@@ -412,8 +415,8 @@ export function PrivateCloudSurface({
           </div>
           {headerTabs}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="glass" size="sm" onClick={() => void onRefreshTracks()} disabled={loading}>
+        <div className="cloud-toolbar">
+          <Button variant="glass" size="sm" onClick={() => void onRefreshTracks()} disabled={loading} aria-busy={loading}>
             <RefreshCw className={cn(loading && "animate-spin")} />
             刷新
           </Button>
@@ -425,28 +428,33 @@ export function PrivateCloudSurface({
       </header>
 
       {instances.length === 0 ? (
-        <div className="mt-3 grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {QUICK_PRESETS.map((preset) => (
+        <div className="cloud-setup scrollbar-thin">
+          <h2>选择要连接的服务</h2>
+          <div className="cloud-preset-grid">
+          {QUICK_PRESETS.map((preset) => {
+            const Icon = { alist: Cloud, navidrome: Disc3, nas: Server, jianguoyun: HardDrive }[preset.id];
+            return (
             <button
               key={preset.id}
               type="button"
               onClick={() => openCreateWithPreset(preset)}
-              className="aria-flat-tile group flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left transition"
+              className="cloud-preset"
+              data-preset={preset.id}
             >
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                {preset.kind === "subsonic" ? <Cloud className="size-4" /> : <HardDrive className="size-4" />}
+              <span className="cloud-preset-header">
+                <span className="cloud-preset-icon"><Icon className="size-6" /></span>
+                <ArrowRight className="size-5" />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium group-hover:text-[var(--accent)]">
-                  {preset.title}
-                </span>
-                <span className="mt-0.5 block truncate text-[11px] text-neutral-500">{preset.subtitle}</span>
-              </span>
+              <strong>{preset.title}</strong>
+              <span className="cloud-preset-description">{preset.subtitle}</span>
             </button>
-          ))}
+            );
+          })}
+          </div>
+          <p>连接后可以在这里浏览和播放曲库。账号凭据只保存在本机。</p>
         </div>
       ) : (
-        <div className="mt-3 flex shrink-0 flex-col gap-2.5">
+        <div className="cloud-instances mt-4 flex shrink-0 flex-col gap-2.5">
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
             <button
               type="button"
@@ -465,14 +473,15 @@ export function PrivateCloudSurface({
                 <div
                   key={item.id}
                   className={cn(
-                    "aria-flat-tile flex shrink-0 items-center gap-2 rounded-full border py-1 pl-3 pr-1.5 transition",
-                    isSelected && "border-[var(--accent)]/50 bg-[var(--accent-soft)]/50",
+                    "cloud-instance",
+                    isSelected && "is-active",
                   )}
                 >
                   <button
                     type="button"
                     onClick={() => setSelectedInstanceId((prev) => (prev === item.id ? "all" : item.id))}
-                    className="flex items-center gap-2 text-left"
+                    className="cloud-instance-name"
+                    aria-pressed={isSelected}
                     title={item.baseUrl}
                   >
                     {item.kind === "subsonic" ? (
@@ -496,7 +505,7 @@ export function PrivateCloudSurface({
                       </span>
                     )}
                   </button>
-                  <div className="flex items-center gap-0.5 pl-1">
+                  <div className="cloud-instance-actions">
                     <button
                       type="button"
                       onClick={() => void handleScan(item)}
@@ -575,7 +584,7 @@ export function PrivateCloudSurface({
         </div>
       )}
 
-      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5" hidden={!instances.length && !tracks.length}>
         <div className="aria-segment inline-flex flex-wrap items-center gap-1 rounded-full p-1">
           {(
             [
@@ -628,7 +637,7 @@ export function PrivateCloudSurface({
         </div>
       )}
 
-      <div ref={virtual.containerRef} className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
+      <div ref={virtual.containerRef} className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1" hidden={!instances.length && !tracks.length && !loading}>
         {filteredTracks.length === 0 ? (
           <EmptyState
             text={
@@ -666,17 +675,17 @@ export function PrivateCloudSurface({
                   }}
                   style={{ top: offsetTop }}
                   className={cn(
-                    "aria-flat-row absolute left-0 right-0 grid h-[62px] cursor-pointer grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 text-left",
+                    "aria-flat-row absolute left-0 right-0 grid h-[76px] cursor-pointer grid-cols-[1.75rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 text-left",
                     active && "is-current",
                   )}
                 >
                   <span className="text-center text-xs text-neutral-400 tabular-nums">
                     {String(index + 1).padStart(2, "0")}
                   </span>
-                  <CoverArt track={track} className="size-10 shrink-0 rounded-lg" />
+                  <CoverArt track={track} className="size-14 shrink-0 rounded-xl" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <CopyableTrackText track={track} field="title" className="min-w-0 flex-1 text-sm font-medium">
+                      <CopyableTrackText track={track} field="title" className="min-w-0 flex-1 text-base font-semibold">
                         {track.title}
                       </CopyableTrackText>
                       <SourceBadge source={track.source} compact />
@@ -713,11 +722,12 @@ export function PrivateCloudSurface({
         onClose={() => setFormOpen(false)}
         busy={saving}
         labelledBy="private-cloud-dialog-title"
-        maxWidthClassName="max-w-lg"
+        maxWidthClassName="max-w-xl"
+        sheetClassName="cloud-connect scrollbar-thin"
       >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 id="private-cloud-dialog-title" className="text-lg font-semibold tracking-tight">
+          <h2 id="private-cloud-dialog-title" className="text-xl font-semibold tracking-tight">
               {editingId ? "配置私有云实例" : "连接私有云"}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">

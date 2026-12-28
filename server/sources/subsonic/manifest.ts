@@ -6,6 +6,12 @@ export const subsonicManifest: SourceManifest = {
   shortName: "私有云",
   version: "1.0.0",
   artworkHosts: [],
+  traits: [
+    "source.core",
+    "auth.credentials",
+    "collection.playlists",
+    "media.lyrics",
+  ],
   capabilities: {
     searchModes: ["tracks", "albums", "artists"],
     playback: true,

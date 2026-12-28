@@ -1,5 +1,6 @@
 import type { Track } from "@/data/music";
-import { api } from "@/lib/api";
+import { api, apiUrl } from "@/lib/api";
+import { pluginsApi } from "@/lib/pluginsApi";
 import { providerTrackToUiTrack } from "@/lib/trackMappers";
 import {
   buildCrossSourceSearchQuery,
@@ -15,6 +16,36 @@ function matchesLocalQuery(track: Track, tokens: string[]): boolean {
   if (!tokens.length) return false;
   const hay = normalizeTrackText(`${track.title} ${track.artist} ${track.album}`);
   return tokens.some((tok) => hay.includes(tok));
+}
+
+function parseDurationSeconds(duration?: string): number | undefined {
+  if (!duration) return undefined;
+  const parts = duration.split(":").map((p) => Number(p));
+  if (parts.length === 2 && parts.every((n) => Number.isFinite(n))) {
+    return parts[0] * 60 + parts[1];
+  }
+  return undefined;
+}
+
+function mapLevelToQuality(
+  level: string | null | undefined,
+  fallback: Track["quality"],
+): Track["quality"] {
+  switch (level) {
+    case "jymaster":
+      return "臻品";
+    case "hires":
+      return "Hi-Res";
+    case "lossless":
+      return "Lossless";
+    case "exhigh":
+      return "320K";
+    case "standard":
+    case "higher":
+      return "128K";
+    default:
+      return fallback;
+  }
 }
 
 function sortCandidates(list: CrossSourceCandidate[]): CrossSourceCandidate[] {
@@ -68,14 +99,19 @@ export async function searchCrossSourceCandidates(params: {
 
   if (signal?.aborted) return sortCandidates(Array.from(byId.values()));
 
-  // 2. Discover enabled online sources
+  // 2. Discover enabled online & dynamic plugin sources
   let enabledIds: string[] = [...ONLINE_CROSS_SOURCES];
   try {
     const res = await api.listSources();
     const available = res.sources
-      .filter((s) => s.enabled !== false && s.capabilities.playback)
-      .map((s) => s.id)
-      .filter((id) => (ONLINE_CROSS_SOURCES as readonly string[]).includes(id));
+      .filter(
+        (s) =>
+          s.enabled !== false &&
+          s.capabilities.playback &&
+          s.id !== "subsonic" &&
+          s.id !== "webdav",
+      )
+      .map((s) => s.id);
     if (available.length > 0) {
       enabledIds = available;
     }
@@ -87,8 +123,48 @@ export async function searchCrossSourceCandidates(params: {
     ? enabledIds
     : enabledIds.filter((id) => id !== originTrack.source);
 
-  await Promise.all(
-    targetSources.map(async (sourceId) => {
+  const resolverTask = (async () => {
+    if (signal?.aborted) return;
+    try {
+      const resolvePromise = pluginsApi.resolveStream({
+        title: originTrack.title || trimmed,
+        artist: originTrack.artist || "",
+        album: originTrack.album || undefined,
+        durationSec: parseDurationSeconds(originTrack.duration),
+        source: originTrack.source,
+        externalId: originTrack.providerId ?? originTrack.id,
+      });
+      const timeoutPromise = new Promise<null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), SOURCE_TIMEOUT_MS);
+        signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+      });
+      const result = await Promise.race([resolvePromise, timeoutPromise]);
+      if (!result?.match?.streamUrl || signal?.aborted) return;
+      const resolvedTrack: Track = {
+        ...originTrack,
+        id: `plugin:resolver:${result.match.pluginId}:${originTrack.id}`,
+        source: `plugin:${result.match.pluginId}` as Track["source"],
+        streamUrl: apiUrl(result.match.streamUrl),
+        quality: mapLevelToQuality(result.match.currentLevel, originTrack.quality),
+        bitrate:
+          typeof result.match.bitrate === "number" && result.match.bitrate > 0
+            ? result.match.bitrate
+            : originTrack.bitrate,
+        sampleRate:
+          typeof result.match.sampleRate === "number" && result.match.sampleRate > 0
+            ? result.match.sampleRate
+            : originTrack.sampleRate,
+      };
+      ingestTracks([resolvedTrack]);
+      onPartial?.(sortCandidates(Array.from(byId.values())));
+    } catch {
+      // Ignore resolver errors so source searches remain unaffected
+    }
+  })();
+
+  await Promise.all([
+    resolverTask,
+    ...targetSources.map(async (sourceId) => {
       if (signal?.aborted) return;
       try {
         const searchPromise = api.searchSource(sourceId, trimmed, "tracks", 12, 0);
@@ -107,7 +183,7 @@ export async function searchCrossSourceCandidates(params: {
         // Ignore single-source failure so remaining sources succeed
       }
     }),
-  );
+  ]);
 
   return sortCandidates(Array.from(byId.values()));
 }

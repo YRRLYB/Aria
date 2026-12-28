@@ -53,6 +53,14 @@ function playlist(id: string): ProviderPlaylist {
 }
 
 describe("NetEase startup snapshot", () => {
+  it("recovers playable routes in a metadata-only login snapshot", () => {
+    const snapshot = sanitizeNeteaseSnapshot({
+      version: 1, savedAt: Date.now(), likedTracks: [track("netease:521")],
+      dailyTracks: [track("558", { providerId: "558" })],
+    });
+    expect(snapshot?.likedTracks[0]).toMatchObject({ providerId: "521", streamUrl: "/api/providers/netease/tracks/521/stream" });
+    expect(snapshot?.dailyTracks[0].streamUrl).toBe("/api/providers/netease/tracks/558/stream");
+  });
   it("compacts large track fields and restores the first-screen state", () => {
     const storage = createStorage();
     expect(writeNeteaseSnapshot({

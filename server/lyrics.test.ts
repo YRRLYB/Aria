@@ -21,10 +21,24 @@ vi.mock("./sources/qq/client", () => ({
 }));
 
 import { resolveLyricLines, searchLyricCandidates } from "./lyrics";
+import { setSourceEnabled } from "./sources/registry";
 
 describe("cross-source lyrics search and resolution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("does not contact a disabled provider for search, previews or a saved binding", async () => {
+    await setSourceEnabled("qq", false);
+    try {
+      mocks.cloudsearch.mockResolvedValueOnce({ body: { result: { songs: [] } } });
+      await searchLyricCandidates({ title: "小夜曲" });
+      expect(mocks.qqSearch).not.toHaveBeenCalled();
+      await expect(resolveLyricLines("qq:123")).rejects.toMatchObject({ code: "SOURCE_PLUGIN_REQUIRED" });
+      expect(mocks.qqLyrics).not.toHaveBeenCalled();
+    } finally {
+      await setSourceEnabled("qq", true);
+    }
   });
 
   it("strips YouTube video noise tags and - Topic channel suffixes before searching", () => {

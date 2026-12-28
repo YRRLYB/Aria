@@ -42,6 +42,12 @@ export function resetPlaybackTime() {
   emit();
 }
 
-export function usePlaybackTime(): number {
-  return useSyncExternalStore(subscribePlaybackTime, getPlaybackTime, getPlaybackTime);
+const noopSubscribe = () => () => undefined;
+
+export function usePlaybackTime(active = true): number {
+  return useSyncExternalStore(
+    active ? subscribePlaybackTime : noopSubscribe,
+    getPlaybackTime,
+    getPlaybackTime,
+  );
 }

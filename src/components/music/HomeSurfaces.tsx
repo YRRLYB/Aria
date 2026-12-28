@@ -1,18 +1,20 @@
-import { useMemo, useState } from "react";
-import { BarChart3, CalendarDays, Headphones, History, Play } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, CalendarDays, Check, ChevronDown, Headphones, History, Play } from "@/components/icons/controls";
 import { AriaIcon } from "@/components/icons/aria";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { CopyableTrackText, CoverArt, EmptyState, StatTile } from "@/components/music/shared";
 import { useTrackContextMenu } from "@/components/music/TrackContextMenu";
-import { SourceBadge, SourceLogo, type SourceLogoOption } from "@/components/music/SourceLogos";
+import { getSourceMeta, SourceBadge, SourceLogo, SourceToggle, type SourceToggleOption } from "@/components/music/SourceLogos";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
-import { sourceLabel } from "@/lib/trackLabels";
+import { getSourceLabel } from "@/lib/trackLabels";
 import type { Track } from "@/data/music";
 import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
+import { HistorySyncControl } from "./HistorySyncControl";
+import type { HistorySync } from "@/hooks/useListeningHistory";
 
 export function HomeSidePanel({
   tracks,
@@ -196,7 +198,7 @@ export function HomeSurface({
                 <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText>
               </p>
               <p className="mt-1 truncate text-xs font-medium uppercase tracking-[0.16em] text-white/58">
-                {activeTrack.album} · {sourceLabel[activeTrack.source]} · {formatAudioDetail(activeTrack)}
+                {activeTrack.album} · {getSourceLabel(activeTrack.source)} · {formatAudioDetail(activeTrack)}
               </p>
             </div>
           )}
@@ -273,7 +275,7 @@ export function HomeSurface({
   );
 }
 
-type HistorySourceFilter = "all" | SourceLogoOption;
+type HistorySourceFilter = SourceToggleOption;
 
 function formatHistoryTimestamp(timestamp: number) {
   const date = new Date(timestamp);
@@ -292,27 +294,55 @@ function cleanAlbumSubtitle(track: Track) {
   return album;
 }
 
+const MAX_VISIBLE_HISTORY_SOURCES = 6;
+
 export function HistorySurface({
   history,
+  historySync,
   activeTrackId,
   playing = false,
+  availableSources,
+  sourceLabels,
   onPickTrack,
 }: {
   history: PlayHistoryEntry[];
+  historySync?: HistorySync;
   activeTrackId?: string;
   playing?: boolean;
+  availableSources?: Set<string>;
+  sourceLabels?: Record<string, string>;
   onPickTrack: (id: string, queue?: Track[]) => void;
 }) {
   const [sourceFilter, setSourceFilter] = useState<HistorySourceFilter>("all");
   const [filterQuery, setFilterQuery] = useState("");
+  const [moreSourcesOpen, setMoreSourcesOpen] = useState(false);
+  const moreSourcesRef = useRef<HTMLDivElement>(null);
 
-  const { totalPlays, todayCount, sourceCounts } = useMemo(() => {
+  useEffect(() => {
+    if (!moreSourcesOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (moreSourcesRef.current && !moreSourcesRef.current.contains(event.target as Node)) {
+        setMoreSourcesOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreSourcesOpen(false);
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [moreSourcesOpen]);
+
+  const { totalPlays, todayCount, sourceCounts, toggleOptions, toggleCounts } = useMemo(() => {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const todayMs = todayStart.getTime();
     let plays = 0;
     let today = 0;
-    const counts: Record<SourceLogoOption, number> = {
+    const counts: Record<string, number> = {
       local: 0,
       cloud: 0,
       netease: 0,
@@ -322,18 +352,103 @@ export function HistorySurface({
       subsonic: 0,
       webdav: 0,
     };
+    const pluginIdsInHistory = new Set<`plugin:${string}`>();
     for (const entry of history) {
       plays += entry.count;
       if (entry.playedAt >= todayMs) today += 1;
-      counts[entry.track.source] += 1;
+      counts[entry.track.source] = (counts[entry.track.source] ?? 0) + 1;
+      if (entry.track.source.startsWith("plugin:")) {
+        pluginIdsInHistory.add(entry.track.source as `plugin:${string}`);
+      }
     }
-    return { totalPlays: plays, todayCount: today, sourceCounts: counts };
-  }, [history]);
+
+    const pluginIds = new Set<`plugin:${string}`>();
+    for (const id of pluginIdsInHistory) {
+      pluginIds.add(id);
+    }
+    if (availableSources) {
+      for (const id of availableSources) {
+        if (id.startsWith("plugin:") && ((counts[id] ?? 0) > 0 || sourceFilter === id)) {
+          pluginIds.add(id as `plugin:${string}`);
+        }
+      }
+    }
+
+    const privateCloudCount = (counts.subsonic ?? 0) + (counts.webdav ?? 0);
+    const perOptionCounts: Partial<Record<SourceToggleOption, number>> = {
+      all: history.length,
+      local: counts.local ?? 0,
+      cloud: counts.cloud ?? 0,
+      netease: counts.netease ?? 0,
+      qq: counts.qq ?? 0,
+      bilibili: counts.bilibili ?? 0,
+      youtube: counts.youtube ?? 0,
+      privateCloud: privateCloudCount,
+    };
+    for (const pluginId of pluginIds) {
+      perOptionCounts[pluginId] = counts[pluginId] ?? 0;
+    }
+
+    // Only surface sources that actually appear in listening history (plus the
+    // currently selected filter) so empty installed sources don't crowd the bar.
+    const candidateSources: SourceToggleOption[] = (
+      [
+        "local",
+        "netease",
+        "qq",
+        "bilibili",
+        "youtube",
+        ...pluginIds,
+        "privateCloud",
+        "cloud",
+      ] as SourceToggleOption[]
+    ).filter((id) => (perOptionCounts[id] ?? 0) > 0 || sourceFilter === id);
+
+    // Order active sources by history volume descending so the most-played
+    // sources stay immediately reachable in the primary pill bar.
+    candidateSources.sort((left, right) => (perOptionCounts[right] ?? 0) - (perOptionCounts[left] ?? 0));
+
+    const options: SourceToggleOption[] = ["all", ...candidateSources];
+
+    return {
+      totalPlays: plays,
+      todayCount: today,
+      sourceCounts: counts,
+      toggleOptions: options,
+      toggleCounts: perOptionCounts,
+    };
+  }, [availableSources, history, sourceFilter]);
+
+  const primaryToggleOptions = useMemo(
+    () =>
+      toggleOptions.length > MAX_VISIBLE_HISTORY_SOURCES
+        ? toggleOptions.slice(0, MAX_VISIBLE_HISTORY_SOURCES)
+        : toggleOptions,
+    [toggleOptions],
+  );
+  const overflowToggleOptions = useMemo(
+    () =>
+      toggleOptions.length > MAX_VISIBLE_HISTORY_SOURCES
+        ? toggleOptions.slice(MAX_VISIBLE_HISTORY_SOURCES)
+        : [],
+    [toggleOptions],
+  );
+  const activeOverflowOption = overflowToggleOptions.includes(sourceFilter) ? sourceFilter : null;
+
+  useEffect(() => {
+    if (!toggleOptions.includes(sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [toggleOptions, sourceFilter]);
 
   const filteredHistory = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
     return history.filter((entry) => {
-      if (sourceFilter !== "all" && entry.track.source !== sourceFilter) return false;
+      if (sourceFilter === "privateCloud") {
+        if (entry.track.source !== "subsonic" && entry.track.source !== "webdav") return false;
+      } else if (sourceFilter !== "all" && entry.track.source !== sourceFilter) {
+        return false;
+      }
       if (!q) return true;
       const track = entry.track;
       return (
@@ -360,6 +475,7 @@ export function HistorySurface({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {historySync && <HistorySyncControl sync={historySync} />}
           <SearchInput
             value={filterQuery}
             onChange={setFilterQuery}
@@ -383,43 +499,110 @@ export function HistorySurface({
         </div>
       </header>
 
-      <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按音源筛选历史">
-          {(
-            [
-              ["all", "全部", history.length, null],
-              ["local", "本地", sourceCounts.local, "local"],
-              ["netease", "网易云", sourceCounts.netease, "netease"],
-              ["qq", "QQ 音乐", sourceCounts.qq, "qq"],
-              ["bilibili", "B站", sourceCounts.bilibili, "bilibili"],
-              ["youtube", "YouTube", sourceCounts.youtube, "youtube"],
-              ...(sourceCounts.cloud > 0 ? [["cloud", "云盘", sourceCounts.cloud, "cloud"] as const] : []),
-            ] as const
-          ).filter(([source, _label, count]) => source === "all" || count > 0)
-            .map(([source, label, count, logo]) => {
-            const active = sourceFilter === source;
-            return (
-              <button
-                key={source}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSourceFilter(source)}
-                className={cn(
-                  "history-filter-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition",
-                  active && "is-active",
+      {toggleOptions.length > 2 && (
+        <div className="mt-4 flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <div className="min-w-0 max-w-full">
+              <SourceToggle
+                value={sourceFilter}
+                onChange={(next) => {
+                  setSourceFilter(next);
+                  setMoreSourcesOpen(false);
+                }}
+                options={primaryToggleOptions}
+                counts={toggleCounts}
+                labels={sourceLabels}
+                ariaLabel="按音源筛选历史"
+              />
+            </div>
+
+            {overflowToggleOptions.length > 0 && (
+              <div ref={moreSourcesRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={moreSourcesOpen}
+                  aria-label="更多音源筛选"
+                  onClick={() => setMoreSourcesOpen((open) => !open)}
+                  className={cn(
+                    "flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-2.5 text-sm font-medium shadow-sm transition-colors",
+                    activeOverflowOption
+                      ? "border-neutral-900 bg-neutral-950 text-white dark:border-white/25 dark:bg-white dark:text-neutral-950"
+                      : "border-white/70 bg-white/52 text-neutral-600 hover:bg-white/80 hover:text-neutral-900 dark:border-white/12 dark:bg-white/8 dark:text-neutral-300 dark:hover:bg-white/14 dark:hover:text-white",
+                  )}
+                >
+                  {activeOverflowOption ? (
+                    <>
+                      <SourceLogo source={activeOverflowOption} className="size-4 shrink-0" />
+                      <span>{getSourceMeta(activeOverflowOption, sourceLabels?.[activeOverflowOption]).label}</span>
+                      <span
+                        className={cn(
+                          "text-xs tabular-nums",
+                          activeOverflowOption ? "opacity-75" : "text-neutral-400",
+                        )}
+                      >
+                        {toggleCounts[activeOverflowOption] ?? 0}
+                      </span>
+                    </>
+                  ) : (
+                    <span>更多 +{overflowToggleOptions.length}</span>
+                  )}
+                  <ChevronDown
+                    className={cn("size-3.5 shrink-0 transition-transform duration-200", moreSourcesOpen && "rotate-180")}
+                  />
+                </button>
+
+                {moreSourcesOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="折叠的音源列表"
+                    className="glass no-scrollbar absolute right-0 top-[calc(100%+8px)] z-30 max-h-72 min-w-[200px] max-w-[260px] overflow-y-auto rounded-2xl border border-white/60 p-1.5 shadow-xl backdrop-blur-2xl dark:border-white/12"
+                  >
+                    {overflowToggleOptions.map((option) => {
+                      const active = sourceFilter === option;
+                      const meta = getSourceMeta(option, sourceLabels?.[option]);
+                      const count = toggleCounts[option] ?? 0;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setSourceFilter(option);
+                            setMoreSourcesOpen(false);
+                          }}
+                          className={cn(
+                            "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors",
+                            active
+                              ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950"
+                              : "text-neutral-700 hover:bg-black/5 dark:text-neutral-200 dark:hover:bg-white/10",
+                          )}
+                        >
+                          <SourceLogo source={option} className="size-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate font-medium">{meta.label}</span>
+                          <span className={cn("text-xs tabular-nums", active ? "opacity-75" : "text-neutral-400")}>
+                            {count}
+                          </span>
+                          {active && <Check className="size-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              >
-                {logo && <SourceLogo source={logo} className="size-3.5" />}
-                <span>{label}</span>
-                <span className="opacity-65 tabular-nums">{count}</span>
-              </button>
-            );
-          })}
+              </div>
+            )}
+          </div>
+          {(sourceFilter !== "all" || filterQuery.trim()) && (
+            <span className="text-xs text-neutral-400">显示 {filteredHistory.length} 条记录</span>
+          )}
         </div>
-        {(sourceFilter !== "all" || filterQuery.trim()) && (
+      )}
+      {toggleOptions.length <= 2 && filterQuery.trim() && (
+        <div className="mt-4 flex shrink-0 justify-end">
           <span className="text-xs text-neutral-400">显示 {filteredHistory.length} 条记录</span>
-        )}
-      </div>
+        </div>
+      )}
 
       <VirtualHistoryList
         history={filteredHistory}
@@ -449,7 +632,7 @@ function VirtualHistoryList({
   onPickTrack: (id: string, queue?: Track[]) => void;
 }) {
   const trackMenu = useTrackContextMenu();
-  const virtual = useVirtualRows({ count: history.length, rowHeight: 74, overscan: 8 });
+  const virtual = useVirtualRows({ count: history.length, rowHeight: 80, overscan: 8 });
 
   if (!history.length) {
     return (
@@ -477,7 +660,7 @@ function VirtualHistoryList({
               onClick={() => onPickTrack(entry.track.id, queue)}
               onContextMenu={(event) => trackMenu?.open(event, entry.track, queue)}
               className={cn(
-                "history-row group absolute left-0 right-0 grid h-[68px] grid-cols-[2rem_3rem_minmax(0,1fr)_auto] items-center gap-3.5 rounded-xl border-b px-3 text-left transition",
+                "history-row group absolute left-0 right-0 grid aria-flat-row h-[76px] grid-cols-[2rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3.5 rounded-xl border-b px-3 text-left transition",
                 isCurrent && "is-current",
               )}
             >
@@ -488,7 +671,7 @@ function VirtualHistoryList({
                   String(index + 1).padStart(2, "0")
                 )}
               </span>
-              <CoverArt track={entry.track} className="size-12 rounded-xl" />
+              <CoverArt track={entry.track} className="size-14 rounded-xl" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold" title={entry.track.title}>
                   <CopyableTrackText track={entry.track} field="title">{entry.track.title}</CopyableTrackText>

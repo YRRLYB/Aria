@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
+import { scanLibraryFolder, type LibraryScanProgress } from "@/lib/libraryScan";
 import { createArtworkOverrideDataUrl, writeCachedArtworkOverride } from "@/lib/artworkOverrides";
 import { memoryLimits, takeUnseen, trimStringSet, warmupBatchLimits } from "@/lib/memoryCache";
 import { mergeTracks } from "@/lib/playerPresentation";
@@ -11,13 +12,13 @@ import { localTrackToUiTrack } from "@/lib/trackMappers";
 // per-track artwork resolution/overrides.
 export function useLocalLibrary(options: {
   applyTrackUpdate: (trackId: string, updateTrack: (track: Track) => Track, updateOptions?: { includeHistory?: boolean }) => void;
-  activeTrackId: string;
+  getActiveTrack: () => Track;
   shuffleEnabled: boolean;
   setPlayQueueIds: (updater: (ids: string[]) => string[]) => void;
   onLibraryOpened: () => void;
   onTrackScanned: (trackId: string) => void;
   resetPendingSeek: () => void;
-  onScanProgress?: (progress: { phase: string; processed: number; total: number; status: string; error?: string | null }) => void;
+  onScanProgress?: (progress: LibraryScanProgress) => void;
 }) {
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
   const [libraryMeta, setLibraryMeta] = useState({ roots: [] as string[], updatedAt: null as string | null });
@@ -77,31 +78,27 @@ export function useLocalLibrary(options: {
   }
 
   async function scanBackendPath(scanPath: string, scanOptions: { openLibrary?: boolean } = {}) {
-    options.onScanProgress?.({ phase: "discovering", processed: 0, total: 0, status: "running" });
-    const { jobId } = await api.startLibraryScan(scanPath);
-    let result: Awaited<ReturnType<typeof api.getLibraryScanProgress>>;
-    while (true) {
-      result = await api.getLibraryScanProgress(jobId);
-      options.onScanProgress?.(result);
-      if (result.status === "complete" || result.status === "error") break;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    if (result.status === "error") throw new Error(result.error || "Library scan failed");
+    const result = await scanLibraryFolder(scanPath, options.onScanProgress);
     const nextTracks = result.library?.tracks ?? result.tracks ?? [];
     const nextUiTracks = nextTracks.map(localTrackToUiTrack);
-    options.resetPendingSeek();
     setLocalTracks(nextUiTracks);
     warmLocalCoverCache(nextUiTracks);
     setFolderName(scanPath);
-    options.setPlayQueueIds(() => materializeQueueIds(nextUiTracks, nextUiTracks[0]?.id ?? options.activeTrackId, options.shuffleEnabled));
     setLibraryMeta({
       roots: result.library?.roots ?? [scanPath],
       updatedAt: result.library?.updatedAt ?? new Date().toISOString(),
     });
-    if (nextTracks[0]) options.onTrackScanned(nextTracks[0].id);
+    // Read the latest selection after the async scan. Adding a folder must
+    // not interrupt an existing session, even if it began during the scan.
+    const trackCount = result.scannedCount ?? result.tracks?.length ?? nextTracks.length;
+    const firstId = result.firstTrackId ?? result.tracks?.[0]?.id;
+    if (trackCount && firstId && options.getActiveTrack().id === "idle" &&
+        nextUiTracks.some(track => track.id === firstId)) {
+      options.setPlayQueueIds(() => materializeQueueIds(nextUiTracks, firstId, options.shuffleEnabled));
+      options.onTrackScanned(firstId);
+    }
     if (scanOptions.openLibrary !== false) options.onLibraryOpened();
-    options.onScanProgress?.({ phase: "complete", processed: nextUiTracks.length, total: nextUiTracks.length, status: "complete" });
-    return { folderPath: scanPath, trackCount: nextUiTracks.length };
+    return { folderPath: scanPath, trackCount };
   }
 
   async function scanCdLibrary(qualityMode: "high" | "low") {
@@ -138,7 +135,9 @@ export function useLocalLibrary(options: {
     warmLocalCoverCache(nextUiTracks);
     setLibraryMeta({ roots: library.roots, updatedAt: library.updatedAt });
     if (!library.roots.length) setFolderName("未选择");
-    options.setPlayQueueIds(() => materializeQueueIds(nextUiTracks, nextUiTracks[0]?.id ?? options.activeTrackId, options.shuffleEnabled));
+    const retained = new Set(nextUiTracks.map((track) => track.id));
+    const removed = new Set(localTracks.filter((track) => !retained.has(track.id)).map((track) => track.id));
+    if (removed.size) options.setPlayQueueIds((ids) => ids.filter((id) => !removed.has(id)));
     return library;
   }
 

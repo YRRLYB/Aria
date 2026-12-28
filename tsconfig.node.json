@@ -12,5 +12,12 @@
     "noEmit": true,
     "strict": true
   },
-  "include": ["vite.config.ts"]
+  "include": [
+    "vite.config.ts",
+    "scripts/test-profile.ts",
+    "server/**/*.ts",
+    "packages/plugin-sdk/index.ts",
+    "packages/plugin-*/src/**/*.ts"
+  ],
+  "exclude": ["server/**/*.test.ts"]
 }

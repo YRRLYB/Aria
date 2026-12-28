@@ -384,4 +384,66 @@ describe("native mpv output", () => {
     expect(settled.paused).toBe(false);
     expect(ensureSpy).not.toHaveBeenCalled();
   });
+
+  it("emits error on end-file error, ignores stale end-file during load, and restores volume after interrupted micro-fade", async () => {
+    const events = [];
+    const engine = new MpvAudioEngine({ app: { isPackaged: false }, writeLog: vi.fn(), sendEvent: (e) => events.push(e) });
+    engine.process = { killed: false };
+    engine.socket = { destroyed: false };
+    engine.state.active = false;
+    engine.state.trackId = "incoming";
+
+    // Stale end-file from outgoing track while incoming is loading must be ignored.
+    engine.handleMessage({ event: "end-file", reason: "eof" });
+    expect(events).toHaveLength(0);
+
+    // Active track failing with reason: "error" must emit kind: "error" with file_error.
+    engine.state.active = true;
+    engine.handleMessage({ event: "end-file", reason: "error", file_error: "loading failed" });
+    expect(events.at(-1)).toMatchObject({ kind: "error", reason: "loading failed" });
+
+    // Interrupted fade-out followed by immediate resume must restore mpv volume.
+    engine.state.active = true;
+    engine.state.paused = false;
+    engine.state.volume = 68;
+    const calls = [];
+    engine.command = vi.fn().mockImplementation(async (...args) => {
+      calls.push(args);
+      return null;
+    });
+    const fadeOut = engine.setPaused(true, { fadeMs: 100 });
+    await Promise.resolve();
+    const resume = engine.setPaused(false, { fadeMs: 100 });
+    await Promise.all([fadeOut, resume]);
+    expect(calls).toContainEqual(["set_property", "volume", 68]);
+    expect(engine.state.paused).toBe(false);
+  });
+
+  it("clears stale appended entries in loadNext/clearNext and honors 1500ms hidden progress throttle", async () => {
+    const events = [];
+    const engine = new MpvAudioEngine({ app: { isPackaged: false }, writeLog: vi.fn(), sendEvent: (e) => events.push(e) });
+    engine.process = { killed: false };
+    engine.socket = { destroyed: false };
+    engine.state.active = true;
+    engine.command = vi.fn().mockResolvedValue(null);
+
+    await engine.loadNext({ trackId: "b", url: "https://cdn.example/b.flac" });
+    await engine.loadNext({ trackId: "c", url: "https://cdn.example/c.flac" });
+    expect(engine.command).toHaveBeenCalledWith("playlist-clear");
+    expect(engine.pendingAutoAdvance).toEqual({ trackId: "c", url: "https://cdn.example/c.flac" });
+
+    await engine.clearNext();
+    expect(engine.pendingAutoAdvance).toBeNull();
+
+    // Hidden window throttle: routine 0.3s step within 1500ms must not emit.
+    engine.setWindowVisible(false);
+    engine.lastProgressEmitAt = Date.now();
+    engine.lastEmittedPosition = 10;
+    events.length = 0;
+    engine.handleMessage({ event: "property-change", name: "time-pos", data: 10.35 });
+    expect(events).toHaveLength(0);
+    // Genuine seek (>= 2s jump) still emits immediately even while hidden.
+    engine.handleMessage({ event: "property-change", name: "time-pos", data: 25 });
+    expect(events).toHaveLength(1);
+  });
 });

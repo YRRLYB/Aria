@@ -1,15 +1,28 @@
 // Windows integration test using the OS media-session API and the real player.
-// npm run build:desktop && node scripts/test-desktop.cjs [--resources release/win-unpacked/resources]
+// npm run build:desktop && node scripts/test-desktop.cjs [--resources release/win-unpacked/resources] [--system-only]
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const assert = require("node:assert/strict");
+const { seedPlayerOnReload } = require("./lib/seed-player.cjs");
 const root = path.resolve(__dirname, "..");
 
 if (process.versions.electron) {
   const { app, BrowserWindow } = require("electron");
   app.setPath("userData", process.env.ARIA_SMOKE_PROFILE);
+  if (process.env.ARIA_SMOKE_SYSTEM_ONLY === "1") {
+    app.commandLine.appendSwitch("mute-audio");
+    // Exercise the production import IPC. Only the OS folder picker is replaced.
+    require("electron").dialog.showOpenDialog = async (_parent, options) => {
+      if (options?.buttonLabel !== "仅本次读取") return { canceled: true, filePaths: [] };
+      return { canceled: false, filePaths: [process.env.ARIA_SMOKE_MEDIA] };
+    };
+    app.on("browser-window-created", (_event, window) => {
+      window.show = window.focus = () => {};
+      window.webContents.setBackgroundThrottling(false);
+    });
+  }
   const setId = app.setAppUserModelId.bind(app);
   app.setAppUserModelId = () => setId(process.env.ARIA_SMOKE_APP_ID);
   const setDetails = BrowserWindow.prototype.setAppDetails;
@@ -76,7 +89,11 @@ async function main() {
     await new Promise((resolve) => socket.close(resolve)); return port;
   }
   const debugPort = await freePort();
+  const systemOnly = process.argv.includes("--system-only");
   const env = { ...process.env, ARIA_SMOKE_PROFILE: path.join(testDir, "profile"), ARIA_SMOKE_APP_ID: appId,
+    ARIA_SMOKE_MEDIA: path.join(testDir, "Songs"),
+    ARIA_SMOKE_SYSTEM_ONLY: systemOnly ? "1" : "0", ARIA_REMOTE_ENABLED: "0",
+    ARIA_PLUGIN_CATALOG_URL: "", ARIA_PLUGIN_KILLSWITCH_URL: "",
     ARIA_API_PORT: String(await freePort()), ARIA_DEV_SERVER_URL: base };
   delete env.ELECTRON_RUN_AS_NODE;
   const resourceIndex = process.argv.indexOf("--resources");
@@ -142,11 +159,19 @@ async function main() {
         : `location.origin===${JSON.stringify(base)}`;
       for (let attempt = 0; attempt < 60; attempt += 1) {
         try {
-          if (await evaluate(`${expectedLocation} && document.readyState==='complete' && Boolean(document.querySelector('.app-navigation')) && Boolean(window.ariaDesktop?.nativeAudio)`)) return;
+          if (await evaluate(`!window.__reloading && ${expectedLocation} && document.readyState==='complete' && Boolean(document.querySelector('.app-navigation')) && Boolean(window.ariaDesktop?.nativeAudio)`)) return;
         } catch {}
         await delay(200);
       }
       throw new Error("Application renderer did not finish loading");
+    }
+    async function reloadWithQueue(player, settings) {
+      await seedPlayerOnReload(evaluate, player, settings);
+      // The desktop navigation guard blocks renderer-initiated navigation.
+      // Reload from the test host and wait for a new document, not a timer.
+      await evaluate("window.__reloading = true");
+      ws.send(JSON.stringify({ id: ++requestId, method: "Page.reload", params: {} }));
+      await waitForRenderer();
     }
     async function waitForBackend() {
       // The renderer can mount while the bundled backend is still starting;
@@ -195,13 +220,11 @@ async function main() {
       cover: "#555", accent: "#777", waveform: [], lyrics: [], lyricStatus: "missing",
     }));
     const report = [];
-    for (const mode of ["system", "shared", "exclusive", "system"]) {
+    for (const mode of systemOnly ? ["system"] : ["system", "shared", "exclusive", "system"]) {
       await evaluate("window.ariaDesktop.showApp()");
       const player = { activeTrackId: tracks[0].id, activeTrackSnapshot: tracks[0], playQueueIds: tracks.map((track) => track.id), playQueueSnapshots: tracks, volume: 1, activeView: "home" };
       const settings = { outputMode: mode, sinkId: "default", gaplessEnabled: false, hifiEnabled: true, exclusiveMode: mode === "exclusive" };
-      await evaluate(`localStorage.setItem('aria-player-state', ${JSON.stringify(JSON.stringify(player))}); localStorage.setItem('aria-audio-settings', ${JSON.stringify(JSON.stringify(settings))}); setTimeout(() => location.reload(), 100)`);
-      await delay(600);
-      await waitForRenderer();
+      await reloadWithQueue(player, settings);
       const first = await card("SMTC Test One", "Paused");
       await evaluate("window.__nativeEvents = []; window.ariaDesktop.nativeAudio.onEvent(event => { window.__nativeEvents.push(event); if(window.__nativeEvents.length > 100) window.__nativeEvents.shift(); })");
       assert.equal(first.artist, "Aria Test Artist"); assert.equal(first.album, "Aria Test Album");
@@ -249,12 +272,11 @@ async function main() {
       console.log(`PASS ${mode}: metadata, changed/missing artwork, play/pause, queue, background`);
     }
     // Exercise native EOF without issuing a renderer "next" command.
-    for (const repeat of [false, true]) {
+    for (const repeat of systemOnly ? [] : [false, true]) {
       await evaluate("window.ariaDesktop.showApp()");
       const player = { activeTrackId: tracks[0].id, activeTrackSnapshot: tracks[0], playQueueIds: tracks.map((track) => track.id), playQueueSnapshots: tracks, volume: 1, activeView: "home", repeatMode: repeat ? "one" : "all" };
       const settings = { outputMode: "shared", sinkId: "default", gaplessEnabled: !repeat, hifiEnabled: true, exclusiveMode: false };
-      await evaluate(`localStorage.setItem('aria-player-state', ${JSON.stringify(JSON.stringify(player))}); localStorage.setItem('aria-audio-settings', ${JSON.stringify(JSON.stringify(settings))}); setTimeout(() => location.reload(), 100)`);
-      await delay(600); await waitForRenderer();
+      await reloadWithQueue(player, settings);
       await card("SMTC Test One", "Paused");
       await command("play"); await card("SMTC Test One", "Playing"); await delay(800);
       // Reloads can take longer than the media card appears; wait for the
@@ -273,6 +295,55 @@ async function main() {
       await command("pause");
       report.push({ test: repeat ? "repeat-one" : "gapless-advance", passed: true });
       console.log(`PASS ${repeat ? "repeat-one" : "gapless advance"}: native EOF and media card`);
+    }
+    if (systemOnly) {
+      const media = env.ARIA_SMOKE_MEDIA;
+      fs.mkdirSync(media);
+      fs.writeFileSync(path.join(media, "theme.wav"), wav);
+      fs.writeFileSync(path.join(media, "effect.wav"), Buffer.from("not a song"));
+      fs.writeFileSync(path.join(media, "cover.png"), covers[1]);
+      for (const mode of ["easy", "hard"]) {
+        fs.writeFileSync(path.join(media, mode + ".osu"),
+          '[General]\nAudioFilename: theme.wav\n[Metadata]\nTitleUnicode: 星夜\nArtist: 山谷\n[Events]\n0,0,"cover.png",0,0');
+      }
+      await evaluate("window.ariaDesktop.showApp()");
+      const waitFor = async condition => {
+        for (let i = 0; i < 110; i++) {
+          if (await evaluate("Boolean(" + condition + ")")) return;
+          await delay(100);
+        }
+        throw new Error("Not ready: " + condition + " " + await evaluate("document.body.innerText.slice(-380)"));
+      };
+      const press = async label => {
+        const target = `Array.from(document.querySelectorAll("button")).find(b=>b.getClientRects().length && !b.disabled &&
+          (b.getAttribute("aria-label") || b.innerText.trim()) === ${JSON.stringify(label)})`;
+        await waitFor(target);
+        await evaluate(target + ".click()");
+      };
+      await press("插件中心");
+      await press("开发工作台");
+      await press("本地媒体");
+      await press("试跑");
+      await waitFor("document.querySelector('.bench-output')?.textContent.includes('audioId')");
+      await press("安装本地插件");
+      await press("选择文件夹");
+      await waitFor("document.body.innerText.includes('已识别 1 首歌曲')");
+      const lib = await fetch(apiBase + "/api/library").then(r => r.json());
+      const added = lib.tracks.filter(track => track.title === "星夜");
+      assert.equal(added.length, 1);
+      const endpoint = apiBase + "/api/library/tracks/" + added[0].id;
+      const bitmap = await fetch(endpoint + "/cover?size=320");
+      assert.equal(bitmap.headers.get("content-type"), "image/webp");
+      const range = await fetch(endpoint + "/stream", { headers: { Range: "bytes=0-43" } });
+      assert.equal(range.status, 206);
+      assert.equal((await range.arrayBuffer()).byteLength, 44);
+      await press("本地音乐");
+      await waitFor("document.querySelector('.library-albums')?.innerText.includes('osu!')");
+      await evaluate("Array.from(document.querySelectorAll('.library-albums button')).find(b=>b.innerText.includes('osu!')).click()");
+      await press("播放专辑");
+      await waitFor("!document.querySelector('audio').paused && document.querySelector('audio').currentTime > 0.2");
+      assert.ok((await evaluate("document.querySelector('audio').src")).includes(added[0].id));
+      console.log("PASS QuickJS template preview, install, folder import, metadata, artwork, Range and playback");
     }
     fs.writeFileSync(path.join(testDir, "results.json"), JSON.stringify(report, null, 2));
     console.log(`Results: ${testDir}`);

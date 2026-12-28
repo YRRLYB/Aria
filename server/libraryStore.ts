@@ -34,6 +34,10 @@ let pendingWrite: Promise<unknown> = Promise.resolve();
 
 async function readRawLibrary(): Promise<LibraryIndex> {
   await pendingWrite.catch(() => undefined);
+  return loadLibraryIndex();
+}
+
+async function loadLibraryIndex(): Promise<LibraryIndex> {
   try {
     const fileStat = await stat(libraryPath);
     if (
@@ -89,7 +93,7 @@ async function resolveLibraryWithIndex(): Promise<{ library: LibraryIndex; byId:
       recoveredAlbum !== track.album && track.path
         ? stripTrackPrefix(path.basename(track.path, path.extname(track.path)))
         : track.title;
-    const merged: ScannedTrack = {
+    const merged: ScannedTrack = !override && recoveredAlbum === track.album && !track.metadata ? track : {
       ...track,
       title: override?.title ?? recoveredTitle,
       artist: override?.artist ?? track.artist,
@@ -118,11 +122,16 @@ export async function readLibrary(): Promise<LibraryIndex> {
   return (await resolveLibraryWithIndex()).library;
 }
 
-export function writeLibrary(library: LibraryIndex): Promise<void> {
+// Serialize the whole read/modify/write operation. Queuing only the rename
+// loses a root when two watchers finish scanning against the same old index.
+function updateLibrary(update: (current: LibraryIndex) => LibraryIndex): Promise<void> {
   const operation = pendingWrite.catch(() => undefined).then(async () => {
+    const current = await loadLibraryIndex();
+    const library = update(current);
+    if (library === current && current !== defaultLibrary) return;
     await mkdir(dataDir, { recursive: true });
     const temporary = `${libraryPath}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(library, null, 2), "utf8");
+    await writeFile(temporary, JSON.stringify(library), { encoding: "utf8", mode: 0o600 });
     await rename(temporary, libraryPath);
     try {
       const fileStat = await stat(libraryPath);
@@ -141,6 +150,10 @@ export function writeLibrary(library: LibraryIndex): Promise<void> {
   return operation;
 }
 
+export function writeLibrary(library: LibraryIndex): Promise<void> {
+  return updateLibrary(() => library);
+}
+
 async function readOriginalTracks() {
   return (await readRawLibrary()).tracks;
 }
@@ -152,37 +165,38 @@ export async function readOriginalTracksForRoot(root: string): Promise<ScannedTr
 }
 
 export async function replaceLibraryRoot(root: string, tracks: ScannedTrack[]) {
-  const current = await readRawLibrary();
   const normalizedRoot = normalizeLibraryRoot(root);
-  const normalizedTracks = tracks.map((track) => ({
-    ...track,
-    libraryRoot: track.libraryRoot ?? normalizedRoot,
-  }));
-  const nextTracks = [
-    ...current.tracks.filter((track) => !trackMatchesRoot(track, normalizedRoot)),
-    ...normalizedTracks,
-  ];
-  const roots = Array.from(
-    new Set([...current.roots.filter((item) => normalizeLibraryRoot(item) !== normalizedRoot), normalizedRoot]),
-  );
-  const next: LibraryIndex = {
-    updatedAt: new Date().toISOString(),
-    roots,
-    tracks: nextTracks,
-  };
-  await writeLibrary(next);
+  await updateLibrary((current) => {
+    // Unchanged files retain their raw objects in scanMusicFolder. Compare
+    // inside the write queue so a concurrent root update is never lost.
+    let index = 0;
+    let unchanged = current.roots.includes(normalizedRoot);
+    const retained: ScannedTrack[] = [];
+    for (const existing of current.tracks) {
+      if (trackMatchesRoot(existing, normalizedRoot)) {
+        if (tracks[index++] !== existing) unchanged = false;
+      } else retained.push(existing);
+    }
+    if (unchanged && index === tracks.length) return current;
+    for (const track of tracks) {
+      retained.push(track.libraryRoot ? track : { ...track, libraryRoot: normalizedRoot });
+    }
+    return {
+      updatedAt: new Date().toISOString(),
+      roots: Array.from(new Set([...current.roots.map(normalizeLibraryRoot), normalizedRoot])),
+      tracks: retained,
+    };
+  });
   return readLibrary();
 }
 
 export async function removeLibraryRoot(root: string) {
   const normalizedRoot = normalizeLibraryRoot(root);
-  const current = await readRawLibrary();
-  const next: LibraryIndex = {
+  await updateLibrary((current) => ({
     updatedAt: new Date().toISOString(),
     roots: current.roots.filter((item) => normalizeLibraryRoot(item) !== normalizedRoot),
     tracks: current.tracks.filter((track) => !trackMatchesRoot(track, normalizedRoot)),
-  };
-  await writeLibrary(next);
+  }));
   return readLibrary();
 }
 
@@ -191,7 +205,7 @@ export function normalizeLibraryRoot(root: string) {
 }
 
 function trackMatchesRoot(track: ScannedTrack, root: string) {
-  if (track.libraryRoot) return normalizeLibraryRoot(track.libraryRoot) === root;
+  if (track.libraryRoot) return track.libraryRoot === root || normalizeLibraryRoot(track.libraryRoot) === root;
   if (root.startsWith("cd:")) return track.path.startsWith(`${root}:`) || track.path.startsWith(root);
   const relative = path.relative(root, path.resolve(track.path));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -209,16 +223,14 @@ export async function findTrack(trackId: string) {
 
 export async function upsertLibraryTracks(tracks: ScannedTrack[]): Promise<LibraryIndex> {
   if (!tracks.length) return readLibrary();
-  const current = await readRawLibrary();
-  const byId = new Map(current.tracks.map((track) => [track.id, track]));
-  for (const track of tracks) {
-    byId.set(track.id, track);
-  }
-  const next: LibraryIndex = {
-    updatedAt: new Date().toISOString(),
-    roots: current.roots,
-    tracks: [...byId.values()],
-  };
-  await writeLibrary(next);
+  await updateLibrary((current) => {
+    const byId = new Map(current.tracks.map((track) => [track.id, track]));
+    for (const track of tracks) byId.set(track.id, track);
+    return {
+      updatedAt: new Date().toISOString(),
+      roots: current.roots,
+      tracks: [...byId.values()],
+    };
+  });
   return readLibrary();
 }

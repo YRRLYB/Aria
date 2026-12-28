@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, Link2, ListMusic, LoaderCircle, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, GripVertical, Link2, ListMusic, LoaderCircle, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "@/components/icons/controls";
 import { AriaSelect } from "@/components/ui/aria-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,11 +8,13 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
 import type { LocalPlaylist, LocalPlaylistRemoteRef, PlaylistInsertPosition } from "@/lib/localPlaylists";
-import { resolveLocalPlaylistTracks } from "@/lib/localPlaylists";
+import { indexPlaylistTracks, resolveLocalPlaylistTracks } from "@/lib/localPlaylists";
+import { findUnavailableTracks } from "@/lib/playlistRescue";
 import { findPlaylistDuplicates } from "@/lib/playlistDedup";
 import { providerTrackToUiTrack } from "@/lib/trackMappers";
 import { formatAudioDetail } from "@/lib/playerPresentation";
 import { useVirtualRows } from "@/lib/virtualRows";
+import { cn } from "@/lib/utils";
 import { PlaylistTrackBrowser, type PickerPlaylistCatalog } from "./PlaylistTrackBrowser";
 import { CopyableTrackText, CoverArt, EmptyState } from "./shared";
 import { SourceBadge } from "./SourceLogos";
@@ -36,6 +38,12 @@ export type LocalPlaylistSurfaceProps = {
   onPickTrack: (id: string, queue?: Track[]) => void;
   pickerCatalog?: Omit<PickerPlaylistCatalog, "allTracks">;
   headerTabs?: ReactNode;
+  enabledOnlineSources?: ReadonlySet<string> | null;
+  rescuedTrackIds?: ReadonlySet<string> | null;
+  onRescueTrack?: (track: Track) => void;
+  onBatchRescueTracks?: (tracks: Track[]) => void;
+  batchRescueBusy?: boolean;
+  batchRescueSummary?: string | null;
 };
 
 export function LocalPlaylistSurface(props: LocalPlaylistSurfaceProps) {
@@ -57,7 +65,7 @@ function LocalPlaylistGallery({
   const [name, setName] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const confirm = useConfirm();
-  const fileTracks = useMemo(() => allTracks, [allTracks]);
+  const fileTracks = useMemo(() => indexPlaylistTracks(allTracks), [allTracks]);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -89,14 +97,14 @@ function LocalPlaylistGallery({
           <Button type="submit" size="sm" disabled={!name.trim()}>创建并添加歌曲</Button>
         </form>
       )}
-      <div className="mt-5 grid gap-3.5 md:grid-cols-3">
+      <div className="playlist-shelf mt-5">
         {playlists.map((playlist) => {
           const coverTrack = resolveLocalPlaylistTracks(playlist, fileTracks)[0];
           return (
             <div key={playlist.id} className="group relative">
-              <button type="button" className="aria-flat-tile flex h-full w-full flex-col rounded-2xl p-4 text-left" onClick={() => onOpen(playlist.id)}>
-                {coverTrack ? <CoverArt track={coverTrack} className="size-14 rounded-xl" /> : <span className="flex size-14 items-center justify-center rounded-xl bg-violet-100 text-violet-600"><ListMusic className="size-6" /></span>}
-                <h2 className="mt-5 line-clamp-2 break-words pr-8 text-lg font-semibold leading-snug">{playlist.name}</h2>
+              <button type="button" className="aria-flat-tile playlist-tile" onClick={() => onOpen(playlist.id)}>
+                {coverTrack ? <CoverArt track={coverTrack} className="playlist-art" unshaded /> : <span className="playlist-art playlist-empty-art"><ListMusic className="size-6" /></span>}
+                <h2 className="playlist-title line-clamp-2 break-words">{playlist.name}</h2>
                 <div className="mt-2 flex items-center justify-between gap-2 text-xs text-neutral-500">
                   <span>{playlist.trackIds.length} 首</span>
                   <span>{playlist.remoteRef ? "B站同步歌单" : "Aria 歌单"}</span>
@@ -122,7 +130,7 @@ function LocalPlaylistGallery({
           );
         })}
       </div>
-      {!playlists.length && <EmptyState text={fileTracks.length ? "还没有 Aria 歌单。点击“新建”，然后从本地或在线曲库中挑选歌曲。" : "先扫描本地文件夹或登录在线音源，再创建只属于你的 Aria 歌单。"} />}
+      {!playlists.length && <EmptyState text={allTracks.length ? "还没有 Aria 歌单。点击“新建”，然后从本地或在线曲库中挑选歌曲。" : "先扫描本地文件夹或登录在线音源，再创建只属于你的 Aria 歌单。"} />}
     </div>
   );
 }
@@ -142,6 +150,12 @@ export function LocalPlaylistDetail({
   onPickTrack,
   pickerCatalog,
   backLabel = "返回 Aria 歌单",
+  enabledOnlineSources,
+  rescuedTrackIds,
+  onRescueTrack,
+  onBatchRescueTracks,
+  batchRescueBusy = false,
+  batchRescueSummary,
 }: LocalPlaylistSurfaceProps & { playlist: LocalPlaylist; backLabel?: string }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -154,6 +168,14 @@ export function LocalPlaylistDetail({
   const virtual = useVirtualRows({ count: selectedTracks.length, rowHeight: 80, overscan: 8 });
   const selectedIds = useMemo(() => new Set(playlist.trackIds), [playlist.trackIds]);
   const dedup = useMemo(() => findPlaylistDuplicates(selectedTracks), [selectedTracks]);
+  const unavailableTracks = useMemo(
+    () => findUnavailableTracks(selectedTracks, enabledOnlineSources, rescuedTrackIds),
+    [selectedTracks, enabledOnlineSources, rescuedTrackIds],
+  );
+  const unavailableIdSet = useMemo(
+    () => new Set(unavailableTracks.map((track) => track.id)),
+    [unavailableTracks],
+  );
 
   function moveTrack(trackId: string, destination: number) {
     if (!onReorder) return;
@@ -195,9 +217,9 @@ export function LocalPlaylistDetail({
         <div className="flex items-center justify-between gap-3">
           <Button variant="ghost" size="sm" onClick={onClose}><ArrowLeft />{backLabel}</Button>
         </div>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="playlist-overview">
           <div className="flex min-w-0 items-center gap-4">
-            {selectedTracks[0] ? <CoverArt track={selectedTracks[0]} className="size-20 shrink-0 rounded-2xl" /> : <span className="flex size-20 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-600"><ListMusic /></span>}
+            {selectedTracks[0] ? <CoverArt track={selectedTracks[0]} className="playlist-detail-art shrink-0 rounded-2xl" /> : <span className="playlist-detail-art flex shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-600"><ListMusic /></span>}
             <div className="min-w-0">
               {renaming ? (
                 <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); saveName(); }}>
@@ -206,7 +228,7 @@ export function LocalPlaylistDetail({
                 </form>
               ) : (
                 <button type="button" className="flex max-w-full items-center gap-2 text-left" title="重命名歌单" onClick={() => { setName(playlist.name); setRenaming(true); }}>
-                  <h1 className="break-words text-2xl font-semibold sm:text-3xl">{playlist.name}</h1><Pencil className="size-4 shrink-0 text-neutral-400" />
+              <h1 className="min-w-0 truncate text-2xl font-semibold sm:text-3xl" title={playlist.name}>{playlist.name}</h1><Pencil className="size-4 shrink-0 text-neutral-400" />
                 </button>
               )}
               <p className="mt-1.5 text-xs text-neutral-500">{playlist.remoteRef ? "引用自B站 · 可同步" : "本机歌单"} · {selectedTracks.length} 首可播放{playlist.trackIds.length !== selectedTracks.length ? ` · ${playlist.trackIds.length - selectedTracks.length} 首文件暂不可用` : ""}{playlist.remoteRef?.syncedAt ? ` · 上次同步 ${new Date(playlist.remoteRef.syncedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}</p>
@@ -214,6 +236,18 @@ export function LocalPlaylistDetail({
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button size="sm" onClick={() => setPickerOpen(true)}><Plus />添加歌曲</Button>
+            {unavailableTracks.length > 0 && onBatchRescueTracks && (
+              <Button
+                variant="glass"
+                size="sm"
+                disabled={batchRescueBusy}
+                title="利用曲目元数据快照批量跨源匹配可用音源"
+                onClick={() => onBatchRescueTracks(unavailableTracks)}
+              >
+                {batchRescueBusy ? <LoaderCircle className="animate-spin" /> : <ArrowLeftRight />}
+                一键批量换源 ({unavailableTracks.length})
+              </Button>
+            )}
             {dedup.removableTracks.length > 0 && (
               <Button
                 variant="glass"
@@ -249,12 +283,14 @@ export function LocalPlaylistDetail({
           </div>
         </div>
         {syncError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600">{syncError}</p>}
+        {batchRescueSummary && <p className="rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700">{batchRescueSummary}</p>}
       </div>
       <div ref={virtual.containerRef} className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="relative" style={{ height: virtual.totalHeight }}>
           {virtual.rows.map(({ index, offsetTop }) => {
             const track = selectedTracks[index];
             if (!track) return null;
+            const sourceUnavailable = unavailableIdSet.has(track.id);
             return (
               <div
                 key={track.id}
@@ -279,7 +315,10 @@ export function LocalPlaylistDetail({
                   draggedId.current = null;
                 }}
                 onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onPickTrack(track.id, selectedTracks); } }}
-                className="aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[2rem_3rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left"
+                className={cn(
+                  "aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left",
+                  sourceUnavailable && "opacity-65",
+                )}
                 style={{ top: offsetTop }}
                 data-track-context-row="true"
                 onClick={() => onPickTrack(track.id, selectedTracks)}
@@ -292,15 +331,34 @@ export function LocalPlaylistDetail({
                 ) : (
                   <span className="text-center text-sm text-neutral-400">{index + 1}</span>
                 )}
-                <CoverArt track={track} className="size-12 rounded-xl" />
+                <CoverArt track={track} className="size-14 rounded-xl" />
                 <div className="min-w-0">
                   <p className="truncate font-semibold" title={track.title}><CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText></p>
                   <p className="truncate text-sm text-neutral-500" title={`${track.artist} · ${track.album}`}>{track.artist} · {track.album}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {sourceUnavailable && (
+                    <Badge className="h-6 border-amber-500/25 bg-amber-500/12 px-2 text-[11px] text-amber-700">
+                      来源插件未启用
+                    </Badge>
+                  )}
                   <SourceBadge source={track.source} compact />
                   <Badge className="hidden shrink-0 whitespace-nowrap md:inline-flex">{formatAudioDetail(track)}</Badge>
                   <span className="hidden shrink-0 text-sm tabular-nums text-neutral-500 sm:inline">{track.duration}</span>
+                  {sourceUnavailable && onRescueTrack && (
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      title="通过元数据快照跨源换源"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onRescueTrack(track);
+                      }}
+                    >
+                      <ArrowLeftRight className="size-3.5" />
+                      换源
+                    </Button>
+                  )}
                   {onReorder && (
                     <>
                       <Button variant="ghost" size="icon" title="上移" aria-label={`上移 ${track.title}`} disabled={index === 0} onClick={(event) => { event.stopPropagation(); moveTrack(track.id, index - 1); }}><ArrowUp className="size-3.5" /></Button>
@@ -494,11 +552,11 @@ export function LocalTrackPickerDialog({
 
   return (
     <dialog ref={dialogRef} aria-labelledby="local-track-picker-title" onCancel={(event) => { event.preventDefault(); onClose(); }} className="fixed inset-0 z-50 m-auto hidden h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-black/28 p-4 backdrop:bg-transparent open:flex dark:bg-black/52" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="aria-canvas-sheet flex h-[82vh] max-h-[780px] w-full max-w-3xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6">
+      <section className="aria-canvas-sheet flex h-[88vh] max-h-[860px] w-full max-w-[900px] flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6">
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div>
             <h2 id="local-track-picker-title" className="text-xl font-semibold">添加歌曲到歌单</h2>
-            <p className="mt-1 text-xs text-neutral-500">可从其他歌单、已有曲库或跨源搜索中可视化挑选，点击顺序即为加入顺序。</p>
+            <p className="mt-1 text-xs text-neutral-500">从歌单、曲库或搜索结果中选择歌曲，按选择顺序加入。</p>
           </div>
           <Button variant="ghost" size="icon" aria-label="关闭选歌窗口" onClick={onClose}><X /></Button>
         </div>

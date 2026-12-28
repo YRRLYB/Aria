@@ -1,5 +1,6 @@
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
+import { getSourceLabel } from "./trackLabels";
 
 export type CrossSourceCandidate = {
   track: Track;
@@ -346,5 +347,7 @@ export function crossSourceNameLabel(source: Track["source"]): string {
       return "Navidrome";
     case "webdav":
       return "WebDAV";
+    default:
+      return getSourceLabel(source);
   }
 }

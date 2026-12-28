@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { ArtworkImage } from "./ArtworkImage";
+import { ArtistPortraitContext } from "@/hooks/useArtistPortraits";
 import type { Track } from "@/data/music";
 import { copyArtworkToClipboard, copyTrackTextToClipboard, type TrackCopyField } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
@@ -12,73 +13,6 @@ type CoverLoadState = "loading" | "ready" | "error";
 // poster before discovering that the same cover was already loaded elsewhere.
 const coverLoadStates = new Map<string, CoverLoadState>();
 const maxCoverLoadStates = 96;
-
-// Player-size artwork decodes through an offscreen bitmap so oversized covers
-// (embedded FLAC artwork can exceed 3000px) shrink before they reach
-// Chromium's decoded image cache. Only a few object URLs are retained; the
-// rest are revoked after a grace period so exiting panels keep painting.
-const maxBoundedCoverPixels = 768;
-const maxBoundedCoverEntries = 4;
-const boundedCoverUrlGraceMs = 60_000;
-const boundedCoverUrls = new Map<string, string>();
-const pendingBoundedCoverUrls = new Map<string, Promise<string | null>>();
-
-export function getBoundedCoverUrl(url?: string | null, size = 768): Promise<string | null> {
-  if (!url) return Promise.resolve(null);
-  const requestedSize = Math.max(128, Math.min(maxBoundedCoverPixels, Math.round(size)));
-  // NetEase CDN thumbnails top out at 512 for player surfaces; local covers
-  // can use the full bounded size so embedded artwork keeps its detail.
-  url = sizedCoverUrl(cachedArtworkUrl(url, Math.min(512, requestedSize)), requestedSize)!;
-  const cached = boundedCoverUrls.get(url);
-  if (cached) {
-    boundedCoverUrls.delete(url);
-    boundedCoverUrls.set(url, cached);
-    return Promise.resolve(cached);
-  }
-
-  const pending = pendingBoundedCoverUrls.get(url);
-  if (pending) return pending;
-
-  const request = (async () => {
-    try {
-      const response = await fetch(url, { mode: "cors" });
-      if (!response.ok) return url;
-      const bitmap = await createImageBitmap(await response.blob());
-      try {
-        if (bitmap.width <= maxBoundedCoverPixels && bitmap.height <= maxBoundedCoverPixels) return url;
-
-        const scale = Math.min(1, maxBoundedCoverPixels / Math.max(bitmap.width, bitmap.height));
-        const width = Math.max(1, Math.round(bitmap.width * scale));
-        const height = Math.max(1, Math.round(bitmap.height * scale));
-        const canvas = new OffscreenCanvas(width, height);
-        const context = canvas.getContext("2d");
-        if (!context) return url;
-        context.drawImage(bitmap, 0, 0, width, height);
-        const encoded = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
-        const boundedUrl = URL.createObjectURL(encoded);
-        boundedCoverUrls.set(url, boundedUrl);
-        while (boundedCoverUrls.size > maxBoundedCoverEntries) {
-          const oldest = boundedCoverUrls.keys().next().value;
-          if (oldest === undefined) break;
-          const staleUrl = boundedCoverUrls.get(oldest);
-          boundedCoverUrls.delete(oldest);
-          if (staleUrl) window.setTimeout(() => URL.revokeObjectURL(staleUrl), boundedCoverUrlGraceMs);
-        }
-        return boundedUrl;
-      } finally {
-        bitmap.close();
-      }
-    } catch {
-      return url;
-    }
-  })();
-
-  pendingBoundedCoverUrls.set(url, request);
-  void request.finally(() => {
-    if (pendingBoundedCoverUrls.get(url) === request) pendingBoundedCoverUrls.delete(url);
-  });
-  return request;
-}
 
 function markCoverReady(url?: string | null) {
   if (!url) return;
@@ -135,37 +69,38 @@ export function ArtistAvatar({
   name,
   avatarUrl,
   fallbackUrl = null,
+  lookup = true,
   className,
 }: {
   name: string;
   avatarUrl: string | null;
   fallbackUrl?: string | null;
+  lookup?: boolean;
   className?: string;
 }) {
-  const [primaryFailed, setPrimaryFailed] = useState(false);
-  const [fallbackFailed, setFallbackFailed] = useState(false);
+  const watch = useContext(ArtistPortraitContext);
+  const root = useRef<HTMLDivElement>(null);
+  const [primaryFailed, setPrimaryFailed] = useState<string>();
+  const [fallbackFailed, setFallbackFailed] = useState<string>();
   const primarySrc = cachedArtworkUrl(avatarUrl);
-  const secondarySrc = cachedArtworkUrl(fallbackUrl);
+  const secondarySrc = sizedCoverUrl(cachedArtworkUrl(fallbackUrl), 320);
 
   useEffect(() => {
-    setPrimaryFailed(false);
-  }, [avatarUrl]);
-
-  useEffect(() => {
-    setFallbackFailed(false);
-  }, [fallbackUrl]);
+    if (watch && lookup && root.current && name.trim()) return watch(root.current, name);
+  }, [watch, lookup, name]);
 
   const activeSrc =
-    primarySrc && !primaryFailed
-      ? { src: primarySrc, raw: avatarUrl, onFail: () => setPrimaryFailed(true) }
-      : secondarySrc && !fallbackFailed
-        ? { src: secondarySrc, raw: fallbackUrl, onFail: () => setFallbackFailed(true) }
+    primarySrc && primarySrc !== primaryFailed
+      ? { src: primarySrc, raw: avatarUrl, onFail: () => setPrimaryFailed(primarySrc) }
+      : secondarySrc && secondarySrc !== fallbackFailed
+        ? { src: secondarySrc, raw: secondarySrc, onFail: () => setFallbackFailed(secondarySrc) }
         : null;
 
   const monogram = (name.trim().slice(0, 1) || "♪").toUpperCase();
 
   return (
     <div
+      ref={root}
       className={cn(
         "relative flex shrink-0 items-center justify-center overflow-hidden bg-gradient-to-br text-white shadow-sm",
         activeSrc ? "from-neutral-200 via-white to-neutral-300 text-neutral-500" : pickArtistGradient(name),
@@ -214,20 +149,23 @@ export function CoverArt({
   track,
   className,
   large = false,
+  unshaded = false,
   fit = "cover",
   onArtworkContextMenu,
 }: {
   track: Track;
   className?: string;
   large?: boolean;
+  unshaded?: boolean;
   fit?: "cover" | "contain";
   onArtworkContextMenu?: (event: MouseEvent<HTMLElement>, track: Track) => void;
 }) {
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   // List rows render at ~56px; ask the NetEase/QQ proxy for a 160px thumbnail so
   // full-resolution artwork is only decoded for the player surfaces.
-  const largeCoverSrc = useLargeCoverSrc(track.coverUrl, large);
-  const thumbnailSrc = cachedArtworkUrl(track.coverUrl, 160);
+  const coverUrl = track.coverUrl || track.coverFallbackUrl;
+  const largeCoverSrc = useLargeCoverSrc(coverUrl, large);
+  const thumbnailSrc = cachedArtworkUrl(coverUrl, 160);
   const imageSrc = large ? largeCoverSrc : sizedCoverUrl(thumbnailSrc, 320);
   const previewSrc = null;
   const hasImage = Boolean(imageSrc) && failedImageSrc !== imageSrc;
@@ -314,15 +252,17 @@ export function CoverArt({
               setImageReady(false);
             }}
             />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-white/8" />
+          {!unshaded && <div className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-white/8" />}
         </>
+      ) : unshaded ? (
+        <div className="cover-record" />
       ) : (
         <>
           <div className="absolute inset-0 opacity-95" style={{ background: track.cover }} />
           <div className="absolute inset-0 bg-gradient-to-br from-white/22 via-transparent to-black/32" />
           <div className="absolute inset-0 bg-[linear-gradient(115deg,rgba(255,255,255,0.12),transparent_42%,rgba(0,0,0,0.18))]" />
           {large && track.id !== "idle" && (
-            <div className="absolute inset-x-7 bottom-7 z-10 text-white">
+            <div className="cover-fallback-caption absolute inset-x-7 bottom-7 z-10 text-white">
               <p className="line-clamp-3 text-3xl font-semibold leading-tight drop-shadow">{track.title}</p>
               <p className="mt-2 truncate text-sm font-medium text-white/74">{track.artist}</p>
             </div>
@@ -382,7 +322,8 @@ export function CopyableTrackText({
       const measured = measureRef.current
         ? Math.ceil(measureRef.current.getBoundingClientRect().width)
         : 0;
-      const textWidth = Math.max(container.scrollWidth, measured);
+      // While scrolling, the track contains two copies and a gap.
+      const textWidth = measured || container.scrollWidth;
       if (available > 12 && textWidth > available + 2) {
         const travel = textWidth + 44;
         setScrollDuration(Math.max(12, Math.round(travel / 26)));

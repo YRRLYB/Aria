@@ -35,10 +35,10 @@ describe("Aria v0.7.4 surfaces and polish", () => {
     expect(markup).toContain("年度声迹");
     expect(markup).toContain("月 · 放大");
     expect(markup).toContain("近两月 3 次播放");
-    // 紧凑两月预览（8-10 列 + 5 个图例格），而不是旧的 18 周 126 格。
+    // Exactly two calendar months. The legend lives in the expanded dialog.
     const cellCount = (markup.match(/home-heatmap-cell(?=[" ])/g) ?? []).length;
-    expect(cellCount).toBeGreaterThanOrEqual(61);
-    expect(cellCount).toBeLessThanOrEqual(75);
+    expect(cellCount).toBeGreaterThanOrEqual(59);
+    expect(cellCount).toBeLessThanOrEqual(62);
     expect(markup).not.toContain("var(--home-heatmap-cell)");
     expect(markup).toContain("minmax(0, 1fr)");
     expect(markup).not.toContain("按每日聆听日志统计");
@@ -48,7 +48,7 @@ describe("Aria v0.7.4 surfaces and polish", () => {
     expect(markup).not.toContain("home-today-icon");
   });
 
-  it("renders FloatingNav without the artists rainbow badge", () => {
+  it("keeps the original floating navigation icons, wave paths and timing", () => {
     const markup = renderToStaticMarkup(
       <FloatingNav
         activeView="artists"
@@ -61,6 +61,30 @@ describe("Aria v0.7.4 surfaces and polish", () => {
 
     expect(markup).not.toContain("floating-nav-artists-badge");
     expect(markup).toContain('aria-label="歌手"');
+    expect(markup).toContain('aria-controls="floating-nav-nodes"');
+    expect(markup).toContain('data-aria-icon="nav-orb"');
+    expect(markup).toContain('data-aria-icon="nav-player"');
+    expect(markup).toContain('data-aria-icon="nav-artists"');
+    expect(markup.match(/class="nav-wave-base"/g)).toHaveLength(7);
+    expect(markup.match(/class="nav-wave-flow"/g)).toHaveLength(7);
+    expect(markup).toContain("M 42 428 C ");
+    expect(markup).toContain("transition-delay:114ms");
+    expect(markup).toContain("animation-delay:540ms");
+    expect(markup).toContain('aria-current="page"');
+    expect(markup).not.toContain("more-pages");
+  });
+
+  it("keeps closed shortcuts out of tab order and stops their flow animation", () => {
+    const markup = renderToStaticMarkup(
+      <FloatingNav activeView="home" open={false} visibleIds={["player", "artists", "stats"]}
+        onOpenChange={vi.fn()} onRequestClose={vi.fn()} onPick={vi.fn()} />,
+    );
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup.match(/tabIndex="-1"/gi)).toHaveLength(3);
+    expect(markup).not.toContain("nav-wave-flow");
+    expect(markup).not.toContain('aria-label="每日推荐"');
+    expect(markup).toContain("120 252");
+    expect(markup).toContain("120 364");
   });
 
   it("renders the redesigned ExploreSurface without 节拍电台 / BPM controls", () => {
@@ -138,6 +162,27 @@ describe("Aria v0.7.4 surfaces and polish", () => {
     expect(markup).toContain("980k");
     expect(markup).toContain("1850k");
     expect(markup).toContain("192k");
+
+    // When many sources exist in play history, fold overflow sources into "更多 +N"
+    // and omit 0-count sources that have no history records.
+    const manyEntries = [
+      ...entries,
+      { track: { ...tracks[0], id: "local:1", source: "local" as const }, playedAt: Date.now() - 180_000, count: 1 },
+      { track: { ...tracks[0], id: "youtube:abc", source: "youtube" as const }, playedAt: Date.now() - 240_000, count: 1 },
+      { track: { ...tracks[0], id: "subsonic:inst:1", source: "subsonic" as const }, playedAt: Date.now() - 300_000, count: 1 },
+      { track: { ...tracks[0], id: "plugin:p1:1", source: "plugin:p1" as const }, playedAt: Date.now() - 360_000, count: 1 },
+      { track: { ...tracks[0], id: "plugin:p2:1", source: "plugin:p2" as const }, playedAt: Date.now() - 420_000, count: 1 },
+    ];
+    const overflowMarkup = renderToStaticMarkup(
+      <HistorySurface
+        history={manyEntries}
+        availableSources={new Set(["netease", "qq", "bilibili", "youtube", "plugin:p1", "plugin:p2", "plugin:empty"])}
+        sourceLabels={{ "plugin:p1": "音源一", "plugin:p2": "音源二", "plugin:empty": "空音源" }}
+        onPickTrack={vi.fn()}
+      />,
+    );
+    expect(overflowMarkup).toContain("更多 +3");
+    expect(overflowMarkup).not.toContain("空音源");
   });
 
   it("renders distinct color-coded SourceBadges and suppresses buggy Bilibili CC banners", () => {
@@ -289,10 +334,13 @@ describe("Aria v0.7.4 surfaces and polish", () => {
       />,
     );
 
-    expect(settingsMarkup).toContain("全部");
+    expect(settingsMarkup).not.toContain(">全部</button>");
+    expect(settingsMarkup.match(/role="tabpanel"/g)).toHaveLength(7);
+    expect(settingsMarkup).toContain('id="settings-output" role="tabpanel" class="settings-section" hidden=""');
     expect(settingsMarkup).toContain("音频与音质");
     expect(settingsMarkup).toContain("播放源与账号");
-    expect(settingsMarkup).toContain("快捷键与曲库");
+    expect(settingsMarkup).toContain(">快捷键</button>");
+    expect(settingsMarkup).toContain(">曲库</button>");
     expect(settingsMarkup).toContain("系统与外观");
     expect(settingsMarkup).toContain("HiFi 优先");
     expect(settingsMarkup).toContain("臻品增强");

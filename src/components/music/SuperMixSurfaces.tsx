@@ -3,7 +3,6 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  Check,
   GripVertical,
   Layers,
   ListMusic,
@@ -18,15 +17,16 @@ import {
   Sparkles,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, SearchInput } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { Track } from "@/data/music";
 import { api } from "@/lib/api";
+import { getSourceLabel } from "@/lib/trackLabels";
 import {
-  resolveLocalPlaylistTracks,
+  indexPlaylistTracks, resolveLocalPlaylistTracks,
   type LocalPlaylist,
   type LocalPlaylistSuperMix,
   type PlaylistInsertPosition,
@@ -69,7 +69,7 @@ export type SuperMixSurfaceProps = {
   headerTabs?: ReactNode;
 };
 
-const SOURCE_COLOR: Record<Track["source"], { label: string; color: string }> = {
+const SOURCE_COLOR: Record<string, { label: string; color: string }> = {
   netease: { label: "网易云", color: "#E60026" },
   qq: { label: "QQ 音乐", color: "#0DAF52" },
   bilibili: { label: "B站", color: "#00AEEC" },
@@ -79,6 +79,10 @@ const SOURCE_COLOR: Record<Track["source"], { label: string; color: string }> = 
   subsonic: { label: "私有云", color: "#0D9488" },
   webdav: { label: "WebDAV", color: "#0284C7" },
 };
+
+function getSourceColor(source: Track["source"]): { label: string; color: string } {
+  return SOURCE_COLOR[source] ?? { label: getSourceLabel(source), color: "#7C3AED" };
+}
 
 const STRATEGY_LABEL: Record<SuperMixStrategy, string> = {
   interleave: "交错轮播",
@@ -164,10 +168,10 @@ function SourceCompositionBar({
         {entries.map(([source, count]) => (
           <div
             key={source}
-            title={`${SOURCE_COLOR[source].label} · ${count} 首`}
+            title={`${getSourceColor(source).label} · ${count} 首`}
             style={{
               width: `${Math.max(4, (count / total) * 100)}%`,
-              backgroundColor: SOURCE_COLOR[source].color,
+              backgroundColor: getSourceColor(source).color,
             }}
             className="h-full transition-[width,background-color,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
           />
@@ -180,7 +184,7 @@ function SourceCompositionBar({
             className="inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-neutral-600 ring-1 ring-black/5"
           >
             <SourceLogo source={source} className="size-3" />
-            <span>{SOURCE_COLOR[source].label}</span>
+            <span>{getSourceColor(source).label}</span>
             <span className="tabular-nums text-neutral-400">{count}</span>
           </span>
         ))}
@@ -215,8 +219,9 @@ function buildMixCandidates(
   const standardLocal = (catalog?.localPlaylists ?? localPlaylists).filter(
     (pl) => pl.id !== excludePlaylistId && pl.kind !== "super-mix",
   );
+  const index = indexPlaylistTracks(allTracks);
   for (const pl of standardLocal) {
-    const resolved = resolveLocalPlaylistTracks(pl, allTracks);
+    const resolved = resolveLocalPlaylistTracks(pl, index);
     candidates.push({
       key: `local:${pl.id}`,
       source: "local",
@@ -453,7 +458,7 @@ function SuperMixEditorDialog({
     return candidates.filter((item) => {
       if (sourceFilter !== "all" && item.source !== sourceFilter) return false;
       if (!keyword) return true;
-      return `${item.name} ${SOURCE_COLOR[item.source].label}`.toLowerCase().includes(keyword);
+      return `${item.name} ${getSourceColor(item.source).label}`.toLowerCase().includes(keyword);
     });
   }, [candidates, search, sourceFilter]);
 
@@ -515,23 +520,21 @@ function SuperMixEditorDialog({
         if (event.target === event.currentTarget && !submitting) onClose();
       }}
     >
-      <section className="aria-canvas-sheet flex h-[84vh] max-h-[820px] w-full max-w-3xl flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6">
+      <section className="aria-canvas-sheet mix-editor flex h-[90vh] max-h-[860px] w-full max-w-[900px] flex-col overflow-hidden rounded-[1.5rem] border border-[var(--canvas-border-subtle)] bg-[var(--canvas-popover-bg)] p-5 shadow-2xl sm:p-6">
         <div className="flex shrink-0 items-start justify-between gap-3">
           <div>
             <h2 id="super-mix-editor-title" className="flex items-center gap-2 text-xl font-semibold">
               <Sparkles className="size-5 text-violet-600" />
-              创建 / 配置 Super混合歌单
+              {existingPlaylist ? "编辑 Super混合" : "新建 Super混合"}
             </h2>
-            <p className="mt-1 text-xs text-neutral-500">
-              从网易云、QQ 音乐、B站、YouTube 与本地歌单中多选整张歌单，或翻进歌单挑选单曲混播。
-            </p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">选择整张歌单，或点封面上的「挑单曲」选择歌曲。</p>
           </div>
           <Button variant="ghost" size="icon" aria-label="关闭 Super混合配置" disabled={submitting} onClick={onClose}>
             <X />
           </Button>
         </div>
 
-        <div className="mt-4 grid shrink-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className={cn("mt-4 shrink-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]", editorTab === "tracks" ? "hidden" : "grid")}>
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -539,15 +542,16 @@ function SuperMixEditorDialog({
             placeholder="歌单名称，例如：Super混合 · 全平台收藏"
             aria-label="Super混合歌单名称"
           />
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-neutral-200/80 bg-white p-1 text-xs">
+          <div className="aria-segment flex flex-wrap items-center gap-1 rounded-full p-1 text-sm">
             {(["interleave", "shuffle", "sequential"] as const).map((item) => (
               <button
                 key={item}
                 type="button"
+                aria-pressed={strategy === item}
                 onClick={() => setStrategy(item)}
                 className={cn(
-                  "rounded-lg px-2.5 py-1.5 font-medium transition",
-                  strategy === item ? "bg-neutral-950 text-white" : "text-neutral-600 hover:bg-neutral-100",
+                  "aria-segment-item rounded-full px-3 py-1.5 font-medium",
+                  strategy === item && "is-active",
                 )}
               >
                 {STRATEGY_LABEL[item]}
@@ -557,15 +561,15 @@ function SuperMixEditorDialog({
         </div>
 
         <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
-          <div role="tablist" aria-label="混合选择方式" className="inline-flex rounded-full bg-neutral-200/70 p-1 text-xs font-medium">
+          <div role="tablist" aria-label="混合选择方式" className="aria-segment inline-flex rounded-full p-1 text-xs font-medium">
             <button
               type="button"
               role="tab"
               aria-selected={editorTab === "playlists"}
               onClick={() => setEditorTab("playlists")}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition",
-                editorTab === "playlists" ? "bg-white text-neutral-950 shadow-sm" : "text-neutral-600 hover:text-neutral-950",
+                "aria-segment-item flex items-center gap-1.5 rounded-full px-3.5 py-1.5",
+                editorTab === "playlists" ? "is-active" : "",
               )}
             >
               <Layers className="size-3.5" />
@@ -582,12 +586,12 @@ function SuperMixEditorDialog({
               aria-selected={editorTab === "tracks"}
               onClick={() => setEditorTab("tracks")}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition",
-                editorTab === "tracks" ? "bg-white text-neutral-950 shadow-sm" : "text-neutral-600 hover:text-neutral-950",
+                "aria-segment-item flex items-center gap-1.5 rounded-full px-3.5 py-1.5",
+                editorTab === "tracks" ? "is-active" : "",
               )}
             >
               <ListMusic className="size-3.5" />
-              翻歌单挑单曲
+              选择单曲
               {pickedTracks.length > 0 && (
                 <span className="rounded-full bg-violet-100 px-1.5 py-0.2 text-[10px] text-violet-700">
                   {pickedTracks.length}
@@ -649,79 +653,46 @@ function SuperMixEditorDialog({
 
             <div className="no-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
               {filteredCandidates.length ? (
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="playlist-shelf picker-shelf">
                   {filteredCandidates.map((item) => {
                     const order = selectedMap.get(item.key);
-                    const selected = order !== undefined;
-                    const canBrowseTracks = item.playlistId !== SUPER_MIX_ALL_LOCAL_ID;
                     return (
-                      <div
-                        key={item.key}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => toggleCandidate(item)}
-                        onKeyDown={(event) => {
-                          if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                            event.preventDefault();
-                            toggleCandidate(item);
-                          }
-                        }}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition",
-                          selected
-                            ? "border-violet-500 bg-violet-50/70 shadow-sm"
-                            : "border-neutral-200/80 bg-white hover:border-neutral-300",
-                        )}
-                      >
-                        {item.coverUrl ? (
-                          <ArtworkImage
-                            src={item.coverUrl}
-                            cacheSize={120}
-                            alt=""
-                            className="size-12 shrink-0 rounded-xl object-cover"
-                          />
-                        ) : item.coverTrack ? (
-                          <CoverArt track={item.coverTrack} className="size-12 shrink-0 rounded-xl" />
-                        ) : (
-                          <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-500">
-                            <ListMusic className="size-5" />
+                      <div key={item.key} className="mix-choice relative">
+                        <button
+                          type="button"
+                          className="playlist-tile"
+                          aria-pressed={order !== undefined}
+                          onClick={() => toggleCandidate(item)}
+                        >
+                          <span className="playlist-art relative grid place-items-center overflow-hidden bg-[var(--canvas-wash)]">
+                            {item.coverUrl ? (
+                              <ArtworkImage src={item.coverUrl} cacheSize={320} alt="" className="size-full object-cover" />
+                            ) : item.coverTrack ? (
+                              <CoverArt track={item.coverTrack} className="size-full" />
+                            ) : (
+                              <ListMusic className="text-[var(--text-secondary)]" />
+                            )}
+                            <span className="mix-choice-index" aria-hidden="true">{order}</span>
                           </span>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-neutral-900" title={item.name}>
-                            {item.name}
-                          </p>
-                          <div className="mt-1 flex items-center gap-2 text-xs text-neutral-500">
+                          <span className="playlist-title block w-full truncate" title={item.name}>{item.name}</span>
+                          <span className="flex items-center">
                             <SourceBadge source={item.source} compact />
                             {item.trackCount != null && <span>{item.trackCount} 首</span>}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {canBrowseTracks && (
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setBrowsePlaylistRequest({ key: item.key, nonce: Date.now() });
-                                setEditorTab("tracks");
-                              }}
-                              className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition hover:border-violet-300 hover:text-violet-700"
-                              title="翻进该歌单挑选单曲"
-                            >
-                              挑单曲
-                            </button>
-                          )}
-                          <span
-                            className={cn(
-                              "flex size-6 items-center justify-center rounded-full text-xs font-semibold",
-                              selected
-                                ? "bg-violet-600 text-white"
-                                : "border border-neutral-300 bg-neutral-50 text-transparent",
-                            )}
-                          >
-                            {selected ? order : <Check className="size-3.5" />}
                           </span>
-                        </div>
+                        </button>
+                        {item.playlistId !== SUPER_MIX_ALL_LOCAL_ID && (
+                          <button
+                            type="button"
+                            className="mix-choice-browse"
+                            aria-label={`从${item.name}挑单曲`}
+                            onClick={() => {
+                              setBrowsePlaylistRequest({ key: item.key, nonce: Date.now() });
+                              setEditorTab("tracks");
+                            }}
+                          >
+                            挑单曲
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -774,6 +745,7 @@ function SuperMixEditorDialog({
 
 export function SuperMixSurface(props: SuperMixSurfaceProps) {
   const [editorOpen, setEditorOpen] = useState(false);
+  const index = useMemo(() => indexPlaylistTracks(props.allTracks), [props.allTracks]);
   const confirm = useConfirm();
 
   if (props.selectedPlaylist) {
@@ -809,19 +781,19 @@ export function SuperMixSurface(props: SuperMixSurfaceProps) {
         </p>
       )}
 
-      <div className="mt-5 grid gap-3.5 md:grid-cols-3">
+      <div className="playlist-shelf mt-5">
         {props.playlists.map((playlist) => {
-          const resolved = resolveLocalPlaylistTracks(playlist, props.allTracks);
+          const resolved = resolveLocalPlaylistTracks(playlist, index);
           const sourceCounts = playlist.superMix?.sourceCounts ?? countTrackSources(resolved);
           return (
             <div key={playlist.id} className="group relative">
               <button
                 type="button"
-                className="aria-flat-tile flex h-full w-full flex-col rounded-2xl p-4 text-left"
+                className="aria-flat-tile playlist-tile"
                 onClick={() => props.onOpen(playlist.id)}
               >
-                <SuperMixMosaicCover tracks={resolved} className="size-16" />
-                <h2 className="mt-4 line-clamp-2 break-words pr-8 text-lg font-semibold leading-snug">
+                <SuperMixMosaicCover tracks={resolved} className="playlist-art" />
+                <h2 className="playlist-title line-clamp-2 break-words">
                   {playlist.name}
                 </h2>
                 <p className="mt-1 text-xs text-neutral-500">
@@ -1002,23 +974,21 @@ function SuperMixDetail({
   }
 
   return (
-    <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
-      <div className="aria-page-header flex shrink-0 flex-col gap-4 pb-4">
-        <div className="flex items-center justify-between gap-3">
+    <div className="aria-page-shell super-mix-detail flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="aria-page-header flex shrink-0 flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant="ghost" size="sm" onClick={onClose}>
             <ArrowLeft />
             返回 Super混合
           </Button>
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-neutral-200/80 bg-white/80 p-1 text-xs">
+          <div className="aria-segment flex items-center gap-1 rounded-full p-1" role="group" aria-label="混合顺序">
             {(["interleave", "shuffle", "sequential"] as const).map((item) => (
               <button
                 key={item}
                 type="button"
                 onClick={() => switchStrategy(item)}
-                className={cn(
-                  "rounded-lg px-2.5 py-1 font-medium transition",
-                  strategy === item ? "bg-neutral-950 text-white" : "text-neutral-600 hover:bg-neutral-100",
-                )}
+                aria-pressed={strategy === item}
+                className={cn("aria-segment-item rounded-full px-3 py-1.5 text-sm font-medium", strategy === item && "is-active")}
               >
                 {STRATEGY_LABEL[item]}
               </button>
@@ -1026,9 +996,9 @@ function SuperMixDetail({
           </div>
         </div>
 
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex min-w-0 items-center gap-4">
-            <SuperMixMosaicCover tracks={selectedTracks} className="size-20" />
+        <div className="mix-overview">
+          <div className="mix-identity">
+            <SuperMixMosaicCover tracks={selectedTracks} className="playlist-detail-art" />
             <div className="min-w-0">
               {renaming ? (
                 <form
@@ -1058,22 +1028,21 @@ function SuperMixDetail({
                     setRenaming(true);
                   }}
                 >
-                  <h1 className="break-words text-2xl font-semibold sm:text-3xl">{playlist.name}</h1>
+                <h1 className="min-w-0 truncate font-semibold" title={playlist.name}>{playlist.name}</h1>
                   <Pencil className="size-4 shrink-0 text-neutral-400" />
                 </button>
               )}
-              <p className="mt-1.5 text-xs text-neutral-500">
-                Super混合 · {selectedTracks.length} 首可播放 · {playlist.superMix?.sources.length ?? 0} 个来源歌单
-                {playlist.superMix?.manualTrackIds?.length ? ` · ${playlist.superMix.manualTrackIds.length} 首自选单曲` : ""}
-                {playlist.superMix?.dedupedCount ? ` · 已跨源去重 ${playlist.superMix.dedupedCount} 首` : ""}
-                {playlist.superMix?.syncedAt
-                  ? ` · 上次同步 ${new Date(playlist.superMix.syncedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-                  : ""}
+              <p className="mix-summary">
+                <span>{selectedTracks.length} 首可播放</span>
+                <span>{playlist.superMix?.sources.length ?? 0} 个来源歌单</span>
+                {!!playlist.superMix?.manualTrackIds?.length && <span>{playlist.superMix.manualTrackIds.length} 首自选单曲</span>}
+                {!!playlist.superMix?.dedupedCount && <span>已跨源去重 {playlist.superMix.dedupedCount} 首</span>}
+                {!!playlist.superMix?.syncedAt && <span>上次同步 {new Date(playlist.superMix.syncedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap gap-2">
+          <div className="mix-actions" role="group" aria-label="歌单操作">
             {selectedTracks.length > 0 && (
               <>
                 <Button size="sm" onClick={() => onPickTrack(filteredTracks[0]?.id ?? selectedTracks[0].id, filteredTracks.length ? filteredTracks : selectedTracks)}>
@@ -1090,7 +1059,7 @@ function SuperMixDetail({
                   }}
                 >
                   <Shuffle />
-                  随机来一首
+                随机来一首
                 </Button>
               </>
             )}
@@ -1106,7 +1075,7 @@ function SuperMixDetail({
             </Button>
             <Button variant="glass" size="sm" onClick={() => setPickerOpen(true)}>
               <Plus />
-              翻歌单加单曲
+              添加单曲
             </Button>
             {dedup.removableTracks.length > 0 && (
               <Button
@@ -1139,8 +1108,8 @@ function SuperMixDetail({
 
         <div className="space-y-2.5">
           {playlist.superMix?.sources.length ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-500">
-              <span className="font-medium text-neutral-400">来源构成：</span>
+            <div className="mix-sources no-scrollbar">
+              <span className="font-medium">来源歌单</span>
               {playlist.superMix.sources.map((src) => (
                 <span
                   key={src.key}
@@ -1181,7 +1150,7 @@ function SuperMixDetail({
                   )}
                 >
                   <SourceLogo source={source} className="size-3.5" />
-                  <span>{SOURCE_COLOR[source].label}</span>
+                  <span>{getSourceColor(source).label}</span>
                   <span className="tabular-nums opacity-75">{count}</span>
                 </button>
               ))}
@@ -1228,7 +1197,7 @@ function SuperMixDetail({
                     onPickTrack(track.id, filteredTracks);
                   }
                 }}
-                className="aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[2rem_3rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left"
+                className="aria-flat-row absolute inset-x-0 grid h-[4.5rem] grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2.5 text-left"
                 style={{ top: offsetTop }}
                 data-track-context-row="true"
                 onClick={() => onPickTrack(track.id, filteredTracks)}
@@ -1241,7 +1210,7 @@ function SuperMixDetail({
                 ) : (
                   <span className="text-center text-sm text-neutral-400">{index + 1}</span>
                 )}
-                <CoverArt track={track} className="size-12 rounded-xl" />
+                <CoverArt track={track} className="size-14 rounded-xl" />
                 <div className="min-w-0">
                   <p className="truncate font-semibold" title={track.title}>
                     <CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText>

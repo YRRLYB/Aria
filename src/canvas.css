@@ -86,15 +86,6 @@ html.dark .home-dashboard {
   background: transparent;
 }
 
-.home-ambient::before,
-html.dark .home-ambient::before {
-  opacity: 0.94;
-  background:
-    radial-gradient(ellipse at 16% 18%, color-mix(in srgb, var(--aria-accent) 36%, transparent) 0 18%, transparent 46%),
-    radial-gradient(ellipse at 84% 76%, color-mix(in srgb, var(--aria-accent-secondary) 28%, transparent) 0 18%, transparent 46%),
-    radial-gradient(ellipse at 52% 96%, color-mix(in srgb, var(--aria-accent) 20%, transparent) 0 16%, transparent 44%);
-}
-
 /* ---------- Borderless Floating Header (macOS traffic-light padding intact) ---------- */
 
 .app-header,
@@ -164,6 +155,144 @@ html.dark .app-nav-pill {
 
 /* ---------- Luminous Search & Header Actions ---------- */
 
+/* ---------- Single-canvas visual hierarchy ----------
+   Browsing views are one open sheet. The cover, dialog or deliberate
+   composition can be a strong surface. Sibling content stays quiet so the
+   eye reads one scene instead of a stack of browser cards. */
+
+.aria-stage .app-content > .app-view,
+.aria-stage .app-content > .app-player-stage,
+.aria-stage .aria-page-shell,
+.aria-stage .settings-shell,
+.aria-stage .aria-canvas-side-panel,
+.aria-stage .player-side-panel {
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .app-content > .app-view {
+  padding: clamp(1.25rem, 3vw, 2.75rem);
+}
+
+.aria-stage .app-content > .app-view.app-view-home {
+  padding: 0;
+}
+
+.aria-stage .aria-page-header,
+.aria-stage .settings-header,
+.aria-stage .aria-section-divider,
+.aria-stage .settings-section,
+.aria-stage .settings-row-divider,
+.aria-stage .settings-divider > :not(:first-child) {
+  border-color: color-mix(in srgb, var(--text-secondary) 16%, transparent);
+}
+
+.aria-stage .settings-shell > .settings-header {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.aria-stage .settings-shell > .no-scrollbar {
+  padding-inline: 0;
+}
+
+.aria-stage .settings-inline-well,
+.aria-stage .aria-flat-well,
+.aria-stage .aria-flat-tile,
+.aria-stage .aria-plugin-card,
+.aria-stage .aria-plugin-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .aria-plugin-row {
+  padding-inline: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-secondary) 14%, transparent);
+}
+
+.aria-stage .aria-plugin-row:hover {
+  background: color-mix(in srgb, var(--aria-accent) 7%, transparent);
+}
+
+.aria-stage .aria-flat-row {
+  border-radius: .5rem;
+}
+
+.aria-stage .aria-flat-row:hover,
+.aria-stage .aria-flat-row.is-current {
+  background: color-mix(in srgb, var(--aria-accent) 9%, transparent);
+}
+
+.aria-stage .home-today {
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--text-secondary) 15%, transparent);
+  border-radius: 0;
+  background: transparent;
+}
+
+.aria-stage .home-heatmap-card {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--text-secondary) 14%, transparent);
+  border-radius: 0;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.aria-stage .app-search {
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-secondary) 22%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .app-search:focus-within {
+  border-bottom-color: var(--aria-accent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .app-header-actions > .relative > button {
+  border: 0;
+  border-radius: .75rem;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .app-header-actions > .relative > button:hover {
+  background: color-mix(in srgb, var(--aria-accent) 9%, transparent);
+}
+
+.aria-stage .player-controls,
+.aria-stage .player-volume {
+  border: 0;
+  border-radius: .75rem;
+  background: transparent;
+  box-shadow: none;
+}
+
+.aria-stage .player-controls {
+  border-top: 1px solid color-mix(in srgb, var(--track-accent) 18%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--track-accent) 18%, transparent);
+}
+
+.aria-stage .player-volume {
+  border-bottom: 1px solid color-mix(in srgb, var(--track-accent) 14%, transparent);
+}
+
+.aria-stage .aria-canvas-side-panel {
+  padding-inline: 0;
+}
+
+@media (max-width: 1023px) {
+  .aria-stage .app-content > .app-view { padding: 1rem; }
+  .aria-stage .home-today { border-left: 0; }
+}
+
 .app-search,
 html.dark .app-search {
   border-color: var(--canvas-border-subtle);
@@ -220,6 +349,51 @@ html.dark .aria-page-shell,
   backdrop-filter: none;
 }
 
+/* ---------- Plugin Marketplace (Borderless Luminous Modular Rows) ---------- */
+
+.aria-plugin-header-btn.is-viewing,
+html.dark .aria-plugin-header-btn.is-viewing {
+  border-color: color-mix(in srgb, var(--aria-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--aria-accent) 18%, var(--canvas-surface-card));
+  color: var(--text-primary);
+}
+
+.aria-plugin-row {
+  background: color-mix(in srgb, var(--canvas-wash) 74%, transparent);
+  transition: background-color 180ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.aria-plugin-row:hover {
+  background: var(--canvas-wash-hover);
+}
+
+.aria-plugin-card {
+  background: color-mix(in srgb, var(--canvas-surface-card) 82%, transparent);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.aria-plugin-card:hover {
+  background: var(--canvas-surface-card);
+  border-color: rgba(15, 23, 42, 0.11);
+}
+
+html.dark .aria-plugin-card,
+.dark .aria-plugin-card {
+  background: color-mix(in srgb, rgba(255, 255, 255, 0.045) 90%, transparent);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .aria-plugin-card:hover,
+.dark .aria-plugin-card:hover {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.aria-plugin-row-expandable:active {
+  transform: scale(0.996);
+}
+
 .aria-page-header,
 html.dark .aria-page-header,
 .dark .aria-page-header {
@@ -255,28 +429,17 @@ html.dark .player-surface {
 }
 
 .aria-stage .player-controls:not(.aria-immersive .player-controls),
-.aria-stage .player-volume:not(.aria-immersive .player-volume),
-.aria-stage .player-quality {
+.aria-stage .player-volume:not(.aria-immersive .player-volume) {
   border-color: transparent;
   background: color-mix(in srgb, var(--canvas-wash) 72%, transparent);
   box-shadow: none;
 }
 
 html.dark .aria-stage .player-controls:not(.aria-immersive .player-controls),
-html.dark .aria-stage .player-volume:not(.aria-immersive .player-volume),
-html.dark .aria-stage .player-quality {
+html.dark .aria-stage .player-volume:not(.aria-immersive .player-volume) {
   border-color: transparent;
   background: color-mix(in srgb, var(--canvas-wash) 72%, transparent);
   box-shadow: none;
-}
-
-.aria-stage .player-quality-group,
-html.dark .aria-stage .player-quality-group {
-  background: color-mix(in srgb, var(--aria-accent) 6%, rgba(255, 255, 255, 0.45));
-}
-
-html.dark .aria-stage .player-quality-group {
-  background: rgba(255, 255, 255, 0.06);
 }
 
 /* ---------- Settings Page ---------- */
@@ -407,37 +570,6 @@ html.dark .home-hero.glass {
   box-shadow: none;
 }
 
-.home-song-card .home-song-poster {
-  border-radius: 22px;
-  box-shadow: 0 22px 46px -14px color-mix(in srgb, var(--aria-accent) 34%, rgba(15, 18, 32, 0.24));
-}
-
-.home-song-card .home-song-poster-shade {
-  border-radius: 22px;
-  background: linear-gradient(180deg, rgba(16, 18, 28, 0.04) 0%, rgba(16, 18, 28, 0.26) 54%, rgba(14, 15, 24, 0.78) 100%);
-}
-
-.home-song-card .home-song-meta > strong {
-  display: block;
-  white-space: nowrap;
-  font-family: inherit;
-  font-style: normal;
-  font-size: clamp(20px, 2vw, 30px);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.18;
-}
-
-.home-song-card .home-song-meta > span {
-  margin-top: 4px;
-  font-size: 12.5px;
-  opacity: 0.88;
-}
-
-.home-song-card .home-song-footer {
-  margin-top: 8px;
-}
-
 .home-recent-empty,
 html.dark .home-recent-empty,
 .home-more,
@@ -464,7 +596,6 @@ html.dark .home-section-title-block::before {
   background: var(--aria-accent);
 }
 
-.home-hero-title span,
 .home-eyebrow span,
 html.dark .home-eyebrow span,
 .home-today-period svg,
@@ -558,8 +689,6 @@ html.dark .explore-playlist-card {
 html.dark .aria-flat-row,
 .history-row,
 html.dark .history-row,
-.home-recent-track,
-html.dark .home-recent-track,
 .lt-queue-row,
 html.dark .lt-queue-row {
   border-bottom-color: transparent;
@@ -570,8 +699,6 @@ html.dark .lt-queue-row {
 html.dark .aria-flat-row:hover,
 .history-row:hover,
 html.dark .history-row:hover,
-.home-recent-track:hover,
-html.dark .home-recent-track:hover,
 .lt-queue-row:hover,
 html.dark .lt-queue-row:hover {
   border-color: transparent;
@@ -737,5 +864,234 @@ html.dark .floating-nav-node.is-active {
   .aria-stage .player-volume:not(.aria-immersive .player-volume),
   .aria-stage .player-quality {
     border-color: currentColor;
+  }
+}
+
+/* ---------- Plugin Declarative Layout Modes (ui-theme layout protocol) ---------- */
+
+@keyframes aria-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 2. Floating Island Top Header */
+html[data-aria-layout-nav="floating-top"] .app-header {
+  margin: 10px 16px 0;
+  border-radius: 999px;
+  min-height: 60px;
+  padding: 6px 20px;
+  border: 1px solid var(--canvas-border-subtle);
+  box-shadow: var(--canvas-card-shadow);
+}
+
+html[data-platform="darwin"][data-aria-layout-nav] .app-header {
+  padding-left: 92px;
+}
+
+/* 3. Player Stage Layouts */
+@media (min-width: 1024px) {
+  html[data-aria-layout-player="mirrored"] .player-main-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  }
+  html[data-aria-layout-player="mirrored"] .player-artwork-pane {
+    order: 2;
+  }
+  html[data-aria-layout-player="mirrored"] .player-detail-panel {
+    order: 1;
+  }
+
+  html[data-aria-layout-player="compact"] .player-main-grid {
+    grid-template-columns: minmax(220px, 0.62fr) minmax(0, 1.38fr);
+  }
+}
+
+html[data-aria-layout-player="compact"] .player-artwork-pane {
+  padding: 1.25rem;
+}
+
+html[data-aria-layout-player="compact"] .player-artwork-stage {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 1.25rem;
+  overflow: hidden;
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.28);
+}
+
+html[data-aria-layout-player="vinyl"] .player-artwork-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1.5rem, 4vw, 3rem);
+}
+
+html[data-aria-layout-player="vinyl"] .player-artwork-stage {
+  position: relative;
+  inset: auto;
+  width: min(100%, 380px);
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  padding: 14%;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #1b1d26 0%,
+    #101218 52%,
+    #252836 60%,
+    #0e0f14 70%,
+    #1f212c 84%,
+    #0a0b10 100%
+  );
+  box-shadow:
+    0 28px 64px -14px rgba(0, 0, 0, 0.48),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.08);
+}
+
+html[data-aria-layout-player="vinyl"] .player-artwork-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: var(--page, #ffffff);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 4;
+}
+
+html[data-aria-layout-player="vinyl"] .player-cover-frame {
+  border-radius: 9999px;
+  overflow: hidden;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.14);
+  animation: aria-vinyl-spin 22s linear infinite;
+}
+
+html[data-aria-layout-player="vinyl"] [data-ambient-active="false"] .player-cover-frame {
+  animation-play-state: paused;
+}
+
+html[data-aria-layout-player="theater"] .player-main-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(200px, 38%) minmax(0, 1fr);
+}
+
+html[data-aria-layout-player="theater"] .player-artwork-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  height: 100%;
+  padding: 1.25rem;
+}
+
+html[data-aria-layout-player="theater"] .player-artwork-stage {
+  position: relative;
+  inset: auto;
+  height: 100%;
+  width: auto;
+  max-width: 280px;
+  aspect-ratio: 1;
+  border-radius: 1.25rem;
+  overflow: hidden;
+  box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.35);
+}
+
+html[data-aria-layout-player="theater"] .player-detail-panel {
+  max-width: 740px;
+  width: 100%;
+  margin-inline: auto;
+  background: transparent !important;
+}
+
+/* 4. Side Panel Position (Lyrics / Queue) */
+@media (min-width: 1024px) {
+  html[data-aria-layout-side="left"] .app-content:has(> .aria-canvas-side-panel) {
+    grid-template-columns: minmax(320px, 18vw) minmax(0, 1fr);
+  }
+  html[data-aria-layout-side="left"] .app-content:has(> .aria-canvas-side-panel) > .aria-canvas-side-panel {
+    order: -1;
+  }
+}
+
+html[data-aria-layout-side="hidden"] .app-content {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+html[data-aria-layout-side="hidden"] .aria-canvas-side-panel {
+  display: none !important;
+}
+
+/* 5. Global Corner Geometry */
+html[data-aria-layout-corners="sharp"] .player-surface,
+html[data-aria-layout-corners="sharp"] .aria-canvas-side-panel,
+html[data-aria-layout-corners="sharp"] .aria-plugin-card,
+html[data-aria-layout-corners="sharp"] .aria-plugin-row,
+html[data-aria-layout-corners="sharp"] .aria-page-shell,
+html[data-aria-layout-corners="sharp"] .settings-shell,
+html[data-aria-layout-corners="sharp"] .glass,
+html[data-aria-layout-corners="sharp"] .home-card,
+html[data-aria-layout-corners="sharp"] .app-sidebar-now-playing {
+  border-radius: 6px !important;
+}
+
+html[data-aria-layout-corners="sharp"] .app-nav-link,
+html[data-aria-layout-corners="sharp"] .app-nav-pill,
+html[data-aria-layout-corners="sharp"] .player-quality-group,
+html[data-aria-layout-corners="sharp"] .player-quality-option,
+html[data-aria-layout-corners="sharp"] .settings-segment,
+html[data-aria-layout-corners="sharp"] .settings-segment-item {
+  border-radius: 4px !important;
+}
+
+html[data-aria-layout-corners="round"] .player-surface,
+html[data-aria-layout-corners="round"] .aria-canvas-side-panel {
+  border-radius: 2rem;
+}
+
+html[data-aria-layout-corners="round"] .aria-plugin-card,
+html[data-aria-layout-corners="round"] .aria-plugin-row {
+  border-radius: 1.5rem;
+}
+
+/* 6. Interface Density */
+html[data-aria-layout-density="compact"] .app-header {
+  min-height: 58px;
+  padding: 6px 18px;
+}
+
+html[data-aria-layout-density="compact"] .app-content:not(.app-content-home) {
+  gap: 10px;
+  padding: 10px;
+}
+
+html[data-aria-layout-density="compact"] .player-detail-panel {
+  padding: 16px 20px;
+}
+
+html[data-aria-layout-density="compact"] .aria-plugin-row {
+  padding: 9px 14px;
+}
+
+/* 7. Lyrics Alignment */
+html[data-aria-layout-lyrics="center"] .player-lyrics-surface {
+  align-items: center;
+  text-align: center;
+}
+
+html[data-aria-layout-lyrics="center"] .player-lyrics-surface > button {
+  text-align: center;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-aria-layout-player="vinyl"] .player-cover-frame {
+    animation: none !important;
   }
 }

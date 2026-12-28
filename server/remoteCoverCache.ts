@@ -20,6 +20,8 @@ type RemoteCoverCacheOptions = {
   maxFiles?: number;
   /** Allowed upstream image hosts (suffix match); defaults to the NetEase CDN. */
   allowedHosts?: string[];
+  /** Optional stricter policy for sources with exact or wildcard host grants. */
+  validateUrl?: (value: string) => URL;
   /**
    * Applies the source's resize convention to the validated URL. Defaults to
    * NetEase's `?param=WxH`; pass null to request the URL exactly as given
@@ -128,8 +130,12 @@ export class RemoteCoverCache {
     });
   }
 
+  private validate(url: string) {
+    return this.options.validateUrl?.(url) ?? validateCoverUrl(url, this.allowedHosts, this.errorPrefix);
+  }
+
   private normalize(url: string, size?: string) {
-    const target = validateCoverUrl(url, this.allowedHosts, this.errorPrefix);
+    const target = this.validate(url);
     this.sizing(target, size);
     return target.href;
   }
@@ -234,7 +240,7 @@ export class RemoteCoverCache {
   }
 
   private async fetchImage(url: string) {
-    let target = validateCoverUrl(url, this.allowedHosts, this.errorPrefix);
+    let target = this.validate(url);
     const signal = AbortSignal.timeout(6_000);
     for (let redirects = 0; redirects <= 3; redirects += 1) {
       const response = await this.fetcher(target.href, { redirect: "manual", signal });
@@ -242,7 +248,7 @@ export class RemoteCoverCache {
       await response.body?.cancel();
       const location = response.headers.get("location");
       if (!location || redirects === 3) break;
-      target = validateCoverUrl(new URL(location, target).href, this.allowedHosts, this.errorPrefix);
+      target = this.validate(new URL(location, target).href);
     }
     throw new HttpError(502, "Cover redirect failed", `${this.errorPrefix}_UPSTREAM_FAILED`);
   }

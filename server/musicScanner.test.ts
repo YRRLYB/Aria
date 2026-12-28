@@ -22,6 +22,20 @@ afterEach(async () => {
 });
 
 describe("incremental music scanner", () => {
+  it("distinguishes an empty folder from an offline drive or a file path", async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), "aria-scan-"));
+    await expect(scanMusicFolder(tempRoot, undefined, [])).resolves.toEqual([]);
+    const missing = path.join(tempRoot, "offline");
+    await expect(scanMusicFolder(missing, undefined, [])).rejects.toMatchObject({
+      code: "LIBRARY_FOLDER_NOT_FOUND",
+    });
+    const file = path.join(tempRoot, "notes.txt");
+    await writeFile(file, "notes");
+    await expect(scanMusicFolder(file, undefined, [])).rejects.toMatchObject({
+      code: "LIBRARY_NOT_A_FOLDER",
+    });
+  });
+
   it("reuses cached metadata when file size and mtimeMs have not changed", async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), "aria-scan-"));
     const unchangedPath = path.join(tempRoot, "01-unchanged.flac");

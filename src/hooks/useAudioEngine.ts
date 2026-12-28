@@ -4,16 +4,41 @@ import type { NativeAudioState } from "@/lib/audioTypes";
 import { nativePlaybackStateChanged, syncNativePlaybackClock } from "@/lib/nativePlaybackState";
 import { api } from "@/lib/api";
 import { commitPlaybackTime, getPlaybackTime } from "@/lib/playbackClock";
-import { createGuardedAdvance, requestMediaPlayback } from "@/lib/mediaPlayback";
+import { createGuardedAdvance, requestMediaPlayback, resumeMediaPosition } from "@/lib/mediaPlayback";
 import { configureSpectrumAnalyser } from "@/lib/spectrumEngine";
 import { equalizerFrequencies, type CompiledEqualizerChain } from "@/lib/equalizer";
 import { uiVolumeToLinearGain, uiVolumeToMpvVolume } from "@/lib/audioVolume";
-import { readCachedAudioSettings, writeCachedAudioSettings, type AudioOutputMode, type QualityLevel } from "@/lib/playerPresentation";
+import { parseDuration, readCachedAudioSettings, writeCachedAudioSettings, type AudioOutputMode, type QualityLevel } from "@/lib/playerPresentation";
 import loudnessProcessorUrl from "@/lib/loudnessProcessor.js?url&no-inline";
 
 // Owns the media pipeline: the HTML audio element, the mpv native bridge
 // (loading/progress/pause/volume/device + exclusive mode), output device
 // enumeration and the Web Audio graph that feeds the spectrum visualizer.
+
+/**
+ * Configures a StereoPannerNode without tripping W3C / Chromium channelCountMode restrictions.
+ */
+export function configureStereoPannerNode(
+  panner: Pick<StereoPannerNode, "pan" | "channelCount" | "channelCountMode" | "channelInterpretation">,
+  channelBalance: number,
+  monoAudio: boolean,
+  currentTime: number,
+) {
+  const safeBalance = Number.isFinite(channelBalance)
+    ? Math.max(-1, Math.min(1, channelBalance))
+    : 0;
+  const safeTime = Number.isFinite(currentTime) ? currentTime : 0;
+  panner.pan.setTargetAtTime(safeBalance, safeTime, 0.02);
+  try {
+    // W3C Web Audio API forbids `channelCountMode = "max"` on StereoPannerNode
+    // (throws NotSupportedError in Chromium); only `"clamped-max"` and `"explicit"` are valid.
+    panner.channelCountMode = monoAudio ? "explicit" : "clamped-max";
+    panner.channelCount = monoAudio ? 1 : 2;
+    panner.channelInterpretation = "speakers";
+  } catch {
+    // Never let exotic Web Audio channel constraints crash the React tree.
+  }
+}
 
 export function useAudioEngine(options: {
   activeTrack: Track;
@@ -92,6 +117,8 @@ export function useAudioEngine(options: {
   const isAriaRoomStream = Boolean(
     activeTrack.id.startsWith("aria-room:") || activeTrack.streamUrl?.includes("/api/aria-room/"),
   );
+  const isLiveStream =
+    activeTrack.duration === "00:00" || activeTrack.duration === "0:00" || activeTrack.duration === "LIVE";
   const activeStreamUrl = useMemo(() => {
     if (!activeTrack.streamUrl) return null;
     const resolvedUrl = api.resolveUrl(activeTrack.streamUrl);
@@ -100,7 +127,8 @@ export function useAudioEngine(options: {
       (activeTrack.source !== "netease" &&
         activeTrack.source !== "qq" &&
         activeTrack.source !== "bilibili" &&
-        activeTrack.source !== "youtube")
+        activeTrack.source !== "youtube" &&
+        !activeTrack.source.startsWith("plugin:"))
     ) {
       return resolvedUrl;
     }
@@ -132,7 +160,8 @@ export function useAudioEngine(options: {
       (activeTrack.source !== "netease" &&
         activeTrack.source !== "qq" &&
         activeTrack.source !== "bilibili" &&
-        activeTrack.source !== "youtube")
+        activeTrack.source !== "youtube" &&
+        !activeTrack.source.startsWith("plugin:"))
     ) {
       return resolvedUrl;
     }
@@ -175,6 +204,9 @@ export function useAudioEngine(options: {
   const nativeSeekSequenceRef = useRef(0);
   const lastNativeRenderRef = useRef<NativeAudioState | null>(null);
   const audioErrorRef = useRef({ count: 0, lastAt: 0 });
+  const startupRetryTimer = useRef<number | undefined>(undefined);
+  const [retriedStartup, setRetriedStartup] = useState(false);
+  const receivedMetadata = useRef(false);
   const latestPlaybackRef = useRef({ trackId: options.activeTrack.id, playing: options.playing, pickRelativeTrack: options.pickRelativeTrack });
   latestPlaybackRef.current = { trackId: options.activeTrack.id, playing: options.playing, pickRelativeTrack: options.pickRelativeTrack };
   const errorAdvanceRef = useRef<ReturnType<typeof createGuardedAdvance> | null>(null);
@@ -215,6 +247,20 @@ export function useAudioEngine(options: {
     : 1;
   const volumeRef = useRef(options.volume);
   volumeRef.current = options.volume;
+  const mountedRef = useRef(true);
+  const webMicroFadeActiveRef = useRef(false);
+  const fadeInClearTimerRef = useRef<number | null>(null);
+  const prevNativePlaybackRef = useRef({ enabled: nativePlaybackEnabled, trackId: options.activeTrack.id });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (fadeInClearTimerRef.current !== null) {
+        window.clearTimeout(fadeInClearTimerRef.current);
+        fadeInClearTimerRef.current = null;
+      }
+    };
+  }, []);
   const equalizerRef = useRef({
     enabled: options.equalizerEnabled,
     bands: options.equalizerBands,
@@ -308,9 +354,29 @@ export function useAudioEngine(options: {
           options.activeTrackId,
           typeof state.duration === "number" ? state.duration : 0,
         );
+        const queuedSeek = options.pendingSeekRef.current;
+        if (queuedSeek > 0 && window.ariaDesktop?.nativeAudio?.seek) {
+          options.pendingSeekRef.current = 0;
+          if (options.pendingSeekTrackIdRef) options.pendingSeekTrackIdRef.current = null;
+          void window.ariaDesktop.nativeAudio.seek(queuedSeek).catch(() => undefined);
+        }
       }
       // Aria owns playback intent (including SMTC commands). An acknowledgement
       // of an older pause must not undo a newer play click during native loading.
+    }
+    if (state.kind === "error" && currentTrackMatches && nativePlaybackEnabled) {
+      nativeLoadedUrlRef.current = null;
+      const reasonText = state.reason ? `（${state.reason}）` : "";
+      setPlaybackError(`${options.activeTrack.title} 播放失败${reasonText}，请检查网络或切换音源。`);
+      const now = Date.now();
+      const previous = audioErrorRef.current;
+      const nextCount = now - previous.lastAt > 6000 ? 1 : previous.count + 1;
+      audioErrorRef.current = { count: nextCount, lastAt: now };
+      if (nextCount >= 3 || !options.hasMultipleQueueTracks) {
+        options.setPlaying(() => false);
+      } else {
+        errorAdvanceRef.current?.schedule(options.activeTrack.id);
+      }
     }
     if (state.kind === "ended" && currentTrackMatches && nativePlaybackEnabled) {
       options.handleTrackEnded();
@@ -344,27 +410,30 @@ export function useAudioEngine(options: {
     }
   });
 
+  // Effect Events see the latest track without resubscribing. Including
+  // one as a dependency makes each fresh IPC snapshot request another.
   useEffect(() => {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
     if (!nativeAudio?.supported) return;
 
     let cancelled = false;
+    let receivedEvent = false;
+    const dispose = nativeAudio.onEvent?.((payload) => {
+      receivedEvent = true;
+      if (!cancelled) syncNativeAudioState(payload as NativeAudioState);
+    });
     nativeAudio
       .getState?.()
       .then((state) => {
-        if (!cancelled && state) syncNativeAudioState(state as NativeAudioState);
+        if (!cancelled && !receivedEvent && state) syncNativeAudioState(state as NativeAudioState);
       })
       .catch(() => undefined);
-
-    const dispose = nativeAudio.onEvent?.((payload) => {
-      if (!cancelled) syncNativeAudioState(payload as NativeAudioState);
-    });
 
     return () => {
       cancelled = true;
       dispose?.();
     };
-  }, [syncNativeAudioState]);
+  }, []);
 
   useEffect(() => {
     if (nativePlaybackEnabled) return;
@@ -415,6 +484,27 @@ export function useAudioEngine(options: {
   }, [options.audioOutputMode]);
 
   useEffect(() => {
+    const nativeAudio = window.ariaDesktop?.nativeAudio;
+    const isNativeMode = Boolean(nativeAudio?.supported && options.audioOutputMode !== "system");
+    if (isNativeMode) {
+      // List WASAPI/CoreAudio devices via mpv without touching Chromium's
+      // navigator.mediaDevices (which otherwise spawns a ~128MB persistent
+      // VideoCaptureService utility process for webcams).
+      void refreshAudioOutputDevices().then((devices) => {
+        if (devices) knownDeviceIdsRef.current = new Set(devices.map((device) => device.id));
+      });
+      return;
+    }
+
+    // In System (WebAudio) mode, default to "系统默认" and only enumerate
+    // Chromium mediaDevices on demand (e.g. when the user explicitly selects
+    // a custom output device or clicks Refresh in Settings), avoiding an
+    // eager ~128MB VideoCaptureService utility process on every launch.
+    if (selectedSinkIdRef.current === "default") {
+      setAudioOutputDevices((prev) => (prev.length ? prev : [{ id: "default", label: "系统默认" }]));
+      return;
+    }
+
     void refreshAudioOutputDevices().then((devices) => {
       if (devices) knownDeviceIdsRef.current = new Set(devices.map((device) => device.id));
     });
@@ -444,7 +534,7 @@ export function useAudioEngine(options: {
     return () => {
       navigator.mediaDevices.removeEventListener("devicechange", handleDeviceChange);
     };
-  }, [refreshAudioOutputDevices]);
+  }, [options.audioOutputMode, refreshAudioOutputDevices]);
 
   const dismissDeviceChangePrompt = useCallback(() => {
     setDeviceChangePrompt(null);
@@ -462,7 +552,7 @@ export function useAudioEngine(options: {
     if (context && context.state !== "running") {
       await context.resume().catch(() => undefined);
     }
-    if (latestPlaybackRef.current.playing) {
+    if (latestPlaybackRef.current.playing && !externalAudioActiveRef.current) {
       await audioRef.current?.play().catch(() => undefined);
     }
   }, [nativePlaybackEnabled, refreshAudioOutputDevices]);
@@ -487,7 +577,6 @@ export function useAudioEngine(options: {
     nativeLoadedUrlRef.current = null;
     if (!nativePlaybackRequested) {
       nativeAnalyserDelayUntilRef.current = 0;
-      setNativeAnalyserWakeToken((value) => value + 1);
       return;
     }
 
@@ -505,9 +594,74 @@ export function useAudioEngine(options: {
     setSelectedSinkId("default");
   }, [audioOutputDevices, selectedSinkId]);
 
+  // Capture playhead BEFORE WebAudio and Native load effects run when exiting
+  // Standalone MV or switching between Native (mpv) and System (WebAudio) mode.
+  useEffect(() => {
+    const previous = prevExternalAudioRef.current;
+    prevExternalAudioRef.current = { active: externalAudioActive, trackId: options.activeTrack.id };
+    if (
+      !previous.active ||
+      externalAudioActive ||
+      previous.trackId !== options.activeTrack.id ||
+      options.activeTrack.id === options.idleTrackId
+    ) {
+      return;
+    }
+    const audioDuration = nativePlaybackEnabled
+      ? nativeAudioState?.trackId === options.activeTrack.id ? nativeAudioState.duration : 0
+      : audioRef.current?.duration;
+    // mpv releases its device and clears duration on stop. A paused song may
+    // also have no HTML source yet, so use its catalog duration in either case.
+    const validDuration = audioDuration && Number.isFinite(audioDuration) && audioDuration > 0
+      ? audioDuration : parseDuration(options.activeTrack.duration);
+    options.setDurationSeconds(validDuration);
+    const resumePos = resumeMediaPosition(getPlaybackTime(), validDuration);
+    commitPlaybackTime(resumePos, true);
+    options.pendingSeekRef.current = 0;
+    if (nativePlaybackEnabled) {
+      if (nativeAudioState?.active && nativeAudioState.trackId === options.activeTrack.id) {
+        void window.ariaDesktop?.nativeAudio?.seek?.(resumePos).catch(() => undefined);
+      } else {
+        options.pendingSeekRef.current = resumePos;
+      }
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
+      options.pendingSeekRef.current = resumePos;
+      return;
+    }
+    if (audio.readyState >= 1) {
+      try {
+        audio.currentTime = resumePos;
+      } catch {
+        options.pendingSeekRef.current = resumePos;
+      }
+    } else {
+      options.pendingSeekRef.current = resumePos;
+    }
+  }, [externalAudioActive, nativeAudioState?.active, nativeAudioState?.trackId, nativePlaybackEnabled, options.activeTrack.id, options.activeTrack.duration, options.idleTrackId]);
+
+  useEffect(() => {
+    const prev = prevNativePlaybackRef.current;
+    prevNativePlaybackRef.current = { enabled: nativePlaybackEnabled, trackId: options.activeTrack.id };
+    if (
+      prev.enabled !== nativePlaybackEnabled &&
+      prev.trackId === options.activeTrack.id &&
+      options.activeTrack.id !== options.idleTrackId
+    ) {
+      const currentPos = getPlaybackTime();
+      if (currentPos > 0) options.pendingSeekRef.current = currentPos;
+    }
+  }, [nativePlaybackEnabled, options.activeTrack.id, options.idleTrackId]);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    if (externalAudioActive) {
+      audio.pause();
+      return;
+    }
     const nativeAnalyserBridgeReady = Boolean(
       nativePlaybackEnabled &&
         audioSourceRef.current &&
@@ -528,12 +682,16 @@ export function useAudioEngine(options: {
       outputGainRef.current.gain.setTargetAtTime(initialGain, audioContextRef.current.currentTime, 0.02);
     }
     // The mpv path owns audible lossless playback. Chromium only needs a
-    // lightweight analyser source, so avoid pre-buffering the whole stream.
+    // lightweight analyser source, so avoid pre-buffering the whole stream,
+    // except live radio streams without Content-Length which require "auto"
+    // so Chromium starts decoding frames immediately for SpectrumCanvas.
     audio.preload = nativePlaybackEnabled
       ? nativeAnalyserReady
-        ? "metadata"
+        ? isLiveStream
+          ? "auto"
+          : "metadata"
         : "none"
-      : options.activeTrack.id.startsWith("aria-room:")
+      : options.activeTrack.id.startsWith("aria-room:") || isLiveStream
         ? "auto"
         : "metadata";
 
@@ -547,10 +705,11 @@ export function useAudioEngine(options: {
     }
 
     const alignNativeAnalyser = () => {
-      if (!nativePlaybackEnabled || audio.readyState < 1) return;
+      if (!nativePlaybackEnabled || audio.readyState < 1 || isLiveStream || !Number.isFinite(audio.duration) || audio.duration <= 0) {
+        return;
+      }
       const target = Math.max(0, getPlaybackTime() + (enginePlaying ? 0.04 : 0));
-      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : target;
-      const clampedTarget = Math.min(target, duration);
+      const clampedTarget = Math.min(target, audio.duration);
       if (Math.abs(audio.currentTime - clampedTarget) >= 0.08) {
         try {
           audio.currentTime = clampedTarget;
@@ -599,6 +758,11 @@ export function useAudioEngine(options: {
       window.clearTimeout(pauseFadeTimerRef.current);
       pauseFadeTimerRef.current = null;
     }
+    if (fadeInClearTimerRef.current !== null) {
+      window.clearTimeout(fadeInClearTimerRef.current);
+      fadeInClearTimerRef.current = null;
+    }
+    webMicroFadeActiveRef.current = false;
     const useWebMicroFade =
       !nativePlaybackEnabled &&
       options.microFadeEnabled !== false &&
@@ -609,25 +773,42 @@ export function useAudioEngine(options: {
       if (useWebMicroFade && outputGainRef.current && audioContextRef.current) {
         const ctx = audioContextRef.current;
         const targetGain = uiVolumeToLinearGain(volumeRef.current);
+        webMicroFadeActiveRef.current = true;
         outputGainRef.current.gain.cancelScheduledValues(ctx.currentTime);
         outputGainRef.current.gain.setValueAtTime(0.0001, ctx.currentTime);
         outputGainRef.current.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.032);
+        fadeInClearTimerRef.current = window.setTimeout(() => {
+          fadeInClearTimerRef.current = null;
+          webMicroFadeActiveRef.current = false;
+        }, 160);
       }
-      cancelPlayback = requestMediaPlayback(audio, () => {
-        if (!nativePlaybackEnabled) options.setPlaying(() => false);
+      cancelPlayback = requestMediaPlayback(audio, (error) => {
+        if (nativePlaybackEnabled) return;
+        const isSourceError =
+          Boolean(audio.error) ||
+          (typeof error === "object" && error !== null && "name" in error && error.name === "NotSupportedError");
+        // Let handleAudioError decide between auto-skipping to the next track
+        // and pausing instead of cancelling errorAdvanceRef prematurely.
+        if (isSourceError) return;
+        options.setPlaying(() => false);
       });
     } else if (useWebMicroFade && !audio.paused && outputGainRef.current && audioContextRef.current) {
       const ctx = audioContextRef.current;
+      webMicroFadeActiveRef.current = true;
       outputGainRef.current.gain.cancelScheduledValues(ctx.currentTime);
       outputGainRef.current.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.03);
       pauseFadeTimerRef.current = window.setTimeout(() => {
         pauseFadeTimerRef.current = null;
+        webMicroFadeActiveRef.current = false;
         audio.pause();
         if (outputGainRef.current && audioContextRef.current) {
           outputGainRef.current.gain.setValueAtTime(
             uiVolumeToLinearGain(volumeRef.current),
             audioContextRef.current.currentTime,
           );
+          if (audioContextRef.current.state === "running") {
+            void audioContextRef.current.suspend().catch(() => undefined);
+          }
         }
       }, 125);
     } else {
@@ -638,6 +819,11 @@ export function useAudioEngine(options: {
         window.clearTimeout(pauseFadeTimerRef.current);
         pauseFadeTimerRef.current = null;
       }
+      if (fadeInClearTimerRef.current !== null) {
+        window.clearTimeout(fadeInClearTimerRef.current);
+        fadeInClearTimerRef.current = null;
+      }
+      webMicroFadeActiveRef.current = false;
       audio.removeEventListener("loadedmetadata", alignNativeAnalyser);
       cancelPlayback?.();
     };
@@ -650,34 +836,40 @@ export function useAudioEngine(options: {
     nativePlaybackEnabled,
     effectiveAnalyserEnabled,
     options.pageVisible,
+    externalAudioActive,
     enginePlaying,
+    retriedStartup,
   ]);
 
   useEffect(() => () => {
     errorAdvanceRef.current?.cancel();
-  }, [options.activeTrack.id, options.playing]);
+    window.clearTimeout(startupRetryTimer.current);
+    startupRetryTimer.current = undefined;
+  }, [options.activeTrack.id, activeStreamUrl, enginePlaying, nativePlaybackEnabled]);
 
   useEffect(() => {
-    if (nativePlaybackEnabled) return;
+    if (nativePlaybackEnabled || externalAudioActive) return;
     const audio = audioRef.current;
     if (!audio) return;
     const applyPendingSeek = () => {
       const target = options.pendingSeekRef.current;
-      if (!target || target <= 0 || audio.readyState < 1) return;
-      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : target;
+      if (!target || target <= 0 || audio.readyState < 1 || isLiveStream || !Number.isFinite(audio.duration) || audio.duration <= 0) {
+        return;
+      }
+      const clampedTarget = Math.min(target, Math.max(0, audio.duration - 0.1));
       try {
-        audio.currentTime = Math.min(target, duration);
+        audio.currentTime = clampedTarget;
       } catch {
         return;
       }
       options.pendingSeekRef.current = 0;
       if (options.pendingSeekTrackIdRef) options.pendingSeekTrackIdRef.current = null;
-      commitPlaybackTime(target, true);
+      commitPlaybackTime(clampedTarget, true);
     };
     applyPendingSeek();
     audio.addEventListener("loadedmetadata", applyPendingSeek);
     return () => audio.removeEventListener("loadedmetadata", applyPendingSeek);
-  }, [audioElementStreamUrl, nativePlaybackEnabled, options.activeTrack.id]);
+  }, [audioElementStreamUrl, nativePlaybackEnabled, options.activeTrack.id, externalAudioActive]);
 
   useEffect(() => {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
@@ -720,7 +912,13 @@ export function useAudioEngine(options: {
       if (!Number.isFinite(remaining) || remaining > 6 || remaining <= 0.2) return;
 
       const next = inputs.getNextPreload();
-      if (!next) return;
+      if (!next) {
+        if (preloadKeyRef.current !== null) {
+          preloadKeyRef.current = null;
+          nativeAudio.clearNext?.().catch(() => undefined);
+        }
+        return;
+      }
       const key = `${inputs.activeTrackId}\u0000${next.trackId}\u0000${next.url}\u0000${inputs.generation}`;
       if (preloadKeyRef.current === key) return;
       preloadKeyRef.current = key;
@@ -736,9 +934,8 @@ export function useAudioEngine(options: {
     preloadKeyRef.current = null;
     const nativeAudio = window.ariaDesktop?.nativeAudio;
     if (!nativePlaybackEnabled || !nativeAudio?.supported) return;
-    // A disabled toggle must also drop an already appended mpv entry. Reload
-    // the current URL through the normal effect on the next render.
-    nativeLoadedUrlRef.current = null;
+    // Drop any previously appended mpv playlist entry cleanly without restarting playback.
+    nativeAudio.clearNext?.().catch(() => undefined);
   }, [nativePlaybackEnabled, options.gaplessEnabled]);
 
   useEffect(() => {
@@ -752,6 +949,15 @@ export function useAudioEngine(options: {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
     if (!nativePlaybackEnabled || !nativeAudio?.supported) return;
 
+    if (externalAudioActive) {
+      // A muxed MV owns the audio device as well as the clock. In particular
+      // a paused exclusive mpv session may still hold the WASAPI device.
+      const nativeLoadStarted = nativeLoadedUrlRef.current !== null;
+      nativeLoadSequenceRef.current += 1;
+      nativeLoadedUrlRef.current = null;
+      if (nativeLoadStarted || nativeAudioState?.active) void nativeAudio.stop?.().catch(() => undefined);
+      return;
+    }
     if (!activeStreamUrl || options.activeTrack.id === options.idleTrackId) {
       nativeLoadedUrlRef.current = null;
       nativeAudio.stop?.().catch(() => undefined);
@@ -790,13 +996,15 @@ export function useAudioEngine(options: {
     }
     if (nativeLoadedUrlRef.current === nextLoadKey) return;
 
-    let cancelled = false;
     const loadSequence = nativeLoadSequenceRef.current + 1;
     nativeLoadSequenceRef.current = loadSequence;
     nativeLoadedUrlRef.current = nextLoadKey;
     const startPosition = options.pendingSeekRef.current || 0;
     options.pendingSeekRef.current = 0;
     if (options.pendingSeekTrackIdRef) options.pendingSeekTrackIdRef.current = null;
+    // Guard completion with loadSequence + mountedRef (not an effect-local
+    // cancelled flag), because mpvEngine's immediate `switching`/`cd-ripping`
+    // IPC events update nativeAudioState and re-run this effect mid-load.
     nativeAudio
       .load?.({
         trackId: options.activeTrack.id,
@@ -816,21 +1024,19 @@ export function useAudioEngine(options: {
         equalizerChain: equalizerRef.current.chain,
         channelBalance: equalizerRef.current.balance,
         monoAudio: equalizerRef.current.mono,
+        speed: resolvedPlaybackSpeed,
       })
       .then((state) => {
-        if (cancelled || nativeLoadSequenceRef.current !== loadSequence) return;
+        if (!mountedRef.current || nativeLoadSequenceRef.current !== loadSequence) return;
         if (state) syncNativeAudioState(state as NativeAudioState);
       })
       .catch(() => {
-        if (cancelled || nativeLoadSequenceRef.current !== loadSequence) return;
+        if (!mountedRef.current || nativeLoadSequenceRef.current !== loadSequence) return;
         nativeLoadedUrlRef.current = null;
         setNativePlaybackFailed(true);
         setPlaybackError(`${options.activeTrack.title} 无法加载到音频输出，请检查网络或稍后重试。`);
         options.setPlaying(() => false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [
     activeStreamUrl,
     options.activeTrack.id,
@@ -840,12 +1046,12 @@ export function useAudioEngine(options: {
     options.activeTrack.nativeStart,
     nativePlaybackEnabled,
     options.gaplessEnabled,
+    externalAudioActive,
     nativeAudioState?.active,
     nativeAudioState?.trackId,
     options.exclusiveMode,
     enginePlaying,
     selectedSinkId,
-    syncNativeAudioState,
   ]);
 
   useEffect(() => {
@@ -858,9 +1064,10 @@ export function useAudioEngine(options: {
     ) {
       return;
     }
+    if (externalAudioActive) return;
     const fadeMs = options.microFadeEnabled !== false && !options.exclusiveMode ? 105 : 0;
     nativeAudio.setPaused?.(!enginePlaying, fadeMs > 0 ? { fadeMs } : undefined).catch(() => undefined);
-  }, [nativeAudioState?.active, nativeAudioState?.trackId, options.activeTrack.id, nativePlaybackEnabled, enginePlaying, options.microFadeEnabled, options.exclusiveMode]);
+  }, [nativeAudioState?.active, nativeAudioState?.trackId, options.activeTrack.id, nativePlaybackEnabled, enginePlaying, externalAudioActive, options.microFadeEnabled, options.exclusiveMode]);
   useEffect(() => {
     const nativeAudio = window.ariaDesktop?.nativeAudio;
     if (!nativePlaybackEnabled || !nativeAudio?.supported) return;
@@ -970,40 +1177,6 @@ export function useAudioEngine(options: {
     }
   });
 
-  useEffect(() => {
-    const previous = prevExternalAudioRef.current;
-    prevExternalAudioRef.current = { active: externalAudioActive, trackId: options.activeTrack.id };
-    if (
-      !previous.active ||
-      externalAudioActive ||
-      previous.trackId !== options.activeTrack.id ||
-      options.activeTrack.id === options.idleTrackId
-    ) {
-      return;
-    }
-    const resumePos = getPlaybackTime();
-    if (resumePos <= 0) return;
-    if (nativePlaybackEnabled) {
-      if (nativeAudioState?.active && nativeAudioState.trackId === options.activeTrack.id) {
-        void seekNativeTrack(resumePos);
-      } else {
-        options.pendingSeekRef.current = resumePos;
-      }
-      return;
-    }
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.readyState >= 1) {
-      try {
-        audio.currentTime = resumePos;
-      } catch {
-        // Metadata load effect will apply pendingSeekRef fallback.
-      }
-    } else {
-      options.pendingSeekRef.current = resumePos;
-    }
-  }, [externalAudioActive, nativeAudioState?.active, nativeAudioState?.trackId, nativePlaybackEnabled, options.activeTrack.id, options.idleTrackId]);
-
   // mpv unloads its file at EOF. A seek to zero after that point operates on
   // the idle player and cannot start a single-track repeat, so reload the
   // source through the native engine instead.
@@ -1046,6 +1219,7 @@ export function useAudioEngine(options: {
         equalizerChain: resolvedEqualizerChain,
         channelBalance: resolvedChannelBalance,
         monoAudio: resolvedMonoAudio,
+        speed: resolvedPlaybackSpeed,
       });
       if (state) syncNativeAudioState(state as NativeAudioState);
       return true;
@@ -1078,7 +1252,11 @@ export function useAudioEngine(options: {
     audioContextRef.current = context;
     if (!nativePlaybackEnabled) {
       const outputContext = context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
-      outputContext.setSinkId?.(selectedSinkId === "default" ? "" : selectedSinkId).catch(() => setSelectedSinkId("default"));
+      try {
+        outputContext.setSinkId?.(selectedSinkId === "default" ? "" : selectedSinkId).catch(() => setSelectedSinkId("default"));
+      } catch {
+        setSelectedSinkId("default");
+      }
     }
     if (!nativePlaybackEnabled && options.normalizationEnabled && !normalizerRef.current && !normalizerLoadRef.current) {
       if (!context.audioWorklet) {
@@ -1157,20 +1335,25 @@ export function useAudioEngine(options: {
         filter.Q.setTargetAtTime(spec.q, context.currentTime, 0.02);
         filter.gain.setTargetAtTime(options.equalizerEnabled ? spec.gain : 0, context.currentTime, 0.02);
       });
-      stereoPanner.pan.setTargetAtTime(resolvedChannelBalance, context.currentTime, 0.02);
-      stereoPanner.channelCount = resolvedMonoAudio ? 1 : 2;
-      stereoPanner.channelCountMode = resolvedMonoAudio ? "explicit" : "max";
-      stereoPanner.channelInterpretation = "speakers";
+      configureStereoPannerNode(stereoPanner, resolvedChannelBalance, resolvedMonoAudio, context.currentTime);
     }
 
     if (shouldSleepGraph) {
-      if (context.state === "running") {
+      // Wait for an active pause micro-fade to complete before suspending the
+      // AudioContext so fade-out isn't hard-cut mid-waveform.
+      if (context.state === "running" && pauseFadeTimerRef.current === null) {
         void context.suspend().catch(() => undefined);
       }
     } else if (context.state !== "running") {
       void context.resume()
         .then(() => {
-          if (!nativePlaybackEnabled && latestPlaybackRef.current.playing && audio.paused && audio.src) {
+          if (
+            !nativePlaybackEnabled &&
+            !externalAudioActiveRef.current &&
+            latestPlaybackRef.current.playing &&
+            audio.paused &&
+            audio.src
+          ) {
             void audio.play().catch(() => undefined);
           }
         })
@@ -1186,7 +1369,7 @@ export function useAudioEngine(options: {
     if (!hadOutputGain) {
       // Initialize GainNode before connecting to destination so first playback at low volume never bursts at 100%.
       outputGain.gain.setValueAtTime(targetGain, context.currentTime);
-    } else {
+    } else if (!webMicroFadeActiveRef.current) {
       outputGain.gain.setTargetAtTime(targetGain, context.currentTime, 0.02);
     }
 
@@ -1210,8 +1393,16 @@ export function useAudioEngine(options: {
       } catch {
         // The panner tail may already be disconnected.
       }
-      normalizerRef.current?.disconnect();
-      outputGain.disconnect();
+      try {
+        normalizerRef.current?.disconnect();
+      } catch {
+        // Ignore disconnect errors when switching output modes.
+      }
+      try {
+        outputGain.disconnect();
+      } catch {
+        // Ignore disconnect errors when switching output modes.
+      }
 
       if (nativePlaybackEnabled) {
         // In WASAPI mode mpv owns audible playback and EQ; bypass Chromium EQ
@@ -1281,10 +1472,7 @@ export function useAudioEngine(options: {
       });
     }
     if (stereoPannerRef.current) {
-      stereoPannerRef.current.pan.setTargetAtTime(resolvedChannelBalance, context.currentTime, 0.02);
-      stereoPannerRef.current.channelCount = resolvedMonoAudio ? 1 : 2;
-      stereoPannerRef.current.channelCountMode = resolvedMonoAudio ? "explicit" : "max";
-      stereoPannerRef.current.channelInterpretation = "speakers";
+      configureStereoPannerNode(stereoPannerRef.current, resolvedChannelBalance, resolvedMonoAudio, context.currentTime);
     }
   }, [
     nativePlaybackEnabled,
@@ -1371,7 +1559,25 @@ export function useAudioEngine(options: {
     }
     if (!activeStreamUrl || !options.playing) return;
 
-    const mediaError = audioRef.current?.error;
+    const audio = audioRef.current;
+    const mediaError = audio?.error;
+    // Chromium may surface a starting loopback service as either a network
+    // error or an unsupported source. Give only the initial NetEase stream
+    // one retry before the normal error banner / queue advance takes over.
+    const base = window.ariaDesktop?.apiBase;
+    if (!receivedMetadata.current && !retriedStartup && performance.now() < 12_000 &&
+        enginePlaying && base && activeTrack.source === "netease" &&
+        activeStreamUrl.startsWith(base + "/api/providers/netease/tracks/") &&
+        audio?.src === activeStreamUrl && (mediaError?.code === 2 || mediaError?.code === 4)) {
+      if (startupRetryTimer.current === undefined) {
+        startupRetryTimer.current = window.setTimeout(() => {
+          startupRetryTimer.current = undefined;
+          if (latestPlaybackRef.current.playing && latestPlaybackRef.current.trackId === activeTrack.id &&
+              audio.src === activeStreamUrl && audio.error) setRetriedStartup(true);
+        }, 320);
+      }
+      return;
+    }
     const reason =
       mediaError?.code === 4
         ? "音频地址无效或格式不受支持，可能受版权/会员限制"
@@ -1396,6 +1602,9 @@ export function useAudioEngine(options: {
   }
 
   function resetAudioError() {
+    receivedMetadata.current = true;
+    window.clearTimeout(startupRetryTimer.current);
+    startupRetryTimer.current = undefined;
     audioErrorRef.current = { count: 0, lastAt: 0 };
     errorAdvanceRef.current?.cancel();
   }

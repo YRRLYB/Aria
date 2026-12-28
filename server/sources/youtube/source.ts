@@ -9,6 +9,7 @@ import {
   getYoutubePlaylistTracks,
   getYoutubePlaylists,
   getYoutubeRoamTracks,
+  reportYoutubePlayback,
   resolveYoutubeStreamMeta,
   resolveYoutubeVideoMeta,
   saveYoutubeCookie,
@@ -26,6 +27,7 @@ import { youtubeManifest } from "./manifest";
  */
 export const youtubeSource: MusicSource = {
   manifest: youtubeManifest,
+  reportPlayback: reportYoutubePlayback,
 
   async search({ query, mode, limit, offset }): Promise<SourceSearchPage> {
     if (mode !== "tracks") {

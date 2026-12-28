@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, LoaderCircle, RotateCw, X } from "lucide-react";
+import { BookOpen, LoaderCircle, RotateCw, X } from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { SongEncyclopedia } from "@/lib/songEncyclopedia";

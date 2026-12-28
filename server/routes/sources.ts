@@ -4,14 +4,26 @@ import type { RemoteCoverCache } from "../remoteCoverCache";
 import {
   SourceError,
   isAriaLevel,
+  isBuiltinSourceId,
   type AriaLevel,
+  type SourceManifest,
 } from "../sources/contract";
-import { getSource, listSourceStates, setSourceEnabled } from "../sources/registry";
+import { getDefaultPluginRuntimeHost } from "../plugins/runtimeHost";
+import {
+  clearSourceEnabledCache,
+  getBuiltinSourceManifest,
+  getSource,
+  listSourceStates,
+  setSourceEnabled,
+} from "../sources/registry";
+import { updateStore } from "../store";
 import { proxyAudioStream } from "../sources/streamProxy";
 import { handleCoverRequest } from "./remoteCover";
+import { createCommunityCoverCache } from "../plugins/communityArtwork";
 
 export type SourcesRouterOptions = {
   coverCaches: Partial<Record<string, RemoteCoverCache>>;
+  communityCoverDir?: string;
 };
 
 const searchQuery = z.object({
@@ -23,14 +35,53 @@ const searchQuery = z.object({
 
 const enabledBody = z.object({ enabled: z.boolean() });
 
-/** Manifests plus runtime flags, so the UI can grey out a disabled source. */
+const historyBody = z.object({
+  playId: z.string().uuid(),
+  playlistId: z.string().regex(/^\d{1,20}$/).optional(),
+  positionSec: z.number().int().min(0).max(172800),
+  durationSec: z.number().int().min(30).max(172800),
+  playedSec: z.number().int().min(1).max(172800),
+}).strict().refine(({ playedSec, durationSec, positionSec }) =>
+  playedSec <= durationSec && positionSec <= durationSec && playedSec >= Math.min(durationSec / 2, 30));
+
+/** Manifests plus runtime flags, including disabled-but-installed official source plugins. */
 async function describeSources() {
   const states = await listSourceStates();
-  return states.map((state) => ({
-    ...state.manifest,
-    enabled: state.enabled,
-    unavailableUntil: state.unavailableUntil,
-  }));
+  const byId = new Map<string, SourceManifest & { enabled: boolean; unavailableUntil: number | null }>();
+  for (const state of states) {
+    byId.set(state.manifest.id, {
+      ...state.manifest,
+      enabled: state.enabled,
+      unavailableUntil: state.unavailableUntil,
+    });
+  }
+
+  const runtimeHost = getDefaultPluginRuntimeHost();
+  const plugins = await runtimeHost.listPlugins().catch(() => []);
+  for (const plugin of plugins) {
+    if (
+      plugin.unsignedDev ||
+      plugin.manifest.runtime !== "official-worker" ||
+      !plugin.manifest.id.startsWith("aria.source.") ||
+      !plugin.manifest.domains.includes("source")
+    ) {
+      continue;
+    }
+    const candidate = plugin.manifest.sourceMeta?.sourceId;
+    if (!candidate || !isBuiltinSourceId(candidate) || byId.has(candidate)) {
+      continue;
+    }
+    const baseManifest = getBuiltinSourceManifest?.(candidate);
+    if (!baseManifest) continue;
+    byId.set(candidate, {
+      ...baseManifest,
+      version: plugin.currentVersion,
+      enabled: plugin.enabled,
+      unavailableUntil: null,
+    });
+  }
+
+  return [...byId.values()];
 }
 
 /**
@@ -40,6 +91,17 @@ async function describeSources() {
  */
 export function createSourcesRouter(options: SourcesRouterOptions) {
   const router = express.Router();
+  const receipts = new Map<string, Promise<void>>();
+  const communityCovers = new WeakMap<SourceManifest, RemoteCoverCache>();
+
+  router.use(async (_req, _res, next) => {
+    try {
+      await getDefaultPluginRuntimeHost().ensureBooted();
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/", async (_req, res, next) => {
     try {
@@ -52,7 +114,31 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
   router.post("/:sourceId/enabled", async (req, res, next) => {
     try {
       const body = enabledBody.parse(req.body);
-      const states = await setSourceEnabled(req.params.sourceId, body.enabled);
+      const sourceId = req.params.sourceId;
+      const runtimeHost = getDefaultPluginRuntimeHost();
+      const officialPluginId = isBuiltinSourceId(sourceId) ? `aria.source.${sourceId}` : null;
+      const officialPlugin = officialPluginId
+        ? await runtimeHost.getPlugin(officialPluginId).catch(() => null)
+        : null;
+
+      if (officialPlugin && !officialPlugin.unsignedDev) {
+        await runtimeHost.setEnabled(officialPlugin.id, body.enabled);
+        await updateStore((store) => ({
+          ...store,
+          sources: {
+            ...(store.sources ?? {}),
+            [sourceId]: { ...(store.sources?.[sourceId] ?? {}), enabled: body.enabled },
+          },
+        }));
+        clearSourceEnabledCache?.();
+        res.json({
+          ok: true,
+          sources: await describeSources(),
+        });
+        return;
+      }
+
+      const states = await setSourceEnabled(sourceId, body.enabled);
       res.json({
         ok: true,
         sources: states.map((state) => ({
@@ -149,16 +235,66 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
     }
   });
 
+  router.get("/netease/history", async (_req, res, next) => {
+    try {
+      const source = await getSource("netease");
+      if (!source.getRecentPlays || source.manifest.capabilities.communitySandboxed) {
+        throw new SourceError("UNSUPPORTED", "请更新网易云插件后重试", { source: "netease" });
+      }
+      const entries = await source.getRecentPlays();
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ entries });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/:sourceId/tracks/:trackId/history", async (req, res, next) => {
+    try {
+      // Account writes are limited to known first-party adapters. Community
+      // sources do not inherit access to listening history on registration.
+      const sourceId = z.enum(["netease", "bilibili", "youtube"]).parse(req.params.sourceId);
+      const trackId = z.string().regex(/^[\w:-]{1,128}$/).parse(req.params.trackId);
+      const { playId, ...report } = historyBody.parse(req.body);
+      if (sourceId !== "netease") delete report.playlistId;
+      const source = await getSource(sourceId);
+      if (source.manifest.capabilities.communitySandboxed || !source.reportPlayback) {
+        throw new SourceError("UNSUPPORTED", "当前音源不支持同步播放记录", { source: sourceId });
+      }
+      const key = sourceId + ":" + trackId + ":" + playId;
+      let receipt = receipts.get(key);
+      if (!receipt) {
+        receipt = source.reportPlayback(trackId, report);
+        receipts.set(key, receipt);
+        if (receipts.size > 512) receipts.delete(receipts.keys().next().value!);
+      }
+      try {
+        await receipt;
+      } catch (error) {
+        if (receipts.get(key) === receipt) receipts.delete(key);
+        if (error instanceof SourceError && error.code === "AUTH_REQUIRED") throw error;
+        if (error && typeof error === "object" && "status" in error && error.status === 401) {
+          throw new SourceError("AUTH_REQUIRED", "请重新登录对应音源", { source: sourceId });
+        }
+        throw new SourceError("UPSTREAM_FAILED", "平台未确认播放记录", { source: sourceId });
+      }
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
+
   router.get("/:sourceId/tracks/:trackId/stream-meta", async (req, res, next) => {
     try {
       const source = await getSource(req.params.sourceId);
       const level = parseLevelQuery(req.query.level);
       const meta = await source.resolveStreamMeta(req.params.trackId, { level });
-      // Upstream headers may contain cookies and the fetcher is an in-process
-      // callback; both are proxy-only secrets and never reach the renderer.
-      const { headers, fetcher, ...publicMeta } = meta;
+      // Upstream headers may contain cookies and egress policies are resolved
+      // server-side in `streamProxy.ts`; never expose them to the renderer.
+      const { headers, egress, allowInsecureTls, stripAuthOnRedirect, ...publicMeta } = meta;
       void headers;
-      void fetcher;
+      void egress;
+      void allowInsecureTls;
+      void stripAuthOnRedirect;
+      if (source.manifest.capabilities.communitySandboxed || source.manifest.id === "webdav" || source.manifest.id === "subsonic") {
+        publicMeta.url = `/api/sources/${encodeURIComponent(source.manifest.id)}/tracks/${encodeURIComponent(req.params.trackId)}/stream`;
+      }
       res.json(publicMeta);
     } catch (error) {
       next(error);
@@ -190,10 +326,12 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
       const level = parseLevelQuery(req.query.level);
       const qn = parseQnQuery(req.query.qn);
       const meta = await source.resolveVideoMeta(req.params.trackId, { level, qn });
-      const { headers, audioUrl, fetcher, ...publicMeta } = meta;
+      const { headers, audioUrl, egress, allowInsecureTls, stripAuthOnRedirect, ...publicMeta } = meta;
       void headers;
       void audioUrl;
-      void fetcher;
+      void egress;
+      void allowInsecureTls;
+      void stripAuthOnRedirect;
       res.json({ ...publicMeta, hasSeparateAudio: Boolean(meta.audioUrl) });
     } catch (error) {
       next(error);
@@ -373,7 +511,18 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
 
   router.get("/:sourceId/cover", async (req, res, next) => {
     try {
-      const cache = options.coverCaches[req.params.sourceId];
+      const id = req.params.sourceId;
+      let cache = Object.hasOwn(options.coverCaches, id) ? options.coverCaches[id] : undefined;
+      if (!cache && id.startsWith("plugin:mf-") && options.communityCoverDir) {
+        const { manifest } = await getSource(id);
+        if (manifest.capabilities.communitySandboxed && manifest.id === id) {
+          cache = communityCovers.get(manifest);
+          if (!cache) {
+            cache = createCommunityCoverCache(options.communityCoverDir, manifest.artworkHosts);
+            communityCovers.set(manifest, cache);
+          }
+        }
+      }
       if (!cache) {
         throw new SourceError("UNAVAILABLE", `未知的播放源封面代理: ${req.params.sourceId}`);
       }
@@ -424,6 +573,22 @@ export function createSourcesRouter(options: SourcesRouterOptions) {
         throw new SourceError("UNSUPPORTED", `${source.manifest.name}暂不支持探索发现`, { source: source.manifest.id });
       }
       res.json({ sourceId: req.params.sourceId, ...(await source.getDiscovery()) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:sourceId/extension/:action", async (req, res, next) => {
+    try {
+      const source = await getSource(req.params.sourceId);
+      if (!source.invokeExtension) {
+        throw new SourceError("UNSUPPORTED", `${source.manifest.name}暂不支持扩展能力`, {
+          source: source.manifest.id,
+        });
+      }
+      const action = z.string().trim().min(1).max(64).parse(req.params.action);
+      const result = await source.invokeExtension(action, req.body);
+      res.json(result ?? { ok: true });
     } catch (error) {
       next(error);
     }

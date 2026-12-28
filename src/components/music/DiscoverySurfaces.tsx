@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpDown,
   Cloud,
   Disc3,
   FileText,
-  LayoutGrid,
   ListMusic,
   Music4,
   Play,
@@ -14,12 +13,12 @@ import {
   UserRound,
   UsersRound,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { EmptyState, ArtistAvatar } from "@/components/music/shared";
-import { SourceLogo, type SourceLogoOption, type SourceToggleOption } from "./SourceLogos";
+import { SourceLogo, SourceToggle, type SourceLogoOption, type SourceToggleOption } from "./SourceLogos";
 import { artistSourceLabel, type ArtistSourceChannel, type ArtistSummary } from "@/lib/artists";
 import type { ProviderAlbum, ProviderPlaylist, ProviderUser } from "@/lib/api";
 import { mergeTracks } from "@/lib/playerPresentation";
@@ -51,6 +50,7 @@ export function SearchSurface({
   bilibiliTracks = [],
   youtubeTracks = [],
   privateCloudTracks = [],
+  pluginTracks = [],
   qqError = null,
   bilibiliError = null,
   youtubeError = null,
@@ -61,6 +61,8 @@ export function SearchSurface({
   artistAvatarCache,
   mode = "tracks",
   onModeChange,
+  availableSources,
+  sourceLabels,
   error = null,
   total = 0,
   more = false,
@@ -83,6 +85,7 @@ export function SearchSurface({
   bilibiliTracks?: Track[];
   youtubeTracks?: Track[];
   privateCloudTracks?: Track[];
+  pluginTracks?: Track[];
   qqError?: string | null;
   bilibiliError?: string | null;
   youtubeError?: string | null;
@@ -93,6 +96,8 @@ export function SearchSurface({
   artistAvatarCache: Record<string, string | null>;
   mode?: DiscoverySearchMode;
   onModeChange?: (mode: DiscoverySearchMode) => void;
+  availableSources?: Set<string>;
+  sourceLabels?: Record<string, string>;
   error?: string | null;
   total?: number;
   more?: boolean;
@@ -109,11 +114,89 @@ export function SearchSurface({
   onPickAlbum?: (album: ProviderAlbum) => void;
 }) {
   const tracks = useMemo(
-    () => mergeTracks([...localTracks, ...neteaseTracks, ...qqTracks, ...bilibiliTracks, ...youtubeTracks, ...privateCloudTracks]),
-    [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, privateCloudTracks],
+    () =>
+      mergeTracks([
+        ...localTracks,
+        ...neteaseTracks,
+        ...qqTracks,
+        ...bilibiliTracks,
+        ...youtubeTracks,
+        ...privateCloudTracks,
+        ...pluginTracks,
+      ]),
+    [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, privateCloudTracks, pluginTracks],
   );
-  // 融合但不同时铺开：来源芯片切到单一源时，只显示该源的结果。
-  const [sourceFilter, setSourceFilter] = useState<"all" | SourceToggleOption | "bilibili" | "privateCloud">("all");
+  // 融合但不同时铺开：长滑条切到单一源时，只显示该源的结果（每个第三方源作为独立音源平铺展示）。
+  const [sourceFilter, setSourceFilter] = useState<SourceToggleOption>("all");
+  const installedPluginSourceIds = useMemo(() => {
+    const ids = new Set<`plugin:${string}`>();
+    if (availableSources) {
+      for (const id of availableSources) {
+        if (id.startsWith("plugin:")) {
+          ids.add(id as `plugin:${string}`);
+        }
+      }
+    }
+    for (const track of pluginTracks) {
+      if (track.source.startsWith("plugin:")) {
+        ids.add(track.source as `plugin:${string}`);
+      }
+    }
+    return [...ids];
+  }, [availableSources, pluginTracks]);
+
+  const toggleOptions = useMemo<SourceToggleOption[]>(() => {
+    const hasNetease = !availableSources || availableSources.has("netease");
+    const hasQq = !availableSources || availableSources.has("qq");
+    const hasBilibili = !availableSources || availableSources.has("bilibili");
+    const hasYoutube = !availableSources || availableSources.has("youtube");
+    const hasPrivateCloud =
+      !availableSources || availableSources.has("subsonic") || availableSources.has("webdav");
+    return [
+      "all",
+      ...(hasNetease ? (["netease"] as const) : []),
+      ...(hasQq ? (["qq"] as const) : []),
+      ...(hasBilibili ? (["bilibili"] as const) : []),
+      ...(hasYoutube ? (["youtube"] as const) : []),
+      ...installedPluginSourceIds,
+      ...(hasPrivateCloud ? (["privateCloud"] as const) : []),
+      "local",
+    ];
+  }, [availableSources, installedPluginSourceIds]);
+
+  const sourceCounts = useMemo<Partial<Record<SourceToggleOption, number>>>(() => {
+    const counts: Partial<Record<SourceToggleOption, number>> = {
+      all: tracks.length,
+      local: 0,
+      netease: 0,
+      qq: 0,
+      bilibili: 0,
+      youtube: 0,
+      privateCloud: 0,
+    };
+    for (const pluginId of installedPluginSourceIds) {
+      counts[pluginId] = 0;
+    }
+    for (const track of tracks) {
+      if (track.source === "subsonic" || track.source === "webdav") {
+        counts.privateCloud = (counts.privateCloud ?? 0) + 1;
+      } else if (track.source.startsWith("plugin:")) {
+        const key = track.source as `plugin:${string}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+      } else if (track.source in counts) {
+        const key = track.source as SourceToggleOption;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [installedPluginSourceIds, tracks]);
+
+  useEffect(() => {
+    if (!toggleOptions.includes(sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [toggleOptions, sourceFilter]);
+
   const filteredTracks = useMemo(
     () =>
       sourceFilter === "all"
@@ -163,6 +246,16 @@ export function SearchSurface({
     () => tracks.filter((track) => track.source === "subsonic" || track.source === "webdav"),
     [tracks],
   );
+  const pluginQueues = useMemo(() => {
+    const grouped = new Map<string, Track[]>();
+    for (const track of tracks) {
+      if (!track.source.startsWith("plugin:")) continue;
+      const list = grouped.get(track.source) ?? [];
+      list.push(track);
+      grouped.set(track.source, list);
+    }
+    return grouped;
+  }, [tracks]);
   const count =
     mode === "tracks" || mode === "lyrics"
       ? filteredTracks.length
@@ -224,36 +317,16 @@ export function SearchSurface({
               : `${count} 项结果`}
         </span>
       </div>
-      {(mode === "tracks" || mode === "lyrics") && (
-        <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2" aria-label="搜索结果来源">
-          {(
-            [
-              ["all", "全部", null],
-              ["netease", "网易云", "netease"],
-              ["qq", "QQ 音乐", "qq"],
-              ["bilibili", "B站", "bilibili"],
-              ["youtube", "YouTube", "youtube"],
-              ["privateCloud", "私有云", "subsonic"],
-              ["local", "本地", "local"],
-            ] as const
-          ).map(([value, label, logo]) => {
-            const active = sourceFilter === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={active}
-                className={cn(
-                  "aria-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium",
-                  active && "is-active",
-                )}
-                onClick={() => setSourceFilter(value)}
-              >
-                {logo ? <SourceLogo source={logo} className="size-3.5" /> : <LayoutGrid className="size-3.5" />}
-                {label}
-              </button>
-            );
-          })}
+      {(mode === "tracks" || mode === "lyrics") && toggleOptions.length > 2 && (
+        <div className="mt-4 min-w-0 shrink-0">
+          <SourceToggle
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            options={toggleOptions}
+            counts={sourceCounts}
+            labels={sourceLabels}
+            ariaLabel="搜索结果来源"
+          />
         </div>
       )}
       <div
@@ -293,7 +366,9 @@ export function SearchSurface({
                           ? youtubeQueue
                           : track.source === "subsonic" || track.source === "webdav"
                             ? privateCloudQueue
-                            : neteaseQueue
+                            : track.source.startsWith("plugin:")
+                              ? (pluginQueues.get(track.source) ?? [track])
+                              : neteaseQueue
                 }
                 onPickTrack={onPickTrack}
                 showMatchedLyric={mode === "lyrics"}
@@ -302,7 +377,7 @@ export function SearchSurface({
           </div>
         )}
         {mode === "artists" && (
-          <div className="grid gap-3 xl:grid-cols-3 2xl:grid-cols-4">
+          <div className="artist-grid">
             {artists.map((artist) => (
               <ArtistCard
                 key={artist.id}
@@ -318,7 +393,7 @@ export function SearchSurface({
           </div>
         )}
         {mode === "playlists" && (
-          <div className="grid gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+          <div className="playlist-shelf">
             {playlists.map((playlist) => (
               <PlaylistDiscoveryCard
                 key={playlist.id}
@@ -329,7 +404,7 @@ export function SearchSurface({
           </div>
         )}
         {mode === "albums" && (
-          <div className="grid gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+          <div className="playlist-shelf">
             {albums.map((album) => (
               <AlbumDiscoveryCard
                 key={album.id}
@@ -340,21 +415,22 @@ export function SearchSurface({
           </div>
         )}
         {mode === "users" && (
-          <div className="grid gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+          <div className="playlist-shelf">
             {users.map((user) => (
               <button
                 key={user.id}
                 type="button"
                 onClick={() => onPickUser?.(user)}
-                className="flex min-w-0 items-center gap-3 rounded-2xl bg-white/55 p-4 text-left transition hover:bg-white"
+                className="playlist-tile group"
               >
                 <ArtistAvatar
+                  lookup={false}
                   name={user.nickname}
                   avatarUrl={user.avatarUrl}
-                  className="size-16 rounded-full"
+                  className="playlist-art"
                 />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">
+                <span className="min-w-0 w-full">
+                  <span className="playlist-title block truncate">
                     {user.nickname}
                   </span>
                   <span className="mt-1 block truncate text-xs text-neutral-500">
@@ -571,7 +647,7 @@ export function ArtistsSurface({
       <div className="no-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
         {visibleArtists.length > 0 ? (
           <>
-            <div className="grid auto-rows-min grid-cols-2 gap-5 pt-1 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            <div className="artist-grid">
               {visibleArtists.map((artist) => (
                 <ArtistCard
                   key={artist.id}
@@ -739,25 +815,14 @@ function ArtistDetailView({
         )}
       </div>
 
-      <header className="relative mt-2 flex shrink-0 flex-wrap items-end justify-between gap-5 overflow-hidden rounded-3xl px-2 py-5 sm:px-4">
-        {(resolvedAvatar || heroFallback) && (
-          <img
-            src={resolvedAvatar ?? heroFallback ?? ""}
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-[0.14] blur-3xl dark:opacity-[0.22]"
-            style={{
-              WebkitMaskImage: "linear-gradient(to bottom, #000 35%, transparent 100%)",
-              maskImage: "linear-gradient(to bottom, #000 35%, transparent 100%)",
-            }}
-          />
-        )}
+      <header className="aria-page-header detail-masthead artist-detail relative mt-3">
         <div className="relative z-10 flex min-w-0 flex-1 items-center gap-5">
           <ArtistAvatar
+            lookup={!artist.avatarUrl && !artistDetail?.artist.avatarUrl}
             name={artist.name}
             avatarUrl={resolvedAvatar}
             fallbackUrl={heroFallback}
-            className="canvas-art-card-cover size-28 shrink-0 rounded-full ring-1 ring-black/5 sm:size-32 dark:ring-white/10"
+            className="canvas-art-card-cover size-28 shrink-0 rounded-full sm:size-32"
           />
           <div className="min-w-0">
             <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
@@ -972,26 +1037,26 @@ function ArtistDetailView({
         {tab === "albums" && (
           <>
             <DiscoveryError error={detailError} onRetry={onRetryDetail} />
-            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+            <div className="playlist-shelf">
               {artistAlbums.map((album) => (
                 <button
                   key={album.id}
                   type="button"
                   onClick={() => onPickAlbum?.(album)}
-                  className="aria-flat-tile group flex flex-col rounded-2xl p-3 text-left"
+                  className="playlist-tile group"
                 >
-                  <div className="relative aspect-square w-full overflow-hidden rounded-xl">
+                  <div className="playlist-art relative overflow-hidden">
                     <DiscoveryArtwork
                       src={album.coverUrl}
                       name={album.name}
                       className="size-full rounded-xl"
-                      cacheSize={240}
+                      cacheSize={320}
                     />
                   </div>
-                  <span className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug group-hover:text-[var(--accent)]">
+                  <span className="playlist-title line-clamp-2">
                     {album.name}
                   </span>
-                  <span className="mt-1 block truncate text-xs text-neutral-400 tabular-nums">
+                  <span className="block w-full truncate tabular-nums">
                     {album.publishTime ? new Date(album.publishTime).getFullYear() : "专辑"}
                     {album.trackCount != null ? ` · ${album.trackCount} 首` : ""}
                   </span>
@@ -1106,12 +1171,13 @@ function ArtistCard({
   return (
     <button
       type="button"
-      className="canvas-art-card group flex min-w-0 flex-col items-center p-2 text-center"
+      className="artist-card canvas-art-card group flex min-w-0 flex-col items-center p-2 text-center"
       onClick={() =>
         onPick({ ...artist, avatarUrl: artist.avatarUrl ?? avatarUrl })
       }
     >
       <ArtistAvatar
+        lookup={!artist.avatarUrl}
         name={artist.name}
         avatarUrl={avatarUrl}
         fallbackUrl={artist.fallbackCoverUrl ?? null}
@@ -1120,7 +1186,7 @@ function ArtistCard({
       <span className="mt-3 block w-full truncate text-sm font-semibold group-hover:text-[var(--accent)]">
         {artist.name}
       </span>
-      <span className="mt-1 inline-flex w-full items-center justify-center gap-1.5 truncate text-xs text-neutral-500 tabular-nums">
+      <span className="mt-1 inline-flex w-full items-center justify-center gap-1.5 truncate text-xs text-[var(--text-secondary)] tabular-nums">
         <span className="inline-flex shrink-0 items-center gap-0.5">
           {logos.map((ch) => (
             <SourceLogo

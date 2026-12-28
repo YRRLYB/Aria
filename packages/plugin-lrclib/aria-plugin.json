@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.lyrics.lrclib",
+  "name": "LRCLIB 开源歌词",
+  "version": "1.0.0",
+  "description": "从开放社区歌词库 LRCLIB 检索与绑定双语/时间轴 LRC 歌词",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "lyrics"
+  ],
+  "entry": "dist/index.mjs",
+  "permissions": {
+    "network": [
+      "lrclib.net"
+    ],
+    "secrets": false,
+    "storageQuotaMb": 4,
+    "playbackEvents": false,
+    "webviewLogin": false
+  },
+  "configSchema": [
+    {
+      "key": "baseUrl",
+      "type": "string",
+      "label": "LRCLIB API 地址",
+      "default": "https://lrclib.net"
+    }
+  ]
+}

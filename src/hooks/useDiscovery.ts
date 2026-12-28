@@ -9,9 +9,10 @@ import {
   providerArtistToUiArtist,
 } from "@/lib/artists";
 import { api } from "@/lib/api";
+import { createArtistAvatarCache } from "@/lib/artistAvatarCache";
+import { useArtistPortraits } from "./useArtistPortraits";
 import {
   memoryLimits,
-  trimRecordCache,
   trimStringSet,
 } from "@/lib/memoryCache";
 import {
@@ -29,6 +30,7 @@ export type SearchBundle = {
   bilibiliTracks: Track[];
   youtubeTracks: Track[];
   privateCloudTracks: Track[];
+  pluginTracks: Track[];
   artists: ArtistSummary[];
   playlists: ProviderPlaylist[];
   users: ProviderUser[];
@@ -44,6 +46,7 @@ const emptySearchBundle: SearchBundle = {
   bilibiliTracks: [],
   youtubeTracks: [],
   privateCloudTracks: [],
+  pluginTracks: [],
   artists: [],
   playlists: [],
   users: [],
@@ -54,18 +57,20 @@ const searchPageSize = 24;
 // Owns search + artist discovery: debounced library/stream search, artist
 // drill-down with remote track merging, and artist avatar lookups.
 export function useDiscovery(options: {
+  enabledSources: ReadonlySet<string> | null;
+  pluginSourceIds: readonly string[];
   query: string;
   suggestionQuery?: string;
   localTracks: Track[];
   localSearchSignature: string;
   allTracks: Track[];
-  artistSummaries: ArtistSummary[];
   artistDetailScope?: "library" | "online";
   onMergeNeteaseTracks: (updater: (current: Track[]) => Track[]) => void;
   onMergeQqTracks: (updater: (current: Track[]) => Track[]) => void;
   onMergeBilibiliTracks?: (updater: (current: Track[]) => Track[]) => void;
   onMergeYoutubeTracks?: (updater: (current: Track[]) => Track[]) => void;
   onMergePrivateCloudTracks?: (updater: (current: Track[]) => Track[]) => void;
+  onMergePluginTracks?: (updater: (current: Track[]) => Track[]) => void;
 }) {
   const [searchBundle, setSearchBundle] =
     useState<SearchBundle>(emptySearchBundle);
@@ -97,57 +102,32 @@ export function useDiscovery(options: {
     null,
   );
   const [artistTracksRevision, setArtistTracksRevision] = useState(0);
-  const [artistAvatarCache, setArtistAvatarCache] = useState<
-    Record<string, string | null>
-  >({});
-  const [avatarBatchTick, setAvatarBatchTick] = useState(0);
+  const [avatars] = useState(() => createArtistAvatarCache());
+  const [artistAvatarCache, setArtistAvatarCache] = useState(avatars.snapshot);
   const artistRequestRef = useRef<Set<string>>(new Set());
-  const artistAvatarLookupRef = useRef<Set<string>>(new Set());
-  const artistAvatarCacheRef = useRef<Record<string, string | null>>({});
   const localTracksRef = useRef<Track[]>([]);
   const artistRemoteTracksCacheRef = useRef<Map<string, Track[]>>(new Map());
-  const artistLookupCacheRef = useRef<Map<string, ArtistSummary | null>>(
-    new Map(),
-  );
   const selectedArtistIdRef = useRef<string | null>(null);
   // Local artist summaries are independent of the current query. Build them
   // once per library update instead of rebuilding the full index for every
   // debounced artist search.
   const localArtistSummaries = useMemo(
-    () => createLocalArtistSummaries(options.localTracks),
+    () => options.localSearchSignature && searchMode === "artists" ? createLocalArtistSummaries(options.localTracks) : [],
     // Artist search only depends on fields included in this signature. This
     // keeps lyric/cover/bitrate updates from rebuilding the index.
-    [options.localSearchSignature],
+    [options.localSearchSignature, searchMode],
   );
   const localSearchIndex = useMemo(
-    () => createLocalTrackSearchIndex(options.localTracks),
-    [options.localSearchSignature],
+    () => options.localSearchSignature && searchMode === "tracks" ? createLocalTrackSearchIndex(options.localTracks) : null,
+    [options.localSearchSignature, searchMode],
   );
 
-  // Source switches from settings: a disabled source must not receive requests
-  // (multi-source impl §5), so the fused search skips it instead of surfacing
-  // an error chip for something the user turned off on purpose.
-  const [sourceSwitches, setSourceSwitches] = useState<Record<string, boolean>>({});
-  useEffect(() => {
-    let alive = true;
-    const loadSources = () => {
-      void api
-        .listSources()
-        .then((result) => {
-          if (!alive) return;
-          const next: Record<string, boolean> = {};
-          for (const source of result.sources) next[source.id] = source.enabled !== false;
-          setSourceSwitches(next);
-        })
-        .catch(() => undefined);
-    };
-    loadSources();
-    window.addEventListener("aria-sources-changed", loadSources);
-    return () => {
-      alive = false;
-      window.removeEventListener("aria-sources-changed", loadSources);
-    };
-  }, []);
+  // Source switches from settings: a disabled or uninstalled source must not
+  // receive requests, so fused search skips it instead of surfacing errors.
+  const { enabledSources, pluginSourceIds } = options;
+  const isSourceEnabled = (id: string) => enabledSources?.has(id) === true;
+  const hasNetease = isSourceEnabled("netease");
+  const canLookUpArtists = hasNetease || isSourceEnabled("qq");
 
   useEffect(() => {
     selectedArtistIdRef.current = selectedArtist?.id ?? null;
@@ -175,7 +155,7 @@ export function useDiscovery(options: {
     setSearchYoutubeMore(false);
     const normalizedText = text.toLowerCase();
     const localMatches =
-      searchMode === "tracks" && text
+      searchMode === "tracks" && text && localSearchIndex
         ? searchLocalTrackIndex(localTracksRef.current, localSearchIndex, text)
         : [];
     const localArtists =
@@ -195,9 +175,9 @@ export function useDiscovery(options: {
     const timer = window.setTimeout(() => {
       // "全部"搜索并行请求各源：单源失败只留在该源的错误通道里，
       // 不清空其它源的结果。网易云仍是主结果通道。
-      const neteaseSearch = (sourceSwitches.netease === false
-        ? Promise.resolve(null)
-        : api.searchNetease(text, searchMode, searchPageSize))
+      const neteaseSearch = (isSourceEnabled("netease")
+        ? api.searchNetease(text, searchMode, searchPageSize)
+        : Promise.resolve(null))
         .then((result) => {
           if (!result || requestId !== searchRequestRef.current) return;
           const remoteTracks = result.tracks.map((track, index) =>
@@ -245,7 +225,7 @@ export function useDiscovery(options: {
           ? searchMode
           : null;
       const qqSearch =
-        qqSearchMode && sourceSwitches.qq !== false
+        qqSearchMode && isSourceEnabled("qq")
           ? api
               .searchSource("qq", text, qqSearchMode, searchPageSize)
               .then((result) => {
@@ -308,7 +288,7 @@ export function useDiscovery(options: {
               })
           : Promise.resolve();
       const bilibiliSearch =
-        searchMode === "tracks" && sourceSwitches.bilibili !== false
+        searchMode === "tracks" && isSourceEnabled("bilibili")
           ? api
               .searchSource("bilibili", text, "tracks", searchPageSize)
               .then((result) => {
@@ -337,7 +317,7 @@ export function useDiscovery(options: {
       // YouTube 搜索与B站同构：一次性小页 + continuation 翻页，全部结果
       // 并入应用级曲目池（youtube: 前缀天然隔离）。
       const youtubeSearch =
-        searchMode === "tracks" && sourceSwitches.youtube !== false
+        searchMode === "tracks" && isSourceEnabled("youtube")
           ? api
               .searchSource("youtube", text, "tracks", searchPageSize)
               .then((result) => {
@@ -364,10 +344,10 @@ export function useDiscovery(options: {
               })
           : Promise.resolve();
       const privateCloudSearch =
-        searchMode === "tracks"
+        searchMode === "tracks" && enabledSources
           ? Promise.allSettled([
-              sourceSwitches.subsonic === false ? Promise.resolve(null) : api.searchSource("subsonic", text, "tracks", searchPageSize),
-              sourceSwitches.webdav === false ? Promise.resolve(null) : api.searchSource("webdav", text, "tracks", searchPageSize),
+              isSourceEnabled("subsonic") ? api.searchSource("subsonic", text, "tracks", searchPageSize) : null,
+              isSourceEnabled("webdav") ? api.searchSource("webdav", text, "tracks", searchPageSize) : null,
             ]).then((results) => {
               if (requestId !== searchRequestRef.current) return;
               const combined: Track[] = [];
@@ -386,7 +366,31 @@ export function useDiscovery(options: {
               }));
             })
           : Promise.resolve();
-      Promise.allSettled([neteaseSearch, qqSearch, bilibiliSearch, youtubeSearch, privateCloudSearch]).finally(() => {
+      const pluginSearch =
+        searchMode === "tracks" && pluginSourceIds.length > 0
+          ? Promise.allSettled(
+              pluginSourceIds.map((pluginSourceId) =>
+                api.searchSource(pluginSourceId, text, "tracks", searchPageSize),
+              ),
+            ).then((results) => {
+              if (requestId !== searchRequestRef.current) return;
+              const combined: Track[] = [];
+              for (const res of results) {
+                if (res.status === "fulfilled" && res.value) {
+                  combined.push(
+                    ...res.value.tracks.map((track, idx) => providerTrackToUiTrack(track, idx)),
+                  );
+                }
+              }
+              if (!combined.length) return;
+              options.onMergePluginTracks?.((current) => trimTrackCache([...current, ...combined]));
+              setSearchBundle((current) => ({
+                ...current,
+                pluginTracks: combined,
+              }));
+            })
+          : Promise.resolve();
+      Promise.allSettled([neteaseSearch, qqSearch, bilibiliSearch, youtubeSearch, privateCloudSearch, pluginSearch]).finally(() => {
         if (requestId === searchRequestRef.current) {
           setSearchLoading(false);
           searchLoadingRef.current = false;
@@ -397,29 +401,31 @@ export function useDiscovery(options: {
       window.clearTimeout(timer);
       searchRequestRef.current += 1;
     };
-  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, searchMode, searchRevision, sourceSwitches.qq, sourceSwitches.netease, sourceSwitches.bilibili, sourceSwitches.youtube]);
+  }, [localArtistSummaries, localSearchIndex, options.localSearchSignature, options.query, pluginSourceIds, searchMode, searchRevision, enabledSources]);
 
   const activeSuggestionQuery = options.suggestionQuery ?? options.query;
   useEffect(() => {
     const text = activeSuggestionQuery.trim();
     setSearchSuggestions([]);
-    if (!text) return;
+    if (!text || !hasNetease) return;
     let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       api
-        .getNeteaseSearchSuggestions(text)
+        .getNeteaseSearchSuggestions(text, controller.signal)
         .then((result) => {
           if (!cancelled) setSearchSuggestions(result.suggestions.slice(0, 8));
         })
         .catch(() => {
           /* Suggestions never block the actual search. */
         });
-    }, 240);
+    }, 170);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [activeSuggestionQuery]);
+  }, [activeSuggestionQuery, hasNetease]);
 
   async function loadMoreSearch() {
     // “加载更多”必须同时推进两个在线源。只翻网易云会让 QQ 搜索看起来
@@ -428,13 +434,13 @@ export function useDiscovery(options: {
       searchMode === "tracks" || searchMode === "artists" || searchMode === "playlists" || searchMode === "albums"
         ? searchMode
         : null;
-    const shouldLoadNetease = searchMore;
-    const shouldLoadQq = Boolean(searchQqMore && qqSearchMode && sourceSwitches.qq !== false);
+    const shouldLoadNetease = Boolean(searchMore && isSourceEnabled("netease"));
+    const shouldLoadQq = Boolean(searchQqMore && qqSearchMode && isSourceEnabled("qq"));
     const shouldLoadBilibili = Boolean(
-      searchMode === "tracks" && searchBilibiliMore && sourceSwitches.bilibili !== false,
+      searchMode === "tracks" && searchBilibiliMore && isSourceEnabled("bilibili"),
     );
     const shouldLoadYoutube = Boolean(
-      searchMode === "tracks" && searchYoutubeMore && sourceSwitches.youtube !== false,
+      searchMode === "tracks" && searchYoutubeMore && isSourceEnabled("youtube"),
     );
     if ((!shouldLoadNetease && !shouldLoadQq && !shouldLoadBilibili && !shouldLoadYoutube) || searchLoadingRef.current) return;
 
@@ -701,6 +707,10 @@ export function useDiscovery(options: {
     const providerId = selectedArtist.providerId;
     if (providerId) {
       const artistSource = artistProviderSource(selectedArtist);
+      if (!isSourceEnabled(artistSource)) {
+        setArtistTracksLoading(false);
+        return;
+      }
       const requestKey = `tracks:${artistSource}:${providerId}`;
       if (
         !artistRemoteTracksCacheRef.current.has(artistId) &&
@@ -758,6 +768,10 @@ export function useDiscovery(options: {
       selectedArtist.source === "youtube"
     ) {
       const sourceId = selectedArtist.source;
+      if (!isSourceEnabled(sourceId)) {
+        setArtistTracksLoading(false);
+        return;
+      }
       const requestKey = `tracks:${sourceId}:name:${nameKey}`;
       if (
         !artistRemoteTracksCacheRef.current.has(artistId) &&
@@ -803,10 +817,6 @@ export function useDiscovery(options: {
             setArtistTracksLoading(false);
           return;
         }
-        setArtistAvatarCache((current) => ({
-          ...current,
-          [nameKey]: remoteArtist.avatarUrl ?? null,
-        }));
         setSelectedArtist((current) =>
           current?.id === artistId
             ? {
@@ -824,26 +834,18 @@ export function useDiscovery(options: {
             : current,
         );
       };
-      if (artistLookupCacheRef.current.has(nameKey)) {
-        applyArtist(artistLookupCacheRef.current.get(nameKey) ?? null);
+      if (!canLookUpArtists) {
+        setArtistTracksLoading(false);
       } else if (!artistRequestRef.current.has(requestKey)) {
         setArtistTracksLoading(true);
         setArtistTracksError(null);
         artistRequestRef.current.add(requestKey);
         trimStringSet(artistRequestRef, memoryLimits.artistRequest);
-        api
-          .lookupArtist(artistName)
-          .then((result) => {
+        avatars.lookup(artistName)
+          .then((remoteArtist) => {
             artistRequestRef.current.delete(requestKey);
-            const remoteArtist = result.artist
-              ? providerArtistToUiArtist(result.artist)
-              : null;
-            artistLookupCacheRef.current.set(nameKey, remoteArtist);
-            while (artistLookupCacheRef.current.size > 32) {
-              const oldest = artistLookupCacheRef.current.keys().next().value;
-              if (oldest === undefined) break;
-              artistLookupCacheRef.current.delete(oldest);
-            }
+            avatars.flush();
+            setArtistAvatarCache(avatars.snapshot());
             applyArtist(remoteArtist);
           })
           .catch((error) => {
@@ -863,81 +865,9 @@ export function useDiscovery(options: {
         setArtistTracksLoading(true);
       }
     }
-  }, [options.allTracks, options.artistDetailScope, selectedArtist, artistTracksRevision]);
+  }, [options.allTracks, options.artistDetailScope, selectedArtist, artistTracksRevision, enabledSources]);
 
-  useEffect(() => {
-    const visibleArtists = options.artistSummaries.slice(0, 80);
-    const pending = visibleArtists.filter((artist) => {
-      const key = artist.name.toLowerCase();
-      return (
-        !artist.avatarUrl &&
-        !(key in artistAvatarCacheRef.current) &&
-        !artistAvatarLookupRef.current.has(key)
-      );
-    });
-    const candidates = pending.slice(0, 6);
-    if (!candidates.length) return;
-
-    let cancelled = false;
-    let nextBatchTimer: number | null = null;
-    candidates.forEach((artist) =>
-      artistAvatarLookupRef.current.add(artist.name.toLowerCase()),
-    );
-    trimStringSet(artistAvatarLookupRef, memoryLimits.artistAvatarLookup);
-    Promise.allSettled(
-      candidates.map(async (artist) => {
-        const result = await api.lookupArtist(artist.name);
-        const remoteArtist = result.artist
-          ? providerArtistToUiArtist(result.artist)
-          : null;
-        return [
-          artist.name.toLowerCase(),
-          remoteArtist?.avatarUrl ?? null,
-        ] as const;
-      }),
-    ).then((results) => {
-      // Results remain useful when the library changes during lookup.
-      // Failed requests may retry later; a confirmed missing artist is cached.
-      results.forEach((_, index) =>
-        artistAvatarLookupRef.current.delete(
-          candidates[index].name.toLowerCase(),
-        ),
-      );
-      if (cancelled) return;
-      const entries = results.flatMap((result) =>
-        result.status === "fulfilled" ? [result.value] : [],
-      );
-      if (entries.length) {
-        setArtistAvatarCache((current) => {
-          const next = { ...current };
-          for (const [key, avatarUrl] of entries) {
-            next[key] = avatarUrl;
-          }
-          return trimRecordCache(next, memoryLimits.artistAvatarCache);
-        });
-      }
-      if (pending.length > candidates.length) {
-        nextBatchTimer = window.setTimeout(() => {
-          if (!cancelled) setAvatarBatchTick((tick) => tick + 1);
-        }, 180);
-      }
-    });
-    return () => {
-      cancelled = true;
-      if (nextBatchTimer !== null) window.clearTimeout(nextBatchTimer);
-    };
-  }, [options.artistSummaries, avatarBatchTick]);
-
-  useEffect(() => {
-    const trimmedCache = trimRecordCache(
-      artistAvatarCache,
-      memoryLimits.artistAvatarCache,
-    );
-    artistAvatarCacheRef.current = trimmedCache;
-    if (trimmedCache !== artistAvatarCache) {
-      setArtistAvatarCache(trimmedCache);
-    }
-  }, [artistAvatarCache]);
+  const watchArtistPortrait = useArtistPortraits(canLookUpArtists, avatars, setArtistAvatarCache);
 
   return {
     searchBundle,
@@ -974,11 +904,11 @@ export function useDiscovery(options: {
             : `lookup:${nameKey}`,
       );
       artistRemoteTracksCacheRef.current.delete(selectedArtist.id);
-      artistLookupCacheRef.current.delete(nameKey);
+      avatars.invalidate(nameKey);
       setArtistTracksRevision((current) => current + 1);
     },
     artistAvatarCache,
+    watchArtistPortrait,
     artistRequestRef,
-    artistAvatarLookupRef,
   };
 }

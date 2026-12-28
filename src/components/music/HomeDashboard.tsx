@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Disc3, Maximize2, Music2, Play, X } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Disc3, Maximize2, X } from "@/components/icons/controls";
 import { AriaIcon } from "@/components/icons/aria";
 import { CopyableTrackText, CoverArt } from "@/components/music/shared";
 import { SourceLogo } from "@/components/music/SourceLogos";
+import { MusicStart } from "./MusicStart";
 import { earliestActivityYear, localDateKey, type DailyActivityLog } from "@/lib/dailyActivity";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
 import { formatBitrate, parseDuration, qualityOptions } from "@/lib/playerPresentation";
 import type { Track, ViewId } from "@/data/music";
 import { cn } from "@/lib/utils";
-// 根目录的 meow 线稿：用 CSS mask 上色，深浅主题切换时人物颜色会跟着变。
 import meowArtwork from "../../../meow.png";
-
-const DAY_MS = 86_400_000;
 
 function startOfDay(value: Date | number = new Date()) {
   const date = new Date(value);
@@ -24,12 +22,14 @@ function playedAtLabel(timestamp: number) {
   const today = startOfDay();
   const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (timestamp >= today) return `今天 ${clock}`;
-  if (timestamp >= today - DAY_MS) return `昨天 ${clock}`;
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (timestamp >= yesterday.getTime()) return `昨天 ${clock}`;
   return date.toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 }
 
 function formatListeningTime(seconds: number) {
-  const minutes = Math.max(0, Math.round(seconds / 60));
+  const minutes = Math.max(seconds > 0 ? 1 : 0, Math.round(seconds / 60));
   if (minutes < 60) return `${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
@@ -48,27 +48,68 @@ export type HeatmapDay = {
   outside: boolean;
 };
 
-type ListeningSnapshot = {
-  today: PlayHistoryEntry[];
-  week: PlayHistoryEntry[];
-  todaySeconds: number;
-  weekSeconds: number;
-  activity: number[];
-};
-
-function buildListeningSnapshot(history: PlayHistoryEntry[]): ListeningSnapshot {
-  const todayStart = startOfDay();
-  const weekStart = todayStart - 6 * DAY_MS;
-  const today = history.filter((entry) => entry.playedAt >= todayStart).sort((a, b) => b.playedAt - a.playedAt);
-  const week = history.filter((entry) => entry.playedAt >= weekStart).sort((a, b) => b.playedAt - a.playedAt);
+function buildListeningSnapshot(history: PlayHistoryEntry[], log: DailyActivityLog, now: number) {
+  const today = new Date(now);
+  const cursor = new Date(today);
+  const days = new Map<string, { plays: number; seconds: number }>();
+  for (let offset = 0; offset < 7; offset++) {
+    cursor.setFullYear(today.getFullYear(), today.getMonth(), today.getDate() - offset);
+    const key = localDateKey(cursor);
+    days.set(key, log[key] ?? { plays: 0, seconds: 0 });
+  }
+  const todayKey = localDateKey(today);
   const activity = Array.from({ length: 6 }, () => 0);
-  today.forEach((entry) => {
-    const bucket = Math.max(0, Math.min(5, Math.floor(new Date(entry.playedAt).getHours() / 4)));
-    activity[bucket] += 1;
-  });
-  const duration = (entries: PlayHistoryEntry[]) => entries.reduce((total, entry) => total + parseDuration(entry.track.duration), 0);
+  let latest = 0;
+  for (const entry of history) {
+    if (entry.playedAt > now) continue;
+    const date = new Date(entry.playedAt);
+    const key = localDateKey(date);
+    const day = days.get(key);
+    if (!day) continue;
+    if (!log[key]) {
+      day.plays += 1;
+      day.seconds += parseDuration(entry.track.duration);
+    }
+    if (key === todayKey) {
+      activity[Math.floor(date.getHours() / 4)] += 1;
+      latest = Math.max(latest, entry.playedAt);
+    }
+  }
+  const week = [...days.values()].reduce((sum, day) => ({
+    plays: sum.plays + day.plays,
+    seconds: sum.seconds + day.seconds,
+  }), { plays: 0, seconds: 0 });
+  return { today: days.get(todayKey)!, week, latest, activity };
+}
 
-  return { today, week, todaySeconds: duration(today), weekSeconds: duration(week), activity };
+type ListeningSnapshot = ReturnType<typeof buildListeningSnapshot>;
+
+// Old activity logs store counts without durations.
+function weeklySummary(snapshot: ListeningSnapshot) {
+  const { plays, seconds } = snapshot.week;
+  return `近 7 天 ${plays} 次` + (seconds ? ` · ${formatListeningTime(seconds)}` : "");
+}
+
+/** Refresh the greeting and date boundaries even when playback is paused overnight. */
+function useHomeClock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: number;
+    function update() {
+      window.clearTimeout(timer);
+      const date = new Date();
+      setNow(date.getTime());
+      date.setHours(date.getHours() + 1, 0, 0, 0);
+      timer = window.setTimeout(update, Math.max(1, date.getTime() - Date.now()));
+    }
+    update();
+    window.addEventListener("focus", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return now;
 }
 
 /**
@@ -226,7 +267,7 @@ function ListeningHeatmapGrid({
             data-level={level}
             data-future={day.future ? "true" : undefined}
             data-outside={day.outside ? "true" : undefined}
-            title={day.outside ? undefined : `${new Date(day.date).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })} · ${day.count} 次播放 · ${formatListeningTime(day.seconds)}`}
+            title={day.outside ? undefined : `${new Date(day.date).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })} · ${day.count} 次播放${day.seconds ? ` · ${formatListeningTime(day.seconds)}` : ""}`}
             className="home-heatmap-cell"
           />
         );
@@ -237,12 +278,13 @@ function ListeningHeatmapGrid({
 
 function ListeningHeatmapPreview({
   month,
+  snapshot,
   onOpenHeatmap,
 }: {
   month: HeatmapPreviewSlice | null;
+  snapshot: ListeningSnapshot;
   onOpenHeatmap: () => void;
 }) {
-  const isTwoMonths = month ? month.startMonth !== month.endMonth : true;
   const compactDays = useMemo(
     () => (month ? month.days.filter((day) => !day.outside) : []),
     [month],
@@ -251,18 +293,11 @@ function ListeningHeatmapPreview({
   return (
     <button
       type="button"
-      className="home-heatmap-card"
+      className="home-journal"
       onClick={onOpenHeatmap}
       aria-label="展开年度声迹"
-      title="点击查看年度聆听声迹"
+      title={`${weeklySummary(snapshot)}\n${month?.label ?? "近期"} · 放大`}
     >
-      <div className="home-heatmap-card-header">
-        <span className="home-heatmap-card-title">年度声迹</span>
-        <span className="home-heatmap-card-cue">
-          {month ? `${month.label} · 放大` : "近期 · 放大"}
-          <Maximize2 aria-hidden="true" />
-        </span>
-      </div>
       {compactDays.length > 0 ? (
         <ListeningHeatmapGrid
           days={compactDays}
@@ -271,16 +306,10 @@ function ListeningHeatmapPreview({
           compact
         />
       ) : null}
-      <div className="home-heatmap-card-footer" aria-hidden="true">
-        <span>{isTwoMonths ? `近两月 ${month?.total ?? 0} 次播放` : `本月 ${month?.total ?? 0} 次播放`}</span>
-        <span className="home-heatmap-legend">
-          少
-          {[0, 1, 2, 3, 4].map((level) => (
-            <i key={level} className="home-heatmap-cell" data-level={level} />
-          ))}
-          多
-        </span>
-      </div>
+      <span>
+        <strong>年度声迹 <Maximize2 aria-hidden="true" /></strong>
+        <small>近两月 {month?.total ?? 0} 次播放</small>
+      </span>
     </button>
   );
 }
@@ -317,10 +346,12 @@ export function buildHeatmapMonthSpans(weeks: HeatmapDay[][]): HeatmapMonthSpan[
 function ListeningHeatmapDialog({
   dailyActivity,
   history,
+  snapshot,
   onClose,
 }: {
   dailyActivity: DailyActivityLog;
   history: PlayHistoryEntry[];
+  snapshot: ListeningSnapshot;
   onClose: () => void;
 }) {
   const currentYear = new Date().getFullYear();
@@ -428,7 +459,7 @@ function ListeningHeatmapDialog({
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200/70 pt-3 text-[11px] text-neutral-400">
-          <span>1月1日 — 12月31日 · 共 {weeks.length} 周 · 点击空白处关闭</span>
+          <span>{year === currentYear ? weeklySummary(snapshot) : `共 ${weeks.length} 周`}</span>
           <span className="home-heatmap-legend">
             少
             {[0, 1, 2, 3, 4].map((level) => (
@@ -437,27 +468,20 @@ function ListeningHeatmapDialog({
             多
           </span>
         </div>
+        {year === currentYear && <TodayListening snapshot={snapshot} />}
       </section>
     </dialog>
   );
 }
 
-function TodayListening({ snapshot, month, onOpenHeatmap }: { snapshot: ListeningSnapshot; month: HeatmapPreviewSlice | null; onOpenHeatmap: () => void }) {
-  const latest = snapshot.today[0];
+function TodayListening({ snapshot, compact = false }: { snapshot: ListeningSnapshot; compact?: boolean }) {
   const maxActivity = Math.max(1, ...snapshot.activity);
   const labels = ["00", "04", "08", "12", "16", "20"];
+  const latest = snapshot.latest;
   return (
-    <aside className="home-today" aria-labelledby="home-today-title">
-      <div className="home-today-heading">
-        <div><span className="home-eyebrow">LISTENING LOG</span><h2 id="home-today-title">今日聆听</h2></div>
-      </div>
-      <div className="home-today-primary">
-        <div><strong>{snapshot.today.length}</strong><span>首记录</span></div>
-        <div><strong>{formatListeningTime(snapshot.todaySeconds)}</strong><span>记录时长</span></div>
-      </div>
-      <div className="home-today-period"><span><CalendarDays aria-hidden="true" /> 本周</span><strong>{snapshot.week.length} 首 · {formatListeningTime(snapshot.weekSeconds)}</strong></div>
+    <div className={`home-journal-today${compact ? " home-inline-today" : ""}`}>
       <div className="home-today-activity">
-        <div className="home-today-activity-heading"><span>聆听分布</span><span>{latest ? `最近 ${playedAtLabel(latest.playedAt)}` : "等待第一首歌"}</span></div>
+        <div className="home-today-activity-heading"><span>歌曲分布</span><span>{latest ? `最近 ${playedAtLabel(latest).replace("今天 ", "")}` : "等待第一首歌"}</span></div>
         <div className="home-activity-bars" aria-label="今天的聆听时间分布">
           {snapshot.activity.map((value, index) => (
             <span key={labels[index]} className="home-activity-bar-wrap">
@@ -473,36 +497,100 @@ function TodayListening({ snapshot, month, onOpenHeatmap }: { snapshot: Listenin
           {labels.map((label) => <span key={label}>{label}</span>)}
         </div>
       </div>
-      <ListeningHeatmapPreview month={month} onOpenHeatmap={onOpenHeatmap} />
-      <div className="home-character" aria-hidden="true">
-        <span
-          className="home-character-art"
-          style={{
-            WebkitMaskImage: `url("${meowArtwork}")`,
-            maskImage: `url("${meowArtwork}")`,
-          }}
-        />
+      <span className="home-journal-portrait" aria-hidden="true" style={{ maskImage: `url("${meowArtwork}")` }} />
+    </div>
+  );
+}
+
+const emptyQueue: Track[] = [];
+const pageSize = 6;
+
+function HomeHistory({ entries, activeTrack, playing, onPickTrack, onNavigate, onTogglePlay }: {
+  entries: PlayHistoryEntry[];
+  activeTrack: Track;
+  playing: boolean;
+  onPickTrack: (id: string, queue?: Track[]) => void;
+  onNavigate: (id: ViewId) => void;
+  onTogglePlay: () => void;
+}) {
+  const [frequent, setFrequent] = useState(false);
+  const [page, setPage] = useState(0);
+  const rows = useMemo(() => frequent
+    ? [...entries].sort((a, b) => b.count - a.count || b.playedAt - a.playedAt)
+    : entries, [entries, frequent]);
+  const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+  const shown = Math.min(page, lastPage);
+  const start = shown * pageSize;
+  return (
+    <section className="home-recent-section" aria-label="聆听记录">
+      <div className="collection-recent-heading">
+        <div className="home-list-tabs" role="group" aria-label="播放记录排序">
+          {[false, true].map(byCount => (
+            <button type="button" key={String(byCount)} aria-pressed={frequent === byCount}
+              onClick={() => { setFrequent(byCount); setPage(0); }}>
+              {byCount ? "经常听" : "最近播放"}
+            </button>
+          ))}
+        </div>
+        {rows.length > 0 && (
+          <div className="home-recent-actions">
+            {lastPage > 0 && <>
+              <button type="button" disabled={!shown} aria-label="上一组歌曲" onClick={() => setPage(shown - 1)}><ChevronLeft /></button>
+              <button type="button" disabled={shown === lastPage} aria-label="下一组歌曲" onClick={() => setPage(shown + 1)}><ChevronRight /></button>
+            </>}
+            <button type="button" onClick={() => onNavigate("history")}>全部记录 <ArrowRight /></button>
+          </div>
+        )}
       </div>
-    </aside>
+      {rows.length ? (
+        <div className="home-recent-grid">
+          {rows.slice(start, start + pageSize).map(({ track, playedAt, count }) => {
+            const current = activeTrack.id === track.id;
+            return (
+              <button key={track.id} type="button" className="home-recent-track" data-playing={current && playing}
+                onClick={() => current ? onTogglePlay() : onPickTrack(track.id, rows.map(entry => entry.track))}
+                aria-label={`${current && playing ? "暂停" : "播放"} ${track.title}`} title={`${track.title} · ${track.artist}`}>
+                <span className="home-recent-thumb">
+                  <CoverArt track={track} unshaded className="size-full" />
+                  <span><AriaIcon name={current && playing ? "playing" : "play"} className="size-6" /></span>
+                </span>
+                <span className="home-recent-copy">
+                  <strong><CopyableTrackText track={track} field="title" marquee={false} /></strong>
+                  <span><SourceLogo source={track.source} className="size-3.5 shrink-0" />
+                    <span className="min-w-0 truncate"><CopyableTrackText track={track} field="artist" marquee={false} /></span>
+                  </span>
+                </span>
+                {frequent ? <span className="home-recent-count">{count} 次</span> :
+                  <time dateTime={new Date(playedAt).toISOString()}>{playedAtLabel(playedAt)}</time>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="home-recent-empty">
+          <span className="home-empty-disc"><Disc3 aria-hidden="true" /></span>
+          <span><strong>还没有播放记录</strong><small>听过的歌曲会出现在这里。</small></span>
+          <button type="button" onClick={() => onNavigate("local")}>浏览曲库 <ArrowRight aria-hidden="true" /></button>
+        </div>
+      )}
+    </section>
   );
 }
 
 export function HomeSurface({
-  activeTrack,
-  playHistory,
-  dailyActivity,
-  playing,
-  onTogglePlay,
-  onPickTrack,
-  onOpenPlayer,
-  onNavigate,
+  activeTrack, queue = emptyQueue, unmaterializedShuffle, playHistory, dailyActivity, playing,
+  onTogglePlay, onNext, onPrevious, onPickTrack, onOpenPlayer, onNavigate,
 }: {
   activeTrack: Track;
+  queue?: Track[];
+  unmaterializedShuffle?: boolean;
   playHistory: PlayHistoryEntry[];
   dailyActivity: DailyActivityLog;
   playing: boolean;
   onTogglePlay: () => void;
-  onPickTrack: (id: string) => void;
+  onNext?: () => void;
+  onPrevious?: () => void;
+  onPickTrack: (id: string, queue?: Track[]) => void;
   onOpenPlayer: () => void;
   onNavigate: (id: ViewId) => void;
 }) {
@@ -512,58 +600,91 @@ export function HomeSurface({
       if (seen.has(track.id)) return false;
       seen.add(track.id);
       return true;
-    }).slice(0, 6);
+    });
   }, [playHistory]);
-  const snapshot = useMemo(() => buildListeningSnapshot(playHistory), [playHistory]);
-  // 首页卡片不点开时展示近期两个月的声迹。
+  const now = useHomeClock();
+  const snapshot = useMemo(() => buildListeningSnapshot(playHistory, dailyActivity, now), [playHistory, dailyActivity, now]);
   const month = useMemo(() => {
-    const now = Date.now();
-    return buildMonthSlice(buildYearHeatmap(new Date(now).getFullYear(), dailyActivity, playHistory, now).days, now, 2);
-  }, [dailyActivity, playHistory]);
+    const date = new Date(now);
+    const year = date.getFullYear();
+    const days = buildYearHeatmap(year, dailyActivity, playHistory, now).days;
+    if (date.getMonth() !== 0) return buildMonthSlice(days, now, 2);
+    const december = buildYearHeatmap(year - 1, dailyActivity, playHistory, now).days
+      .filter((day) => day.key.startsWith(`${year - 1}-12`));
+    const january = days.filter((day) => day.key.startsWith(`${year}-01`));
+    const recent = [...december, ...january];
+    return {
+      days: recent, startMonth: 11, endMonth: 0, month: 0, label: "12–1月",
+      total: recent.reduce((sum, day) => sum + day.count, 0),
+      columns: Math.ceil(recent.length / 7),
+    };
+  }, [dailyActivity, playHistory, now]);
   const [heatmapOpen, setHeatmapOpen] = useState(false);
-  const hour = new Date().getHours();
-  const greeting = hour < 11 ? "GOOD MORNING" : hour < 18 ? "GOOD AFTERNOON" : "GOOD EVENING";
+  const hour = new Date(now).getHours();
+  const greeting = hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
   const hasTrack = activeTrack.id !== "idle";
-  const qualityLabel = qualityOptions.find((option) => option.value === activeTrack.currentLevel)?.label ?? activeTrack.quality;
-  const bitrateLabel = formatBitrate(activeTrack.bitrate, false) ?? "码率 —";
+  const featured = hasTrack ? activeTrack : recentTracks[0]?.track;
+  const qualityLabel = qualityOptions.find((option) => option.value === featured?.currentLevel)?.label ?? featured?.quality;
+  const bitrateLabel = formatBitrate(featured?.bitrate, false);
+  const cursor = useMemo(() => queue.findIndex(track => track.id === activeTrack.id), [queue, activeTrack.id]);
+  const hasNeighbours = hasTrack && queue.length > 1 && cursor >= 0;
+  const play = () => {
+    if (hasTrack) onTogglePlay();
+    else if (featured) onPickTrack(featured.id, recentTracks.map(entry => entry.track));
+  };
 
   return (
     <div className="home-dashboard">
       <div className="home-ambient" aria-hidden="true" />
       <div className="home-content">
-        <div className="home-primary-layout">
-          <div className="home-main-column">
-            <section className="home-hero" aria-label="音乐从这里开始">
-              <div className="home-hero-copy">
-                <p className="home-greeting"><span className="home-greeting-mark" />{greeting}</p>
-                <h1 className="home-hero-title">音乐从这里开始。</h1>
-                <p className="home-hero-subtitle tabular-nums">
-                  {snapshot.today.length > 0
-                    ? `今日已听 ${snapshot.today.length} 首 · ${formatListeningTime(snapshot.todaySeconds)}`
-                    : "挑一首歌，开始今天"}
-                </p>
+        {!featured ? <MusicStart onNavigate={onNavigate} /> : (
+          <div className="home-collection">
+            <section className="home-featured" aria-label="现在播放">
+              <div className="home-intro">
+                <p className="home-salute"><span aria-hidden="true" />{greeting}</p>
+                <h1>音乐从这里开始<span>。</span></h1>
+                <p className="home-daily-total">{snapshot.today.plays > 0
+                  ? `今日播放 ${snapshot.today.plays} 次` + (snapshot.today.seconds ? ` · 曲目总时长 ${formatListeningTime(snapshot.today.seconds)}` : "")
+                  : "挑一首歌，开始今天"}</p>
+                <ListeningHeatmapPreview month={month} snapshot={snapshot} onOpenHeatmap={() => setHeatmapOpen(true)} />
+                <TodayListening snapshot={snapshot} compact />
               </div>
-              <div className="home-song-card">
-                <div className="home-song-poster" aria-hidden="true">{hasTrack ? <CoverArt track={activeTrack} className="size-full" /> : <Music2 />}</div>
-                <div className="home-song-poster-shade" aria-hidden="true" />
-                <div className="home-song-row">
-                  <button type="button" className="home-song-info" onClick={hasTrack ? onOpenPlayer : () => onNavigate("local")} aria-label={hasTrack ? "打开正在播放" : "打开本地音乐"}>
-                    <span className="home-song-meta"><strong>{hasTrack ? <CopyableTrackText track={activeTrack} field="title">{activeTrack.title}</CopyableTrackText> : "挑一首喜欢的歌"}</strong><span>{hasTrack ? <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText> : "让音乐陪你一会儿"}</span></span>
+              <div className="home-deck" role="group" aria-label="首页播放控制">
+                {hasNeighbours && ([-1, 1] as const).map(direction => {
+                  const handler = direction < 0 ? onPrevious : onNext;
+                  if (!handler) return null;
+                  const neighbour = queue[(cursor + direction + queue.length) % queue.length];
+                  const label = direction < 0 ? "上一首" : "下一首";
+                  return (
+                    <button type="button" className="home-neighbour" key={direction} data-side={direction < 0 ? "left" : "right"}
+                      onClick={handler} aria-label={label} title={unmaterializedShuffle ? label : `${label} · ${neighbour.title}`}>
+                      {!unmaterializedShuffle && <CoverArt track={neighbour} className="size-full" unshaded />}
+                      <span><AriaIcon name={direction < 0 ? "prev" : "next"} className="size-6" /></span>
+                    </button>
+                  );
+                })}
+                <div className="home-song-card">
+                  <CoverArt key={featured.id} track={featured} className="home-song-poster size-full" large unshaded />
+                  <button type="button" className="home-song-info"
+                    onClick={hasTrack ? onOpenPlayer : play}
+                    aria-label={hasTrack ? "打开正在播放" : "播放最近一首"} title={`${featured.title} · ${featured.artist}`}>
+                    <strong data-long={featured.title.length > 14}>{featured.title}</strong>
+                    <span>{featured.artist}</span>
+                    <small>{[qualityLabel, bitrateLabel].filter(Boolean).join(" · ")}</small>
                   </button>
-                  <button type="button" className="home-song-play" onClick={hasTrack ? onTogglePlay : () => onNavigate("local")} aria-label={hasTrack ? (playing ? "暂停播放" : "继续播放") : "打开本地音乐"}>{playing && hasTrack ? <AriaIcon name="playing" className="size-5" /> : <AriaIcon name="play" className="size-5" />}</button>
+                  <button type="button" className="home-song-play" onClick={play}
+                    aria-label={playing && hasTrack ? "暂停播放" : "继续播放"}>
+                    <AriaIcon name={playing && hasTrack ? "pause" : "play"} className="size-7" />
+                  </button>
                 </div>
-                {hasTrack && <div className="home-song-footer" aria-label="音质与音频码率"><span className="home-song-quality">{qualityLabel}</span><span className="home-song-bitrate">{bitrateLabel}</span></div>}
               </div>
             </section>
-            <section className="home-section home-recent" aria-labelledby="home-recent-title">
-              <div className="home-section-heading"><div className="home-section-title-block"><h2 id="home-recent-title">最近播放<span className="home-heading-english">Listening journal</span></h2></div><button className="home-more" onClick={() => onNavigate("history")}>全部记录 <ArrowRight aria-hidden="true" /></button></div>
-              {recentTracks.length ? <div className="home-recent-list">{recentTracks.map(({ track, playedAt }, index) => <button key={track.id} className="home-recent-track" onClick={() => onPickTrack(track.id)} aria-label={`播放 ${track.title}`}><span className="home-recent-index">{String(index + 1).padStart(2, "0")}</span><span className="home-recent-art"><CoverArt track={track} className="size-full rounded-[inherit]" /></span><span className="home-recent-meta"><strong className="home-recent-title flex items-center gap-1.5"><span className="min-w-0 max-w-full flex-1"><CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText></span><SourceLogo source={track.source} className="size-3.5 shrink-0" /></strong></span><span className="home-recent-artist"><CopyableTrackText track={track} field="artist">{track.artist}</CopyableTrackText></span><time className="home-recent-date" dateTime={new Date(playedAt).toISOString()}>{playedAtLabel(playedAt)}</time><span className="home-card-play"><Play className="fill-current" aria-hidden="true" /></span></button>)}</div> : <div className="home-recent-empty"><span className="home-empty-disc"><Disc3 aria-hidden="true" /></span><span><strong>下一首歌，就是故事的开始</strong><small>开始听一首歌，这里会记住你喜欢的声音。</small></span><button onClick={() => onNavigate("local")}>开始聆听 <ArrowRight aria-hidden="true" /></button></div>}
-            </section>
+            <HomeHistory entries={recentTracks} activeTrack={activeTrack} playing={playing}
+              onPickTrack={onPickTrack} onNavigate={onNavigate} onTogglePlay={onTogglePlay} />
           </div>
-          <TodayListening snapshot={snapshot} month={month} onOpenHeatmap={() => setHeatmapOpen(true)} />
-        </div>
+        )}
       </div>
-      {heatmapOpen && <ListeningHeatmapDialog dailyActivity={dailyActivity} history={playHistory} onClose={() => setHeatmapOpen(false)} />}
+      {heatmapOpen && <ListeningHeatmapDialog dailyActivity={dailyActivity} history={playHistory} snapshot={snapshot} onClose={() => setHeatmapOpen(false)} />}
     </div>
   );
 }

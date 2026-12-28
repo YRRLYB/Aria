@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Check, LoaderCircle, RotateCcw, Search, X } from "lucide-react";
+import { ArrowLeftRight, Check, LoaderCircle, RotateCcw, Search, X } from "@/components/icons/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";

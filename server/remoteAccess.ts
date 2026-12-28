@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dataDir } from "./utils/paths";
+import type { RequestHandler } from "express";
 
 // Remote access lets a phone (Aria mobile) reach this server over the LAN.
 // Config lives in <dataDir>/remote.json and is written either by the desktop
@@ -54,9 +55,52 @@ export function loopbackAddress(requested: string | undefined): boolean {
   return (
     requested === "127.0.0.1" ||
     requested === "::1" ||
-    requested === "::ffff:127.0.0.1" ||
-    requested.endsWith(".127.0.0.1")
+    requested === "::ffff:127.0.0.1"
   );
+}
+
+const desktopHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const mobileOrigins = new Set(["capacitor://localhost", "http://localhost", "https://localhost"]);
+
+export function apiAccessGuard(
+  getConfig: () => RemoteAccessConfig,
+  desktopSession = process.env.ARIA_DESKTOP_SESSION ?? "",
+  devUrl = process.env.ARIA_DEV_SERVER_URL,
+): RequestHandler {
+  const devOrigins = new Set(["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"]);
+  if (devUrl) {
+    const url = new URL(devUrl);
+    if (desktopHosts.has(url.hostname) && /^https?:$/.test(url.protocol)) devOrigins.add(url.origin);
+  }
+  return (req, res, next) => {
+    const local = loopbackAddress(req.ip);
+    const config = getConfig();
+    const origin = req.headers.origin;
+    const preflight = req.method === "OPTIONS" && Boolean(req.headers["access-control-request-method"]);
+    const desktop = local && matchesRemoteToken(desktopSession, req.get("x-aria-desktop") ?? "");
+    // Reject before CORS or body parsing. A non-browser local player (mpv,
+    // CLI, internal media requests) does not send an Origin or fetch metadata.
+    const trustedOrigin = origin === "null" ? desktop || (local && preflight && !!desktopSession)
+      : origin ? (local && devOrigins.has(origin)) || (!local && config.enabled && mobileOrigins.has(origin))
+        : desktop || !local || !req.get("sec-fetch-site") || req.get("sec-fetch-site") === "same-origin";
+    if ((local && !desktopHosts.has(req.hostname)) || !trustedOrigin) {
+      res.status(403).json({ error: "禁止来自此来源的访问", code: "API_ORIGIN_DENIED" });
+      return;
+    }
+    if (local || preflight || (req.path === "/health" && req.method === "GET")) {
+      next();
+      return;
+    }
+    if (!config.enabled || !matchesRemoteToken(config.token, extractRequestToken(req.headers, req.query.token))) {
+      res.status(401).json({ error: "Unauthorized", code: "REMOTE_TOKEN_REQUIRED" });
+      return;
+    }
+    if (/^\/remote-access\/?$/i.test(req.path)) {
+      res.status(403).json({ error: "仅本机可管理配对信息", code: "LOCAL_ONLY" });
+      return;
+    }
+    next();
+  };
 }
 
 export function extractRequestToken(headers: { authorization?: string }, queryToken: unknown): string {

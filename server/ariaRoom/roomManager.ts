@@ -7,6 +7,8 @@ import type { Request, Response } from "express";
 import { getNeteaseAccountSummary, peekNeteaseAccountSummary } from "../services/neteaseService";
 import { peekBilibiliCapability, resolveBilibiliCapability } from "../sources/bilibili/client";
 import { getSourceManifest, readSourceEnabledMap } from "../sources/registry";
+import type { StreamEgress } from "../sources/contract";
+import { resolveEgressFetch } from "../sources/egressPool";
 import { readStore, updateStore } from "../store";
 import type { AriaRoomStoredConfig } from "../types";
 import { HttpError } from "../utils/httpError";
@@ -517,7 +519,9 @@ export class AriaRoomManager {
       bitrate?: number | null;
       sampleRate?: number | null;
       currentLevel?: string | null;
-      fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+      egress?: StreamEgress;
+      allowInsecureTls?: boolean;
+      stripAuthOnRedirect?: boolean;
       expiresAt: number;
     }
   >();
@@ -2144,7 +2148,9 @@ export class AriaRoomManager {
       bitrate?: number | null;
       sampleRate?: number | null;
       currentLevel?: string | null;
-      fetcher?: (url: string, init?: RequestInit) => Promise<globalThis.Response>;
+      egress?: StreamEgress;
+      allowInsecureTls?: boolean;
+      stripAuthOnRedirect?: boolean;
     },
   ): Promise<"piped" | "fallback"> {
     const controller = new AbortController();
@@ -2160,7 +2166,11 @@ export class AriaRoomManager {
     }, 6_000);
 
     try {
-      const upstreamFetch = target.fetcher ?? fetch;
+      const upstreamFetch = resolveEgressFetch({
+        egress: target.egress,
+        allowInsecureTls: target.allowInsecureTls,
+        stripAuthOnRedirect: target.stripAuthOnRedirect,
+      });
       const upstream = await upstreamFetch(target.url, {
         method: req.method === "HEAD" ? "HEAD" : "GET",
         headers: {
@@ -2288,7 +2298,9 @@ export class AriaRoomManager {
             bitrate: fresh.bitrate ?? track.bitrate ?? null,
             sampleRate: fresh.sampleRate ?? track.sampleRate ?? null,
             currentLevel: fresh.currentLevel ?? track.currentLevel ?? null,
-            fetcher: fresh.fetcher,
+            egress: fresh.egress,
+            allowInsecureTls: fresh.allowInsecureTls,
+            stripAuthOnRedirect: fresh.stripAuthOnRedirect,
             expiresAt: Date.now() + 15 * 60_000,
           };
           this.guestResolvedUpstreamMap.set(track.nonce, resolved);
@@ -2298,7 +2310,9 @@ export class AriaRoomManager {
           bitrate: resolved.bitrate,
           sampleRate: resolved.sampleRate,
           currentLevel: resolved.currentLevel,
-          fetcher: resolved.fetcher,
+          egress: resolved.egress,
+          allowInsecureTls: resolved.allowInsecureTls,
+          stripAuthOnRedirect: resolved.stripAuthOnRedirect,
           sanitizeHeaders: false,
         });
       }
@@ -2367,7 +2381,9 @@ export class AriaRoomManager {
               bitrate: fresh.bitrate ?? track.bitrate ?? null,
               sampleRate: fresh.sampleRate ?? track.sampleRate ?? null,
               currentLevel: fresh.currentLevel ?? track.currentLevel ?? null,
-              fetcher: fresh.fetcher,
+              egress: fresh.egress,
+              allowInsecureTls: fresh.allowInsecureTls,
+              stripAuthOnRedirect: fresh.stripAuthOnRedirect,
               expiresAt: Date.now() + 15 * 60_000,
             };
             this.guestResolvedUpstreamMap.set(nonce, cachedUpstream);
@@ -2381,7 +2397,9 @@ export class AriaRoomManager {
             bitrate: cachedUpstream.bitrate,
             sampleRate: cachedUpstream.sampleRate,
             currentLevel: cachedUpstream.currentLevel,
-            fetcher: cachedUpstream.fetcher,
+            egress: cachedUpstream.egress,
+            allowInsecureTls: cachedUpstream.allowInsecureTls,
+            stripAuthOnRedirect: cachedUpstream.stripAuthOnRedirect,
           });
           if (outcome === "piped") return;
           this.guestResolvedUpstreamMap.delete(nonce);
@@ -2390,6 +2408,69 @@ export class AriaRoomManager {
         this.guestResolvedUpstreamMap.delete(nonce);
       }
       this.triggerProxyFallback(track);
+    }
+
+    // 3b. Host-offline fallback: when the host (and any designated proxy provider) is offline,
+    // never hang waiting on unreachable P2P/direct streams. Resolve online tracks locally via the
+    // guest's own source adapter, or fail fast with a clear error for host-only local audio files.
+    const providerPeerId = track?.dispatch?.providerPeerId ?? null;
+    const providerMember = providerPeerId ? this.members.get(providerPeerId) : null;
+    const providerOnline = Boolean(
+      providerMember && providerMember.online !== false && providerMember.presence !== "offline",
+    );
+    if (track && this.role === "guest" && !this.isHostMemberOnline() && !providerOnline) {
+      if (track.source !== "local" && track.source !== "cloud") {
+        try {
+          let cachedUpstream = this.guestResolvedUpstreamMap.get(nonce);
+          if (!cachedUpstream || cachedUpstream.expiresAt <= Date.now()) {
+            const fresh = await Promise.race([
+              resolveExternalUpstream(track, this.localApiPort, false),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error("OFFLINE_LOCAL_RESOLVE_TIMEOUT")), 6_000),
+              ),
+            ]);
+            if (fresh.url) {
+              cachedUpstream = {
+                url: fresh.url,
+                headers: fresh.headers,
+                mimeType: fresh.mimeType ?? track.mimeType ?? null,
+                bitrate: fresh.bitrate ?? track.bitrate ?? null,
+                sampleRate: fresh.sampleRate ?? track.sampleRate ?? null,
+                currentLevel: fresh.currentLevel ?? track.currentLevel ?? null,
+                egress: fresh.egress,
+                allowInsecureTls: fresh.allowInsecureTls,
+                stripAuthOnRedirect: fresh.stripAuthOnRedirect,
+                expiresAt: Date.now() + 15 * 60_000,
+              };
+              this.guestResolvedUpstreamMap.set(nonce, cachedUpstream);
+            }
+          }
+          if (cachedUpstream) {
+            const outcome = await this.pipeExternalCdnRange(req, res, {
+              url: cachedUpstream.url,
+              headers: cachedUpstream.headers,
+              mimeType: cachedUpstream.mimeType,
+              bitrate: cachedUpstream.bitrate,
+              sampleRate: cachedUpstream.sampleRate,
+              currentLevel: cachedUpstream.currentLevel,
+              egress: cachedUpstream.egress,
+              allowInsecureTls: cachedUpstream.allowInsecureTls,
+              stripAuthOnRedirect: cachedUpstream.stripAuthOnRedirect,
+            });
+            if (outcome === "piped") return;
+            this.guestResolvedUpstreamMap.delete(nonce);
+          }
+        } catch {
+          this.guestResolvedUpstreamMap.delete(nonce);
+        }
+      }
+      throw new HttpError(
+        503,
+        track.source === "local"
+          ? "房主当前离线，无法获取房主本地音频文件，请先播放其他在线曲目或本地曲库"
+          : "房主当前离线且本地无法解析该曲目音源",
+        "HOST_OFFLINE_STREAM_UNAVAILABLE",
+      );
     }
 
     // 4. Direct TCP HTTP 206 passthrough when guest has non-blacklisted Direct Host endpoint.
@@ -2508,6 +2589,16 @@ export class AriaRoomManager {
       req.off("aborted", abort);
       res.off("close", abort);
     }
+  }
+
+  private isHostMemberOnline(): boolean {
+    if (!this.active) return false;
+    if (this.role === "host") return true;
+    if (this.networkMode === "direct" && this.signalingState !== "connected") return false;
+    if (this.signalingState === "error") return false;
+    const host = Array.from(this.members.values()).find((m) => m.role === "host");
+    if (!host) return false;
+    return host.online !== false && host.presence !== "offline";
   }
 
   private findTrackByNonce(nonce: string): AriaRoomTrackPayload | null {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPlayTrackVideo, isStandaloneMvSource } from "./features";
+import { canPlayTrackVideo, isStandaloneMvSource, resolveNextVideoMode } from "./features";
 
 describe("video capability feature gates", () => {
   it("allows video mode for bilibili, youtube, netease and qq tracks when videoUrl is present", () => {
@@ -17,5 +17,17 @@ describe("video capability feature gates", () => {
     expect(isStandaloneMvSource("bilibili")).toBe(false);
     expect(isStandaloneMvSource("youtube")).toBe(false);
     expect(isStandaloneMvSource("local")).toBe(false);
+  });
+
+  it("offers lookup for cached official tracks, without auto-opening an empty stage on the next song", () => {
+    for (const source of ["netease", "qq"] as const) {
+      const track = { source, providerId: "123" };
+      expect(canPlayTrackVideo(track)).toBe(true);
+      expect(canPlayTrackVideo(track, false)).toBe(false);
+      expect(resolveNextVideoMode(true, track)).toBe(false);
+      expect(canPlayTrackVideo({ source, id: source + ":123" })).toBe(true);
+      expect(canPlayTrackVideo({ source, providerId: " " })).toBe(false);
+      expect(resolveNextVideoMode(true, { ...track, videoUrl: "/video" })).toBe(true);
+    }
   });
 });

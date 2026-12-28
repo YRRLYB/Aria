@@ -7,9 +7,21 @@ export function playableTracks(tracks: Track[]) {
 // Startup can restore a remote queue before its source collection has finished
 // loading. Prefer the freshest live track whenever it arrives, while keeping
 // the persisted snapshot playable during that gap.
-export function mergeQueueTrackSources(queueIds: string[], liveTracks: Track[], cachedTracks: Track[]) {
-  const liveById = new Map(liveTracks.map((track) => [track.id, track]));
-  const cachedById = new Map(cachedTracks.map((track) => [track.id, track]));
+function indexPlayableTracks(tracks: Track[]) {
+  const index = new Map<string, Track>();
+  for (const track of tracks) {
+    const existing = index.get(track.id);
+    if (!existing || Boolean(track.streamUrl) || !existing.streamUrl) {
+      index.set(track.id, track);
+    }
+  }
+  return index;
+}
+
+export function mergeQueueTrackSources(queueIds: string[], liveTracks: Track[] | ReadonlyMap<string, Track>, cachedTracks: Track[]) {
+  if (!queueIds.length) return [];
+  const liveById = Array.isArray(liveTracks) ? indexPlayableTracks(liveTracks) : liveTracks;
+  let cachedById: Map<string, Track> | undefined;
   const seen = new Set<string>();
   const merged: Track[] = [];
 
@@ -17,7 +29,7 @@ export function mergeQueueTrackSources(queueIds: string[], liveTracks: Track[], 
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const live = liveById.get(id);
-    const track = live?.streamUrl ? live : cachedById.get(id) ?? live;
+    const track = live?.streamUrl ? live : (cachedById ??= indexPlayableTracks(cachedTracks)).get(id) ?? live;
     if (track?.streamUrl) merged.push(track);
   }
   return merged;

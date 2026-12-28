@@ -28,6 +28,7 @@ import {
   parseQqCookie,
   resetQqStreamStateForTests,
   resolveQqStreamMeta,
+  resolveQqVideoMeta,
   saveQqCookie,
   searchQqAlbums,
   searchQqArtists,
@@ -76,6 +77,17 @@ function musicuResponse(requestKey: string, data: unknown) {
 }
 
 const fetchMock = vi.fn<typeof fetch>();
+
+it("resolves QQ MV from the video ID on a playlist row and accepts a normal CDN URL when the alternate is empty", async () => {
+  const track = normalizeQqSong({ ...freeSong, mv: { vid: "demo-vid" } });
+  fetchMock.mockResolvedValueOnce(musicuResponse("mvUrl", { "demo-vid": { mp4: [
+    { filetype: 30, freeflow_url: [], url: ["//cdn.example.org/720.mp4"] },
+    { filetype: 20, freeflow_url: ["https://cdn.example.org/480.mp4"] },
+  ] } }));
+  const high = await resolveQqVideoMeta(track.id, {});
+  expect(high).toMatchObject({ url: "https://cdn.example.org/720.mp4", qualityId: 30, quality: "720P", mode: "muxed" });
+  await expect(resolveQqVideoMeta(track.id, { qn: 20 })).resolves.toMatchObject({ quality: "480P" });
+});
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);

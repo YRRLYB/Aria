@@ -1,6 +1,7 @@
 import type { ProviderAlbum, ProviderArtist, ProviderPlaylist, ProviderTrack } from "../../providers/musicProvider";
 import { readStore, updateStore } from "../../store";
 import { HttpError } from "../../utils/httpError";
+import { firstMvUrl } from "../mvUrl";
 import { parseNeteaseLyrics } from "../../utils/lyricParser";
 import type { LyricLine } from "../../../src/lib/lyricTypes";
 import {
@@ -254,12 +255,27 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export type QqCookieStore = {
+  read(): Promise<string | null>;
+  write(cookie: string): Promise<void>;
+  clear(): Promise<void>;
+};
+
+let customCookieStore: QqCookieStore | null = null;
+
+export function configureQqCookieStore(store: QqCookieStore | null) {
+  customCookieStore = store;
+  accountCache = null;
+}
+
 async function optionalQqCookie(): Promise<{ cookie: string; parsed: QqSessionIdentity } | null> {
-  const store = await readStore();
-  if (!store.qqCookie) return null;
-  const parsed = parseQqCookie(store.qqCookie);
+  const cookie = customCookieStore
+    ? await customCookieStore.read()
+    : await readStore().then((store) => store.qqCookie ?? null);
+  if (!cookie) return null;
+  const parsed = parseQqCookie(cookie);
   if (!parsed) return null;
-  return { cookie: store.qqCookie, parsed };
+  return { cookie, parsed };
 }
 
 // Search results carry the file metadata needed to resolve streams later; the
@@ -1039,15 +1055,15 @@ export async function resolveQqVideoMeta(
     const payload = (await response.json().catch(() => null)) as {
       mvUrl?: {
         code?: number;
-        data?: Record<string, { mp4?: Array<{ filetype?: number; freeflow_url?: string[] }> }>;
+        data?: Record<string, { mp4?: Array<{ filetype?: number; freeflow_url?: string[]; url?: string[] | string }> }>;
       };
     } | null;
-    const mp4List = payload?.mvUrl?.data?.[vid]?.mp4 ?? [];
+    const mp4List = payload?.mvUrl?.data?.[vid]?.mp4;
     const byType = new Map<number, { filetype: number; label: string; url: string }>();
-    for (const item of mp4List) {
+    for (const item of Array.isArray(mp4List) ? mp4List : []) {
       const filetype = Number(item?.filetype ?? 0);
-      const url = (item?.freeflow_url ?? []).find((candidate) => typeof candidate === "string" && /^https?:\/\//i.test(candidate));
-      if (!filetype || !url) continue;
+      const url = firstMvUrl(item?.freeflow_url, item?.url);
+      if (!Number.isInteger(filetype) || filetype <= 0 || filetype > 4320 || !url) continue;
       if (!byType.has(filetype)) {
         byType.set(filetype, {
           filetype,
@@ -1089,14 +1105,22 @@ export async function saveQqCookie(cookie: string): Promise<SourceAccount> {
       "QQ_COOKIE_INVALID",
     );
   }
-  await updateStore((store) => ({ ...store, qqCookie: trimmed }));
+  if (customCookieStore) {
+    await customCookieStore.write(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, qqCookie: trimmed }));
+  }
   clearQqReadCaches();
   return getQqAccount();
 }
 
 /** Sign out of QQ Music: drop the stored cookie and every cached URL. */
 export async function clearQqCookie(): Promise<SourceAccount> {
-  await updateStore((store) => ({ ...store, qqCookie: null }));
+  if (customCookieStore) {
+    await customCookieStore.clear();
+  } else {
+    await updateStore((store) => ({ ...store, qqCookie: null }));
+  }
   clearQqReadCaches();
   return getQqAccount();
 }
@@ -1530,7 +1554,7 @@ async function fetchToplistTracks(options: { refresh?: boolean } = {}): Promise<
     const cached = recommendCache.get("toplist");
     if (cached && cached.expiresAt > Date.now()) return cached.tracks;
   }
-  const data = await musicu<{ group?: Array<{ toplist?: Array<{ topId?: number; title?: string; song?: QqToplistSongRef[] }> }> }>(
+  const data = await musicu<{ group?: Array<{ groupName?: string; toplist?: Array<{ topId?: number; title?: string; song?: QqToplistSongRef[] }> }> }>(
     "toplist",
     "music.musicToplist.Toplist",
     "GetAll",

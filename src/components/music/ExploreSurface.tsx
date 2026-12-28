@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, LoaderCircle, Play, RefreshCw } from "lucide-react";
+import { ChevronRight, LoaderCircle, Play, RefreshCw } from "@/components/icons/controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Track } from "@/data/music";
@@ -63,6 +63,7 @@ export function ExploreSurface({
   onTabChange,
   exploreSource = "netease",
   onExploreSourceChange,
+  availableSources = ["netease", "youtube"],
   youtubeDiscovery = null,
   youtubeDiscoveryLoading = false,
   youtubeDiscoveryError = null,
@@ -94,6 +95,7 @@ export function ExploreSurface({
   onTabChange: (tab: ExploreTab) => void;
   exploreSource?: "netease" | "youtube";
   onExploreSourceChange?: (source: "netease" | "youtube") => void;
+  availableSources?: Array<"netease" | "youtube">;
   youtubeDiscovery?: YoutubeExploreDiscovery | null;
   youtubeDiscoveryLoading?: boolean;
   youtubeDiscoveryError?: string | null;
@@ -157,13 +159,13 @@ export function ExploreSurface({
         <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">探索发现</h1>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {onExploreSourceChange && (
+          {onExploreSourceChange && availableSources.length > 1 && (
             <SourceToggle
               value={exploreSource}
               onChange={(source) => {
                 if (source === "netease" || source === "youtube") onExploreSourceChange(source);
               }}
-              options={["netease", "youtube"]}
+              options={availableSources}
               ariaLabel="探索来源"
             />
           )}
@@ -578,16 +580,16 @@ function DiscoveryPlaylistSection({
         <span className="text-xs text-neutral-400 tabular-nums">{playlists.length}</span>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
+      <div className="mt-4 playlist-shelf">
         {playlists.map((playlist) => (
           <button
             key={playlist.id}
             type="button"
-            className="explore-playlist-card canvas-art-card group flex min-w-0 flex-col rounded-2xl border border-transparent p-1.5 text-left transition"
+            className="explore-playlist-card playlist-tile group"
             onClick={() => onOpenPlaylist(playlist)}
             title={playlist.name}
           >
-            <div className="canvas-art-card-cover relative aspect-square w-full overflow-hidden rounded-2xl bg-neutral-900/5">
+            <div className="playlist-art relative overflow-hidden bg-neutral-900/5">
               <ArtworkImage
                 src={playlist.coverUrl}
                 alt=""
@@ -597,10 +599,10 @@ function DiscoveryPlaylistSection({
                 <Play className="size-3.5 fill-current" />
               </span>
             </div>
-            <span className="mt-2.5 line-clamp-1 text-sm font-semibold leading-snug">
+            <span className="playlist-title line-clamp-1">
               {playlist.name}
             </span>
-            <span className="mt-0.5 truncate text-xs text-neutral-400 tabular-nums">
+            <span className="w-full truncate tabular-nums">
               {playlist.trackCount > 0 ? `${playlist.trackCount} 首` : playlist.description || "精选"}
             </span>
           </button>
@@ -624,12 +626,12 @@ function ExploreTrackList({
   onPickTrack: (id: string, queue?: Track[]) => void;
   emptyText: string;
 }) {
-  const virtual = useVirtualRows({ count: tracks.length, rowHeight: 70, overscan: 8 });
+  const virtual = useVirtualRows({ count: tracks.length, rowHeight: 80, overscan: 8 });
   const firstTrackId = tracks[0]?.id;
 
   useEffect(() => {
-    virtual.containerRef.current?.scrollTo({ top: 0 });
-  }, [firstTrackId, virtual.containerRef]);
+    virtual.container?.scrollTo({ top: 0 });
+  }, [firstTrackId, virtual.container]);
 
   return (
     <div ref={virtual.containerRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1" aria-busy={loading}>
@@ -649,11 +651,11 @@ function ExploreTrackList({
               type="button"
               aria-label={`播放 ${track.title}`}
               style={{ top: offsetTop }}
-              className="explore-track-row group absolute inset-x-0 grid h-[64px] grid-cols-[1.75rem_3rem_minmax(0,1fr)_auto_1rem] items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition"
+              className="explore-track-row group absolute inset-x-0 grid aria-flat-row h-[76px] grid-cols-[1.75rem_3.5rem_minmax(0,1fr)_auto_1rem] items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition"
               onClick={() => onPickTrack(track.id, tracks)}
             >
               <span className="text-center text-xs tabular-nums text-neutral-400">{String(index + 1).padStart(2, "0")}</span>
-              <CoverArt track={track} className="size-11 rounded-xl" />
+              <CoverArt track={track} className="size-14 rounded-xl" />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold" title={track.title}>
                   <CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText>

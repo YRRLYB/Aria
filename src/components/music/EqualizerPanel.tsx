@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { AriaSelect } from "@/components/ui/aria-select";
 import {
   Activity,
   ClipboardPaste,
@@ -15,7 +16,7 @@ import {
   Trash2,
   Upload,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import {
   analyzeCompiledEqualizerResponse,
@@ -1171,7 +1172,7 @@ export function EqualizerPanel({
                 onMouseEnter={() => setHoveredPeqIndex(index)}
                 onMouseLeave={() => setHoveredPeqIndex((current) => (current === index ? null : current))}
                 className={cn(
-                  "grid grid-cols-[auto_4.5rem_1fr_5.5rem_4.5rem_auto] items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/75 px-2.5 py-1.5 text-xs",
+                  "grid grid-cols-[auto_7.5rem_minmax(6rem,1fr)_5.5rem_4.5rem_auto] items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)]/75 px-2.5 py-1.5 text-xs",
                   !band.enabled && "opacity-50",
                 )}
               >
@@ -1187,16 +1188,17 @@ export function EqualizerPanel({
                   {index + 1}
                 </button>
 
-                <select
-                  aria-label={`频点 ${index + 1} 滤波器类型`}
+                <AriaSelect<ParametricFilterType>
+                  size="sm"
+                  ariaLabel={`频点 ${index + 1} 滤波器类型`}
                   value={band.type}
-                  onChange={(event) => updatePeqBand(index, { type: event.target.value as ParametricFilterType })}
-                  className="rounded-lg border border-[var(--line)] bg-transparent px-1.5 py-1 text-[11px] font-semibold outline-none"
-                >
-                  <option value="peaking">PK 峰值</option>
-                  <option value="lowshelf">LSC 低架</option>
-                  <option value="highshelf">HSC 高架</option>
-                </select>
+                  onChange={type => updatePeqBand(index, { type })}
+                  options={[
+                    { value: "peaking", label: "PK 峰值" },
+                    { value: "lowshelf", label: "LSC 低架" },
+                    { value: "highshelf", label: "HSC 高架" },
+                  ]}
+                />
 
                 <div className="flex items-center gap-2">
                   <span className="w-11 shrink-0 font-semibold tabular-nums">{formatFreq(band.freq)}Hz</span>
@@ -1449,10 +1451,14 @@ export function EqualizerDialog({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, onClose]);
 
   return (
@@ -1475,7 +1481,6 @@ export function EqualizerDialog({
             transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
             className="aria-eq-sheet no-scrollbar relative max-h-[90vh] w-full max-w-[min(900px,calc(100vw-1rem))] overflow-y-auto rounded-t-[1.75rem] border border-white/70 p-5 shadow-[0_30px_80px_rgba(47,55,76,0.28)] sm:rounded-[1.75rem] sm:p-6"
           >
-            <div className="pointer-events-none absolute -right-24 -top-28 size-72 rounded-full bg-[radial-gradient(circle,rgba(139,92,246,0.18),transparent_68%)]" />
             <div className="relative mb-3 flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold tracking-tight">声学均衡器</h2>
               <Button variant="ghost" size="icon" aria-label="关闭均衡器" onClick={onClose}>

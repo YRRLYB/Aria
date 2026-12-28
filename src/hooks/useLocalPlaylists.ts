@@ -14,7 +14,7 @@ import {
   type PlaylistInsertPosition,
 } from "@/lib/localPlaylists";
 
-export function useLocalPlaylists(tracks: Track[]) {
+export function useLocalPlaylists(tracks: ReadonlyMap<string, Track>) {
   const [playlists, setPlaylists] = useState<LocalPlaylist[]>(readLocalPlaylists);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);

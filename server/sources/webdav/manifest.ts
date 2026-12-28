@@ -6,6 +6,12 @@ export const webdavManifest: SourceManifest = {
   shortName: "WebDAV",
   version: "1.0.0",
   artworkHosts: [],
+  traits: [
+    "source.core",
+    "auth.credentials",
+    "storage.cloudDrive",
+    "media.lyrics",
+  ],
   capabilities: {
     searchModes: ["tracks"],
     playback: true,

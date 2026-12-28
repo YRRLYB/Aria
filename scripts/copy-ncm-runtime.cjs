@@ -65,4 +65,5 @@ function copyPackage(packageName, fromDir = rootDir) {
 
 copyPackage("NeteaseCloudMusicApi");
 copyPackage("sharp");
+copyPackage("quickjs-emscripten");
 console.log(`Copied ${copiedPackages.size} backend runtime packages.`);

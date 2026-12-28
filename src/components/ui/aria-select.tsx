@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "@/components/icons/controls";
 import { cn } from "@/lib/utils";
 
 export type AriaSelectOption<T extends string = string> = {
@@ -92,6 +92,17 @@ export function AriaSelect<T extends string>({
   useEffect(() => {
     if (disabled && open) setOpen(false);
   }, [disabled, open]);
+
+  // An EQ band can sit at the bottom of a scrollable panel. Bring the menu
+  // into that panel's visible area as soon as it mounts.
+  useEffect(() => {
+    if (!open) return;
+    const menu = rootRef.current?.querySelector<HTMLElement>('[role="listbox"]');
+    const panel = rootRef.current?.closest<HTMLElement>(".overflow-y-auto");
+    if (!menu || !panel) return;
+    const overflow = menu.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    if (overflow > 0) panel.scrollTop += Math.ceil(overflow) + 6;
+  }, [open]);
 
   return (
     <div ref={rootRef} className={cn("relative inline-block max-w-full", className)}>

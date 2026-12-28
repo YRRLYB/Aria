@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import neteaseApi from "NeteaseCloudMusicApi";
+import { loadNeteaseApi } from "../clients/neteaseApi";
 import { withNeteaseIdentity } from "../clients/neteaseIdentity";
 import { readStore, updateStore } from "../store";
 import type { StoredNeteaseAccount } from "../types";
@@ -187,6 +187,7 @@ export async function startNeteaseQrLogin() {
 
   const initialCookie = await qrDeviceCookie();
   try {
+    const neteaseApi = await loadNeteaseApi();
     const keyResponse = await neteaseApi.login_qr_key(await withEapiDevice({ cookie: initialCookie }));
     const key = String((keyResponse.body?.data as { unikey?: string } | undefined)?.unikey ?? "");
     if (!key) throw qrFailure({ body: keyResponse.body });
@@ -261,12 +262,14 @@ async function applyNeteaseQrCheckResponse(session: NeteaseQrSession | null, res
 
 async function pollNeteaseQrLogin(key: string, session: NeteaseQrSession | null): Promise<NeteaseQrResult> {
   try {
-    const response = session
-      ? await neteaseApi.login_qr_check(await withEapiDevice({
+    const neteaseApi = await loadNeteaseApi();
+    const params = session
+      ? await withEapiDevice({
           key,
           cookie: session.cookie,
-        }))
-      : await neteaseApi.login_qr_check({ key, noCookie: true, ua: qrUserAgent, timestamp: Date.now() });
+        })
+      : { key, noCookie: true, ua: qrUserAgent, timestamp: Date.now() };
+    const response = await neteaseApi.login_qr_check(params);
     return await applyNeteaseQrCheckResponse(session, response);
   } catch (error) {
     if (!session) {
@@ -330,6 +333,7 @@ function refreshNeteaseAccount(cookie: string) {
 async function loadNeteaseAccountSummary(cookie: string): Promise<NeteaseAccountSummary> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
+      const neteaseApi = await loadNeteaseApi();
       const response = await neteaseApi.user_account(await withNeteaseIdentity({ cookie }));
       const profile =
         findNeteaseProfile(response.body) ??

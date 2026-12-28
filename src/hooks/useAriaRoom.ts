@@ -37,6 +37,7 @@ import {
   decodeMediaPacket,
   encodeMediaPacket,
   evaluateAriaRoomDrift,
+  isAriaRoomHostOnline,
   mergeIncomingPlaybackState,
   normalizeAriaPlaybackRate,
   trackToAriaPayload,
@@ -237,6 +238,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
   const prefetchedNextNonceRef = useRef<string | null>(null);
   const autoRejoinAttemptedRef = useRef<boolean>(false);
   const lastSentPresenceRef = useRef<"active" | null>(null);
+  const lastHostOnlineRef = useRef<boolean | null>(null);
 
   const markControlCommandHandled = useCallback((commandId?: unknown): boolean => {
     if (typeof commandId !== "string" || !commandId) return true;
@@ -832,6 +834,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
           cleanupAllPeers();
           clearScheduledSyncTimer();
           lastAppliedNonceRef.current = null;
+          lastHostOnlineRef.current = null;
           lastAppliedSeqRef.current = 0;
           lastAppliedQueueSigRef.current = "";
           remotePayloadMetaRef.current.clear();
@@ -874,6 +877,9 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
           }
         } else if (nextSnap.role === "guest") {
           callbacksRef.current.onHostRelayStreamOverride?.(null);
+          const hostOnline = isAriaRoomHostOnline(nextSnap);
+          const prevHostOnline = lastHostOnlineRef.current;
+          lastHostOnlineRef.current = hostOnline;
           const nextRate = normalizeAriaPlaybackRate(nextSnap.playback.playbackRate);
           const guestQueue = nextSnap.playback.queue.map(ariaPayloadToGuestTrack);
           const queueSig = nextSnap.playback.queue.map((q) => q.nonce).join("|");
@@ -881,42 +887,61 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
             lastAppliedQueueSigRef.current = queueSig;
             callbacksRef.current.onApplyRemoteQueue?.(guestQueue);
           }
-          const trackPayload = nextSnap.playback.track;
-          if (trackPayload && lastAppliedNonceRef.current !== trackPayload.nonce) {
-            lastAppliedNonceRef.current = trackPayload.nonce;
-            trackAppliedAtRef.current = Date.now();
-            lastDriftSampleRef.current = {
-              actualSec: 0,
-              seekStreak: 0,
-              seekSign: 0,
-              speedStreak: 0,
-              speedSign: 0,
-              speedActive: false,
-            };
-            setBufferProgress(null);
-            callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
-            const guestTrack = ariaPayloadToGuestTrack(trackPayload);
+          if (!hostOnline) {
+            clearScheduledSyncTimer();
             pendingGuestPlayIntentRef.current = null;
-            pendingInitialAlignRef.current = {
-              trackId: guestTrack.id,
-              nonce: trackPayload.nonce,
-            };
-            const initialPos = computeExpectedPlaybackSec({
-              playback: nextSnap.playback,
-              localNowMs: Date.now(),
-              clockOffsetMs: clockOffsetRef.current,
-              clockSynced: clockSyncedRef.current || clockTrackerRef.current.hasSamples(),
-            });
-            lastDriftSeekAtRef.current = Date.now();
-            suppressDriftUntilRef.current = Date.now() + 1_200;
-            callbacksRef.current.onApplyRemoteTrack(
-              guestTrack,
-              guestQueue.length ? guestQueue : [guestTrack],
-              nextSnap.playback.playing,
-              initialPos,
-            );
-          } else if (!lastDriftSampleRef.current.speedActive) {
-            callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
+            pendingInitialAlignRef.current = null;
+            lastDriftSampleRef.current.speedActive = false;
+            setLastDriftMs(null);
+            callbacksRef.current.onApplyPlaybackSpeed?.(1);
+            if (prevHostOnline !== false) {
+              callbacksRef.current.onNotice?.(
+                "房主暂未在线，已切换为自由听歌模式，房主上线后将自动恢复同步",
+              );
+            }
+          } else {
+            if (prevHostOnline === false) {
+              lastAppliedNonceRef.current = null;
+              void api.sendAriaRoomClockPing().catch(() => undefined);
+              callbacksRef.current.onNotice?.("房主已上线，已自动恢复一起听同步");
+            }
+            const trackPayload = nextSnap.playback.track;
+            if (trackPayload && lastAppliedNonceRef.current !== trackPayload.nonce) {
+              lastAppliedNonceRef.current = trackPayload.nonce;
+              trackAppliedAtRef.current = Date.now();
+              lastDriftSampleRef.current = {
+                actualSec: 0,
+                seekStreak: 0,
+                seekSign: 0,
+                speedStreak: 0,
+                speedSign: 0,
+                speedActive: false,
+              };
+              setBufferProgress(null);
+              callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
+              const guestTrack = ariaPayloadToGuestTrack(trackPayload);
+              pendingGuestPlayIntentRef.current = null;
+              pendingInitialAlignRef.current = {
+                trackId: guestTrack.id,
+                nonce: trackPayload.nonce,
+              };
+              const initialPos = computeExpectedPlaybackSec({
+                playback: nextSnap.playback,
+                localNowMs: Date.now(),
+                clockOffsetMs: clockOffsetRef.current,
+                clockSynced: clockSyncedRef.current || clockTrackerRef.current.hasSamples(),
+              });
+              lastDriftSeekAtRef.current = Date.now();
+              suppressDriftUntilRef.current = Date.now() + 1_200;
+              callbacksRef.current.onApplyRemoteTrack(
+                guestTrack,
+                guestQueue.length ? guestQueue : [guestTrack],
+                nextSnap.playback.playing,
+                initialPos,
+              );
+            } else if (!lastDriftSampleRef.current.speedActive) {
+              callbacksRef.current.onApplyPlaybackSpeed?.(nextRate);
+            }
           }
         }
       } catch {
@@ -1137,6 +1162,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     const t3 = window.setTimeout(() => void api.sendAriaRoomClockPing().catch(() => undefined), 850);
 
     const clockInterval = window.setInterval(() => {
+      if (!isAriaRoomHostOnline(snapshotRef.current)) return;
       const now = Date.now();
       if (!clockSyncedRef.current || now - lastPingAt >= 30_000) {
         lastPingAt = now;
@@ -1155,7 +1181,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     const driftInterval = window.setInterval(() => {
       const snap = snapshotRef.current;
       const cb = callbacksRef.current;
-      if (!snap.active || snap.role !== "guest" || !snap.playback.nonce) return;
+      if (!snap.active || snap.role !== "guest" || !snap.playback.nonce || !isAriaRoomHostOnline(snap)) return;
 
       if (pendingGuestPlayIntentRef.current) {
         if (Date.now() < pendingGuestPlayIntentRef.current.expiresAt) {
@@ -1677,6 +1703,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     cleanupAllPeers();
     readyReportedNoncesRef.current.clear();
     lastSentPresenceRef.current = null;
+    lastHostOnlineRef.current = null;
     lastAppliedNonceRef.current = null;
     lastAppliedSeqRef.current = 0;
     lastAppliedQueueSigRef.current = "";
@@ -2161,6 +2188,8 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
             sendControlChannelBroadcast({ type: "playback_sync", event: syncEvt });
           })
           .catch(() => undefined);
+      } else if (!isAriaRoomHostOnline(snap)) {
+        return;
       } else if (snap.controlMode === "collaborative") {
         const now = Date.now();
         const commandId = `cmd-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2205,6 +2234,9 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
             setActionError(err instanceof Error ? err.message : "同步播放倍速失败");
           }
         }
+      } else if (!isAriaRoomHostOnline(snap)) {
+        callbacksRef.current.onApplyPlaybackSpeed?.(clamped);
+        return;
       } else if (snap.controlMode === "collaborative") {
         const now = Date.now();
         const commandId = `cmd-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2234,6 +2266,8 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
             sendControlChannelBroadcast({ type: "playback_sync", event: syncEvt });
           })
           .catch(() => undefined);
+      } else if (!isAriaRoomHostOnline(snap)) {
+        return;
       } else if (snap.controlMode === "collaborative") {
         const now = Date.now();
         const commandId = `cmd-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2276,6 +2310,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
       const snap = snapshotRef.current;
       if (!snap.active) return false;
       if (snap.role === "host") return false;
+      if (!isAriaRoomHostOnline(snap)) return false;
       if (snap.controlMode === "host-only") {
         const msg = "当前房间开启了「仅房主控场」，只有房主可以切换曲目。";
         setActionError(msg);
@@ -2370,6 +2405,7 @@ export function useAriaRoom(options: UseAriaRoomOptions) {
     isActive: snapshot.active,
     isHost: snapshot.role === "host",
     isGuest: snapshot.role === "guest",
+    isHostOnline: isAriaRoomHostOnline(snapshot),
     loading,
     probingIps,
     actionError,

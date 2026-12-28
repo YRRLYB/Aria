@@ -27,18 +27,18 @@ import { startLibraryWatchers } from "./services/libraryWatcher";
 import { readStore, updateStore } from "./store";
 import { cacheDir } from "./utils/paths";
 import { SourceError } from "./sources/contract";
-import { getSource } from "./sources/registry";
+import { getSource, isSourceActiveAndEnabled } from "./sources/registry";
 import { proxyAudioStream } from "./sources/streamProxy";
 import { createSourcesRouter } from "./routes/sources";
+import { createPluginsRouter } from "./routes/plugins";
+import { getDefaultPluginRuntimeHost } from "./plugins/runtimeHost";
 import { normalizeYoutubeProxyInput, youtubeCoverFetcher } from "./sources/youtube/client";
 import { HttpError } from "./utils/httpError";
 import { RemoteCoverCache } from "./remoteCoverCache";
 import {
-  extractRequestToken,
+  apiAccessGuard,
   lanAddresses,
   loadRemoteAccessConfig,
-  loopbackAddress,
-  matchesRemoteToken,
 } from "./remoteAccess";
 
 const app = express();
@@ -81,6 +81,8 @@ void pruneRemoteCoverCache();
 const remoteCoverPruneTimer = setInterval(pruneRemoteCoverCache, 15 * 60_000);
 remoteCoverPruneTimer.unref?.();
 
+app.disable("x-powered-by");
+app.use("/api", apiAccessGuard(() => remoteAccess));
 app.use(
   cors({
     origin: true,
@@ -93,27 +95,8 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, name: "aria-api" });
 });
 
-// When remote access is on, LAN clients must present the pairing token via
-// the Authorization header or ?token= (media URLs inside <audio>/<img> cannot
-// send headers). Loopback traffic — the desktop renderer itself — is exempt.
-app.use("/api", (req, res, next) => {
-  if (!remoteAccess.enabled) {
-    next();
-    return;
-  }
-  if (loopbackAddress(req.ip)) {
-    next();
-    return;
-  }
-  const provided = extractRequestToken(req.headers, req.query.token);
-  if (matchesRemoteToken(remoteAccess.token, provided)) {
-    next();
-    return;
-  }
-  res.status(401).json({ error: "Unauthorized", code: "REMOTE_TOKEN_REQUIRED" });
-});
-
 app.get("/api/remote-access", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     enabled: remoteAccess.enabled,
     token: remoteAccess.token,
@@ -128,22 +111,73 @@ app.use("/api/private-cloud", createPrivateCloudRouter());
 app.use("/api/backup", createBackupRouter());
 app.use(
   "/api/sources",
-  createSourcesRouter({ coverCaches: { netease: remoteCoverCache, qq: qqCoverCache, bilibili: bilibiliCoverCache, youtube: youtubeCoverCache } }),
+  createSourcesRouter({
+    coverCaches: { netease: remoteCoverCache, qq: qqCoverCache, bilibili: bilibiliCoverCache, youtube: youtubeCoverCache },
+    communityCoverDir: path.join(cacheDir, "covers-community"),
+  }),
 );
+app.use("/api/plugins", createPluginsRouter(getDefaultPluginRuntimeHost()));
+
+async function requireSourceInstalled(sourceId: string) {
+  await getDefaultPluginRuntimeHost().ensureBooted();
+  if (!(await isSourceActiveAndEnabled(sourceId))) {
+    throw new HttpError(
+      503,
+      `请先在插件商城安装并启用对应音源插件 (${sourceId})`,
+      "SOURCE_PLUGIN_REQUIRED",
+    );
+  }
+}
+
+function sourceGuard(sourceId: string): express.RequestHandler {
+  return async (_req, _res, next) => {
+    try {
+      await requireSourceInstalled(sourceId);
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+app.use("/api/providers/netease", (req, res, next) => {
+  if (req.path.startsWith("/cover")) {
+    next();
+    return;
+  }
+  void sourceGuard("netease")(req, res, next);
+});
+app.use("/api/netease/listen-together", sourceGuard("netease"));
+app.use("/api/settings/netease-account", sourceGuard("netease"));
+app.use("/api/settings/netease-cookie", sourceGuard("netease"));
+app.use("/api/settings/netease-real-ip", sourceGuard("netease"));
+app.use("/api/settings/netease-qr", sourceGuard("netease"));
+app.use("/api/settings/qq-cookie", sourceGuard("qq"));
+app.use("/api/settings/qq-qr", sourceGuard("qq"));
+app.use("/api/settings/youtube-proxy", sourceGuard("youtube"));
 
 app.get("/api/settings", async (_req, res, next) => {
   try {
-    const store = await readStore();
+    await getDefaultPluginRuntimeHost().ensureBooted();
+    const [store, neteaseReady, qqReady, bilibiliReady, youtubeReady] = await Promise.all([
+      readStore(),
+      isSourceActiveAndEnabled("netease"),
+      isSourceActiveAndEnabled("qq"),
+      isSourceActiveAndEnabled("bilibili"),
+      isSourceActiveAndEnabled("youtube"),
+    ]);
     res.json({
-      hasNeteaseCookie: Boolean(store.neteaseCookie),
+      hasNeteaseCookie: neteaseReady && Boolean(store.neteaseCookie),
       // A stored cookie whose account probe reports disconnected means the
       // session expired — the settings card distinguishes this from signed-out.
-      hasQqCookie: Boolean(store.qqCookie),
-      hasBilibiliCookie: Boolean(store.bilibiliCookie),
-      hasYoutubeCookie: Boolean(store.youtubeCookie || store.youtubeOauth?.refreshToken || store.youtubeOauth?.accessToken),
+      hasQqCookie: qqReady && Boolean(store.qqCookie),
+      hasBilibiliCookie: bilibiliReady && Boolean(store.bilibiliCookie),
+      hasYoutubeCookie:
+        youtubeReady &&
+        Boolean(store.youtubeCookie || store.youtubeOauth?.refreshToken || store.youtubeOauth?.accessToken),
       // Never block the first renderer paint on a provider round trip. The
       // account endpoint below validates the cookie in the background.
-      neteaseAccount: await peekNeteaseAccountSummary(),
+      neteaseAccount: neteaseReady ? await peekNeteaseAccountSummary() : null,
       // Opt-in mainland egress IP for NetEase's 460/"环境异常" mitigation.
       neteaseRealIp: store.neteaseRealIp ?? null,
       // YouTube-only proxy (host:port); other sources always stay direct.
@@ -168,6 +202,9 @@ app.put("/api/settings/youtube-proxy", async (req, res, next) => {
       throw new HttpError(400, "代理格式不正确：请填写端口（如 7890）、host:port 或 http:// 地址；目前仅支持 HTTP 代理", "YOUTUBE_PROXY_INVALID");
     }
     await updateStore((store) => ({ ...store, youtubeProxy: normalized }));
+    await getDefaultPluginRuntimeHost()
+      .updatePluginConfig("aria.source.youtube", { proxyUrl: normalized ?? "" })
+      .catch(() => undefined);
     res.json({ ok: true, youtubeProxy: normalized });
   } catch (error) {
     next(error);
@@ -184,8 +221,15 @@ app.get("/api/settings/netease-account", async (_req, res, next) => {
 
 app.get("/api/providers", async (_req, res, next) => {
   try {
+    await getDefaultPluginRuntimeHost().ensureBooted();
+    const activeProviders = [];
+    for (const provider of listProviders()) {
+      if (await isSourceActiveAndEnabled(provider.id)) {
+        activeProviders.push(provider);
+      }
+    }
     const providers = await Promise.all(
-      listProviders().map(async (provider) => ({
+      activeProviders.map(async (provider) => ({
         id: provider.id,
         name: provider.name,
         account: await provider.getAccount(),
@@ -199,6 +243,7 @@ app.get("/api/providers", async (_req, res, next) => {
 
 app.get("/api/providers/:providerId/liked", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const provider = resolveProvider(req.params.providerId);
     res.json({ tracks: await provider.getLikedTracks() });
   } catch (error) {
@@ -208,6 +253,7 @@ app.get("/api/providers/:providerId/liked", async (req, res, next) => {
 
 app.get("/api/providers/:providerId/playlists", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const provider = resolveProvider(req.params.providerId);
     res.json({ playlists: await provider.getPlaylists() });
   } catch (error) {
@@ -248,6 +294,7 @@ app.get("/api/providers/netease/playlists/:playlistId/tracks", async (req, res, 
 // netease first; this serves the other providers that implement the method.
 app.get("/api/providers/:providerId/playlists/:playlistId/tracks", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const provider = resolveProvider(req.params.providerId);
     if (!provider.getPlaylistTracks) {
       throw new HttpError(400, `${provider.name}暂不支持读取歌单内容`, "PROVIDER_PLAYLIST_TRACKS_UNSUPPORTED");
@@ -409,6 +456,7 @@ app.get("/api/providers/netease/artists/:artistId/albums", async (req, res, next
 
 app.get("/api/providers/:providerId/daily", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const provider = resolveProvider(req.params.providerId);
     const query = z.object({ refresh: z.string().optional() }).parse(req.query);
     const refresh = query.refresh === "1" || query.refresh === "true";
@@ -420,6 +468,7 @@ app.get("/api/providers/:providerId/daily", async (req, res, next) => {
 
 app.get("/api/providers/:providerId/roam", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const provider = resolveProvider(req.params.providerId);
     const query = z
       .object({
@@ -458,7 +507,7 @@ app.get("/api/providers/netease/tracks/:trackId/stream", async (req, res, next) 
       if (!meta.url) {
         throw new HttpError(404, NETEASE_NO_PLAYABLE_URL_MESSAGE, "NETEASE_URL_UNAVAILABLE");
       }
-      return meta;
+      return { ...meta, url: meta.url };
     });
   } catch (error) {
     next(error);
@@ -499,6 +548,7 @@ app.post("/api/providers/netease/tracks/:trackId/like", async (req, res, next) =
 // writes to dirId 201 with its signed web channel).
 app.post("/api/providers/:providerId/tracks/:trackId/like", async (req, res, next) => {
   try {
+    await requireSourceInstalled(req.params.providerId);
     const body = z.object({ liked: z.boolean() }).parse(req.body);
     const source = await getSource(req.params.providerId);
     if (!source.setLike) {
@@ -659,16 +709,19 @@ app.get("/api/search", async (req, res, next) => {
     let neteaseTracks: Awaited<ReturnType<typeof neteaseClient.searchTracks>> = [];
     let artists: Awaited<ReturnType<typeof neteaseClient.searchArtists>> = [];
     let playlists: Awaited<ReturnType<typeof neteaseClient.searchPlaylists>> = [];
-    // Keep each remote search independent. A provider can reject one result
-    // type (for example when an endpoint is temporarily unavailable) while
-    // the other result types remain useful to the user.
+    await getDefaultPluginRuntimeHost().ensureBooted();
+    const neteaseActive = await isSourceActiveAndEnabled("netease");
     if (query.mode) {
-      if (query.mode === "local") {
-        res.json({ query: query.q, localTracks, neteaseTracks, artists, playlists });
+      if (query.mode === "local" || !neteaseActive) {
+        res.json({ query: query.q, localTracks: query.mode === "tracks" || query.mode === "local" ? localTracks : [], neteaseTracks, artists, playlists });
       } else {
         const result = await neteaseClient.search(query.q, query.mode, query.limit);
         res.json({ query: query.q, localTracks: query.mode === "tracks" ? localTracks : [], neteaseTracks: result.tracks, artists: result.artists, playlists: result.playlists, users: result.users, albums: result.albums, total: result.total });
       }
+      return;
+    }
+    if (!neteaseActive) {
+      res.json({ query: query.q, localTracks, neteaseTracks, artists, playlists });
       return;
     }
     const [tracksResult, artistsResult, playlistsResult] = await Promise.allSettled([
@@ -688,39 +741,47 @@ app.get("/api/search", async (req, res, next) => {
 
 app.get("/api/artists/lookup", async (req, res, next) => {
   try {
+    await getDefaultPluginRuntimeHost().ensureBooted();
     const query = z
       .object({
         name: z.string().min(1).max(120),
       })
       .parse(req.query);
     const normalizedQuery = query.name.trim().toLowerCase();
-    const candidates = await neteaseClient.searchArtists(query.name, 5);
-    let artist =
-      candidates.find((item) => item.name.trim().toLowerCase() === normalizedQuery && sanitizeNeteaseArtistAvatar(item.avatarUrl)) ??
-      candidates.find((item) => sanitizeNeteaseArtistAvatar(item.avatarUrl)) ??
-      candidates.find((item) => item.name.trim().toLowerCase() === normalizedQuery) ??
-      candidates[0] ??
-      null;
-    if (artist) {
-      const cleanAvatar = sanitizeNeteaseArtistAvatar(artist.avatarUrl);
-      if (cleanAvatar !== artist.avatarUrl) {
-        artist = { ...artist, avatarUrl: cleanAvatar };
-      }
-    }
-    if (artist?.id && !artist.avatarUrl) {
-      try {
-        const topTracks = await neteaseClient.getArtistTopTracks(artist.id);
-        const trackCover = topTracks.map((track) => sanitizeNeteaseArtistAvatar(track.coverUrl)).find(Boolean) ?? null;
-        if (trackCover) {
-          artist = { ...artist, avatarUrl: trackCover };
+    const [neteaseActive, qqActive] = await Promise.all([
+      isSourceActiveAndEnabled("netease"),
+      isSourceActiveAndEnabled("qq"),
+    ]);
+    let artist: Awaited<ReturnType<typeof neteaseClient.searchArtists>>[number] | null = null;
+    if (neteaseActive) {
+      const candidates = await neteaseClient.searchArtists(query.name, 5);
+      artist =
+        candidates.find((item) => item.name.trim().toLowerCase() === normalizedQuery && sanitizeNeteaseArtistAvatar(item.avatarUrl)) ??
+        candidates.find((item) => sanitizeNeteaseArtistAvatar(item.avatarUrl)) ??
+        candidates.find((item) => item.name.trim().toLowerCase() === normalizedQuery) ??
+        candidates[0] ??
+        null;
+      if (artist) {
+        const cleanAvatar = sanitizeNeteaseArtistAvatar(artist.avatarUrl);
+        if (cleanAvatar !== artist.avatarUrl) {
+          artist = { ...artist, avatarUrl: cleanAvatar };
         }
-      } catch {
-        // Best-effort top track cover fallback.
+      }
+      if (artist?.id && !artist.avatarUrl) {
+        try {
+          const topTracks = await neteaseClient.getArtistTopTracks(artist.id);
+          const trackCover = topTracks.map((track) => sanitizeNeteaseArtistAvatar(track.coverUrl)).find(Boolean) ?? null;
+          if (trackCover) {
+            artist = { ...artist, avatarUrl: trackCover };
+          }
+        } catch {
+          // Best-effort top track cover fallback.
+        }
       }
     }
-    if (!artist || !artist.avatarUrl) {
+    if ((!artist || !artist.avatarUrl) && qqActive) {
       try {
-        const qqSource = getSource("qq");
+        const qqSource = await getSource("qq");
         const qqPage = qqSource?.search
           ? await qqSource.search({ query: query.name, mode: "artists", limit: 3, offset: 0 })
           : null;
@@ -828,6 +889,9 @@ export async function restartAriaServer(): Promise<void> {
       if (!watchersStarted) {
         watchersStarted = true;
         startLibraryWatchers();
+        void getDefaultPluginRuntimeHost()
+          .bootAll()
+          .catch((error) => console.warn("[plugins] boot failed:", error));
       }
       resolve();
     });
@@ -836,4 +900,9 @@ export async function restartAriaServer(): Promise<void> {
 }
 
 (globalThis as { __ariaRestartServer?: () => Promise<void> }).__ariaRestartServer = restartAriaServer;
+(globalThis as { __ariaTrimMemory?: () => Promise<void> }).__ariaTrimMemory = async () => {
+  await getDefaultPluginRuntimeHost().trimIdleMemory(15_000);
+  const gc = (globalThis as { gc?: () => void }).gc;
+  if (typeof gc === "function") gc();
+};
 void restartAriaServer();

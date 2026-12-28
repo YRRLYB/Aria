@@ -30,10 +30,14 @@ module.exports = {
   attachMediaSession: (hwnd, callback) => binding?.attachMediaSession?.(hwnd, callback),
   updateMediaSession: (state, artwork) => binding?.updateMediaSession?.(state, artwork),
   detachMediaSession: () => binding?.detachMediaSession?.(),
-  attach: (hwndBuffer) => binding && binding.attach(hwndBuffer),
+  attach: (hwndBuffer, onTaskbarButtonCreated) =>
+    binding && (typeof onTaskbarButtonCreated === "function"
+      ? binding.attach(hwndBuffer, onTaskbarButtonCreated)
+      : binding.attach(hwndBuffer)),
   setBitmap: (buffer, width, height) => binding && binding.setBitmap(buffer, width, height),
   setLiveBitmap: (buffer, width, height) => binding && binding.setLiveBitmap(buffer, width, height),
   clearBitmap: () => binding && binding.clearBitmap(),
   detach: () => binding && binding.detach(),
   getStats: () => binding && binding.getStats(),
+  trimWorkingSet: (pid) => Boolean(binding?.trimWorkingSet?.(pid || 0)),
 };

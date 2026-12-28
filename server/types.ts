@@ -16,6 +16,8 @@ export type ScannedTrack = {
   sampleRate?: number | null;
   bpm?: number | null;
   hasCover?: boolean;
+  /** Host-verified sibling image. Never a path supplied by the script. */
+  localArtwork?: string;
   trackNumber?: number | null;
   discNumber?: number | null;
   libraryRoot?: string;
@@ -31,7 +33,7 @@ export type ScannedTrack = {
 
 export type LyricCandidate = {
   id: string;
-  source: "网易云" | "QQ音乐" | "酷狗";
+  source: "网易云" | "QQ音乐" | "酷狗" | (string & {});
   title: string;
   artist: string;
   album: string;

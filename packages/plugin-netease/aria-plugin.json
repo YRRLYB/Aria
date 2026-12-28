@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.source.netease",
+  "name": "网易云音乐",
+  "version": "1.0.3",
+  "description": "Aria 官方网易云音乐音源插件（支持逐字歌词、雷达发现与网易云一起听扩展桥接）",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "source",
+    "lyrics"
+  ],
+  "entry": "dist/index.mjs",
+  "sourceMeta": {
+    "sourceId": "netease",
+    "shortLabel": "网易云",
+    "accentColor": "#e60026"
+  },
+  "traits": [
+    "source.core",
+    "source.video",
+    "auth.qr",
+    "auth.cookie",
+    "collection.liked",
+    "collection.playlists",
+    "discovery.daily",
+    "discovery.explore",
+    "discovery.radar",
+    "media.lyrics",
+    "extension.neteaseListenTogether"
+  ],
+  "permissions": {
+    "network": [
+      "music.163.com",
+      "interface.music.163.com",
+      "interface3.music.163.com",
+      "*.music.126.net"
+    ],
+    "secrets": true,
+    "storageQuotaMb": 16,
+    "playbackEvents": false,
+    "webviewLogin": false
+  },
+  "configSchema": [
+    {
+      "key": "realIp",
+      "type": "string",
+      "label": "大陆出口 IP（可选）",
+      "description": "仅当海外网络触发 460 环境异常时填写"
+    }
+  ]
+}

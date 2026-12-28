@@ -1,9 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
 import type { Dispatcher } from "undici";
 import type { ProviderPlaylist, ProviderTrack } from "../../providers/musicProvider";
 import type { StoredYoutubeOauth } from "../../types";
-import type { AriaLevel, SourceDiscoveryBundle, SourceDiscoveryMood, SourceStreamMeta, SourceVideoMeta, SourceVideoQuality } from "../contract";
+import type {
+  AriaLevel,
+  SourceDiscoveryBundle,
+  SourceDiscoveryMood,
+  SourceStreamMeta,
+  SourceVideoMeta,
+  SourceVideoQuality,
+  StreamEgress,
+} from "../contract";
 import { SourceError, levelsUpTo } from "../contract";
 import { readStore, updateStore } from "../../store";
 
@@ -25,6 +33,22 @@ import { readStore, updateStore } from "../../store";
 
 const SEARCH_TIMEOUT_MS = 10_000;
 const PLAYER_TIMEOUT_MS = 12_000;
+
+export type YoutubeStateStore = {
+  readProxy(): Promise<string | null>;
+  readAuth(): Promise<{ cookie: string; oauth: StoredYoutubeOauth | null }>;
+  writeCookie(cookie: string): Promise<void>;
+  writeOauth(oauth: StoredYoutubeOauth | null, cookie?: string | null): Promise<void>;
+  clearAuth(): Promise<void>;
+};
+
+let customYoutubeStore: YoutubeStateStore | null = null;
+
+export function configureYoutubeStateStore(store: YoutubeStateStore | null) {
+  customYoutubeStore = store;
+  authStateCache = null;
+  proxyState.fetchedAt = 0;
+}
 const STREAM_META_TTL_MS = 30 * 60_000;
 const CONTINUATION_TTL_MS = 5 * 60_000;
 const MAX_CONTINUATION_CACHE = 64;
@@ -186,8 +210,10 @@ async function currentProxyDispatcher(): Promise<Dispatcher | null> {
   proxyState.fetchedAt = now;
   let raw: string | null = null;
   try {
-    const store = await readStore();
-    raw = normalizeYoutubeProxyInput(store.youtubeProxy ?? null);
+    const rawFromStore = customYoutubeStore
+      ? await customYoutubeStore.readProxy()
+      : await readStore().then((store) => store.youtubeProxy ?? null);
+    raw = normalizeYoutubeProxyInput(rawFromStore ?? null);
   } catch {
     raw = null;
   }
@@ -211,8 +237,13 @@ async function currentProxyDispatcher(): Promise<Dispatcher | null> {
     };
     streamMetaCache.clear();
     videoMetaCache.clear();
+    accountCache = null;
   }
   return proxyState.agent;
+}
+
+function currentYoutubeEgress(): StreamEgress {
+  return proxyState.effectiveUri ? { proxyUrl: proxyState.effectiveUri } : "direct";
 }
 
 function buildSapisidAuthorization(cookie: string, origin: string): string | null {
@@ -236,6 +267,7 @@ async function youtubeFetch(
     userAgent?: string;
     origin?: string;
     includeSapisidAuth?: boolean;
+    redirect?: "error";
   } = {},
 ) {
   const dispatcher = await currentProxyDispatcher();
@@ -258,6 +290,7 @@ async function youtubeFetch(
     response = await undiciFetch(url, {
       method: init.method ?? "GET",
       headers,
+      ...(init.redirect ? { redirect: init.redirect } : {}),
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       ...(dispatcher ? { dispatcher } : {}),
       signal: AbortSignal.timeout(init.timeoutMs ?? SEARCH_TIMEOUT_MS),
@@ -319,12 +352,22 @@ async function readStoredYoutubeAuth(): Promise<{ cookie: string; oauth: StoredY
     return { cookie: authStateCache.cookie, oauth: authStateCache.oauth };
   }
   try {
-    const store = await readStore();
-    authStateCache = {
-      cookie: (store.youtubeCookie ?? "").trim(),
-      oauth: store.youtubeOauth?.accessToken || store.youtubeOauth?.refreshToken ? store.youtubeOauth : null,
-      at: Date.now(),
-    };
+    if (customYoutubeStore) {
+      const auth = await customYoutubeStore.readAuth();
+      authStateCache = {
+        cookie: (auth.cookie ?? "").trim(),
+        oauth:
+          auth.oauth?.accessToken || auth.oauth?.refreshToken ? auth.oauth : null,
+        at: Date.now(),
+      };
+    } else {
+      const store = await readStore();
+      authStateCache = {
+        cookie: (store.youtubeCookie ?? "").trim(),
+        oauth: store.youtubeOauth?.accessToken || store.youtubeOauth?.refreshToken ? store.youtubeOauth : null,
+        at: Date.now(),
+      };
+    }
   } catch {
     authStateCache = { cookie: "", oauth: null, at: Date.now() };
   }
@@ -360,7 +403,11 @@ async function ensureFreshYoutubeAccessToken(oauth: StoredYoutubeOauth | null): 
       const refreshedToken = typeof json.access_token === "string" ? json.access_token : "";
       if (!refreshedToken) {
         if (json.error === "invalid_grant") {
-          await updateStore((store) => ({ ...store, youtubeOauth: null })).catch(() => undefined);
+          if (customYoutubeStore) {
+            await customYoutubeStore.writeOauth(null).catch(() => undefined);
+          } else {
+            await updateStore((store) => ({ ...store, youtubeOauth: null })).catch(() => undefined);
+          }
           authStateCache = null;
           return null;
         }
@@ -373,7 +420,11 @@ async function ensureFreshYoutubeAccessToken(oauth: StoredYoutubeOauth | null): 
         expiresAt: Date.now() + expiresIn * 1000,
         ...(typeof json.token_type === "string" && json.token_type ? { tokenType: json.token_type } : {}),
       };
-      await updateStore((store) => ({ ...store, youtubeOauth: updatedOauth })).catch(() => undefined);
+      if (customYoutubeStore) {
+        await customYoutubeStore.writeOauth(updatedOauth).catch(() => undefined);
+      } else {
+        await updateStore((store) => ({ ...store, youtubeOauth: updatedOauth })).catch(() => undefined);
+      }
       authStateCache = {
         cookie: authStateCache?.cookie ?? "",
         oauth: updatedOauth,
@@ -654,7 +705,12 @@ export async function getYoutubeAccount(): Promise<YoutubeAccountState> {
   }
 
   const finalValue = value ?? { connected: false, nickname: null, userId: null, avatarUrl: null };
-  accountCache = { key: cacheKey, at: Date.now(), value: finalValue };
+  // 代理刚连上或临时波动时，不缓存“无头像无昵称”的降级结果，方便下一次立即重试恢复资料。
+  if (!(finalValue.connected && !finalValue.nickname && !finalValue.avatarUrl)) {
+    accountCache = { key: cacheKey, at: Date.now(), value: finalValue };
+  } else {
+    accountCache = null;
+  }
   return finalValue;
 }
 
@@ -670,7 +726,11 @@ export async function saveYoutubeCookie(cookie: string): Promise<YoutubeAccountS
       { source: "youtube" },
     );
   }
-  await updateStore((store) => ({ ...store, youtubeCookie: trimmed }));
+  if (customYoutubeStore) {
+    await customYoutubeStore.writeCookie(trimmed);
+  } else {
+    await updateStore((store) => ({ ...store, youtubeCookie: trimmed }));
+  }
   clearYoutubeAuthCaches();
   // 保存后立刻探测一次；探测不了也保持“已保存”，与其它源的措辞一致。
   return getYoutubeAccount();
@@ -691,10 +751,11 @@ export async function saveYoutubeOauthSession(input: {
   }
   const expiresIn = typeof input.expiresIn === "number" && input.expiresIn > 0 ? input.expiresIn : 3600;
   const mintedCookie = typeof input.cookie === "string" && /SID=/.test(input.cookie) ? input.cookie.trim() : null;
-  await updateStore((store) => {
+  if (customYoutubeStore) {
+    const current = await customYoutubeStore.readAuth().catch(() => ({ cookie: "", oauth: null }));
     const preservedRefresh =
       (typeof input.refreshToken === "string" && input.refreshToken.trim()) ||
-      store.youtubeOauth?.refreshToken ||
+      current.oauth?.refreshToken ||
       "";
     const nextOauth: StoredYoutubeOauth = {
       accessToken,
@@ -704,18 +765,38 @@ export async function saveYoutubeOauthSession(input: {
       clientSecret: input.clientSecret,
       ...(input.tokenType ? { tokenType: input.tokenType } : {}),
     };
-    return {
-      ...store,
-      youtubeOauth: nextOauth,
-      ...(mintedCookie ? { youtubeCookie: mintedCookie } : {}),
-    };
-  });
+    await customYoutubeStore.writeOauth(nextOauth, mintedCookie);
+  } else {
+    await updateStore((store) => {
+      const preservedRefresh =
+        (typeof input.refreshToken === "string" && input.refreshToken.trim()) ||
+        store.youtubeOauth?.refreshToken ||
+        "";
+      const nextOauth: StoredYoutubeOauth = {
+        accessToken,
+        refreshToken: preservedRefresh,
+        expiresAt: Date.now() + expiresIn * 1000,
+        clientId: input.clientId,
+        clientSecret: input.clientSecret,
+        ...(input.tokenType ? { tokenType: input.tokenType } : {}),
+      };
+      return {
+        ...store,
+        youtubeOauth: nextOauth,
+        ...(mintedCookie ? { youtubeCookie: mintedCookie } : {}),
+      };
+    });
+  }
   clearYoutubeAuthCaches();
   return getYoutubeAccount();
 }
 
 export async function clearYoutubeCookie(): Promise<YoutubeAccountState> {
-  await updateStore((store) => ({ ...store, youtubeCookie: null, youtubeOauth: null }));
+  if (customYoutubeStore) {
+    await customYoutubeStore.clearAuth();
+  } else {
+    await updateStore((store) => ({ ...store, youtubeCookie: null, youtubeOauth: null }));
+  }
   clearYoutubeAuthCaches();
   return { connected: false, nickname: null, userId: null, avatarUrl: null };
 }
@@ -931,7 +1012,7 @@ async function fallbackDataApiPlaylistTracks(
       }>;
     };
     for (const item of data.items ?? []) {
-      const videoId = (isLiked ? item.id : item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? "").trim();
+      const videoId = (isLiked ? item.id : item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId)?.trim();
       if (!videoId || seen.has(videoId)) continue;
       const track = dataApiVideoToProviderTrack(
         videoId,
@@ -1846,6 +1927,34 @@ function cacheResolvedStreamMeta(
   }
 }
 
+/** Obtain the account-specific tracking URI only after real playback. This
+ * metadata request does not open a stream or access an audiovisual asset. */
+export async function reportYoutubePlayback(trackId: string) {
+  if (!/^[\w-]{6,16}$/.test(trackId)) throw new SourceError("UNAVAILABLE", "视频 ID 无效", { source: "youtube" });
+  const auth = await resolveYoutubeAuth();
+  if (!auth) throw new SourceError("AUTH_REQUIRED", "请登录 YouTube Music", { source: "youtube" });
+  const credentials = auth.cookie ? { cookie: auth.cookie } : { accessToken: auth.accessToken ?? undefined };
+  const metadata = await youtubeFetch(MUSIC_BROWSE_URL.replace("/browse?", "/player?"), {
+    method: "POST", redirect: "error", ...credentials, body: { context: musicSearchContext(), videoId: trackId },
+  });
+  const player = metadata.ok ? await metadata.json() as {
+    playbackTracking?: { videostatsPlaybackUrl?: { baseUrl?: string } };
+  } : null;
+  const base = player?.playbackTracking?.videostatsPlaybackUrl?.baseUrl;
+  if (!base) throw new SourceError("UNAVAILABLE", "账号未提供播放记录入口", { source: "youtube" });
+  const url = new URL(base);
+  if (!["https://music.youtube.com", "https://www.youtube.com"].includes(url.origin) ||
+      url.username || url.password || url.pathname !== "/api/stats/playback") {
+    throw new SourceError("UPSTREAM_FAILED", "无效的播放记录地址", { source: "youtube" });
+  }
+  url.searchParams.set("ver", "2");
+  url.searchParams.set("c", "WEB_REMIX");
+  url.searchParams.set("cpn", randomBytes(12).toString("base64url"));
+  const response = await youtubeFetch(url.href, { ...credentials, redirect: "error" });
+  await response.body?.cancel();
+  if (response.status !== 204) throw new SourceError("UPSTREAM_FAILED", "YouTube 未确认播放记录", { source: "youtube" });
+}
+
 async function requestYoutubePlayer(
   trackId: string,
 ): Promise<{
@@ -1972,7 +2081,7 @@ function buildProgressiveStreamMeta(
     currentLevel: "standard",
     availableLevels: ["standard"],
     expiresAt,
-    fetcher: youtubeStreamFetcher,
+    egress: currentYoutubeEgress(),
   };
 }
 
@@ -2019,7 +2128,7 @@ export async function resolveYoutubeStreamMeta(
         currentLevel: chosen.level,
         availableLevels: available,
         expiresAt,
-        fetcher: youtubeStreamFetcher,
+        egress: currentYoutubeEgress(),
       };
       cacheResolvedStreamMeta(trackId, options.level, meta);
       return meta;
@@ -2085,7 +2194,7 @@ function buildProgressiveVideoMeta(
     width: chosen.width ?? null,
     height: chosen.height ?? height,
     expiresAt,
-    fetcher: youtubeStreamFetcher,
+    egress: currentYoutubeEgress(),
   };
 }
 
@@ -2186,7 +2295,7 @@ export async function resolveYoutubeVideoMeta(
           width: chosenVideo.width ?? null,
           height: chosenVideo.height ?? chosenHeight,
           expiresAt,
-          fetcher: youtubeStreamFetcher,
+          egress: currentYoutubeEgress(),
         };
         writeBoundedMediaCache(videoMetaCache, cacheKey, { at: Date.now(), meta });
         return meta;

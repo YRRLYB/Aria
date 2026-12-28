@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { lazy, Suspense } from "react";
 import {
-  Activity,
+  X,
   ArrowLeftRight,
   AudioLines,
   Captions,
@@ -12,10 +12,12 @@ import {
   Languages,
   Image as ImageIcon,
   PictureInPicture2,
+  LoaderCircle,
   Video,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import { AriaSelect } from "@/components/ui/aria-select";
-import { Badge } from "@/components/ui/badge";
+import { PlayerQuality } from "./PlayerQuality";
+import { SourceLogo } from "./SourceLogos";
 import { Button } from "@/components/ui/button";
 import { AriaIcon, ariaVolumeIcon } from "@/components/icons/aria";
 import { AddToPlaylistButton } from "./PlaylistActions";
@@ -27,6 +29,7 @@ import { CopyableTrackText, CoverArt } from "@/components/music/shared";
 import { VideoStage } from "@/components/music/VideoStage";
 import type { DesktopLyricsStyle } from "@/lib/api";
 import type { VideoControl } from "@/hooks/useVideoPlayback";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { Track } from "@/data/music";
 import { copyArtworkToClipboard } from "@/lib/clipboard";
 import {
@@ -43,7 +46,7 @@ import {
   type CoverPalette,
   type QualityLevel,
 } from "@/lib/playerPresentation";
-import { sourceLabel } from "@/lib/trackLabels";
+import { getSourceLabel } from "@/lib/trackLabels";
 import { formatYoutubeVideoOffset } from "@/lib/youtubeVideoOffset";
 import { BILIBILI_LYRICS_ENABLED, BILIBILI_VIDEO_ENABLED, canPlayTrackVideo, isStandaloneMvSource } from "@/lib/features";
 import { getPlaybackTime, subscribePlaybackTime, usePlaybackTime } from "@/lib/playbackClock";
@@ -62,6 +65,7 @@ function PlayerTransportCluster({
   controlsAriaLabel = "播放控制",
   volumeAriaLabel = "音量",
   compact = false,
+  immersive = false,
   onTogglePlay,
   onToggleShuffle,
   onCycleRepeatMode,
@@ -79,6 +83,7 @@ function PlayerTransportCluster({
   controlsAriaLabel?: string;
   volumeAriaLabel?: string;
   compact?: boolean;
+  immersive?: boolean;
   onTogglePlay: () => void;
   onToggleShuffle: () => void;
   onCycleRepeatMode: () => void;
@@ -87,9 +92,6 @@ function PlayerTransportCluster({
   onToggleLike: () => void;
   onVolumeChange: (volume: number) => void;
 }) {
-  const lastNonZeroVolumeRef = useRef(volume > 0 ? volume : 65);
-  if (volume > 0) lastNonZeroVolumeRef.current = volume;
-
   return (
     <div className={compact ? "aria-mv-control-bar" : "player-control-stack"}>
       <div className="player-controls" role="group" aria-label={controlsAriaLabel}>
@@ -130,59 +132,78 @@ function PlayerTransportCluster({
         >
           <AriaIcon name={repeatMode === "one" ? "repeat-one" : "repeat"} className="size-5" />
         </Button>
-        <Button
-          className={cn("player-control-button", liked && "is-liked")}
-          variant="ghost"
-          size="icon"
-          aria-label={liked ? "取消喜欢" : "喜欢"}
-          aria-pressed={liked}
-          title={liked ? "取消喜欢" : "喜欢"}
-          onClick={onToggleLike}
-        >
-          <AriaIcon name={liked ? "heart-fill" : "heart"} className="size-5" />
-        </Button>
+        {!immersive && <LikeButton liked={liked} onToggleLike={onToggleLike} />}
       </div>
-      <div
-        className="player-volume"
-        onWheel={(event) => {
-          event.preventDefault();
-          const delta = event.deltaY < 0 ? 2 : -2;
-          onVolumeChange(Math.max(0, Math.min(100, Math.round(volume + delta))));
+      {!immersive && <PlayerVolume {...{ volume, palette, volumeAriaLabel, onVolumeChange }} />}
+    </div>
+  );
+}
+
+function LikeButton({ liked, onToggleLike }: { liked: boolean; onToggleLike: () => void }) {
+  return (
+    <Button
+      className={cn("player-control-button", liked && "is-liked")}
+      variant="ghost"
+      size="icon"
+      aria-label={liked ? "取消喜欢" : "喜欢"}
+      aria-pressed={liked}
+      title={liked ? "取消喜欢" : "喜欢"}
+      onClick={onToggleLike}
+    >
+      <AriaIcon name={liked ? "heart-fill" : "heart"} className="size-5" />
+    </Button>
+  );
+}
+
+function PlayerVolume({ volume, palette, volumeAriaLabel, onVolumeChange }: {
+  volume: number;
+  palette: CoverPalette;
+  volumeAriaLabel: string;
+  onVolumeChange: (volume: number) => void;
+}) {
+  const lastNonZeroVolumeRef = useRef(volume > 0 ? volume : 65);
+  if (volume > 0) lastNonZeroVolumeRef.current = volume;
+  return (
+    <div
+      className="player-volume"
+      onWheel={(event) => {
+        event.preventDefault();
+        const delta = event.deltaY < 0 ? 2 : -2;
+        onVolumeChange(Math.max(0, Math.min(100, Math.round(volume + delta))));
+      }}
+    >
+      <button
+        type="button"
+        className="player-volume-button"
+        aria-label={volume <= 0 ? "恢复音量" : "静音"}
+        title={volume <= 0 ? "恢复音量" : "静音"}
+        onClick={() => {
+          if (volume > 0) {
+            lastNonZeroVolumeRef.current = volume;
+            onVolumeChange(0);
+          } else {
+            onVolumeChange(lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 65);
+          }
         }}
       >
-        <button
-          type="button"
-          className="player-volume-button"
-          aria-label={volume <= 0 ? "恢复音量" : "静音"}
-          title={volume <= 0 ? "恢复音量" : "静音"}
-          onClick={() => {
-            if (volume > 0) {
-              lastNonZeroVolumeRef.current = volume;
-              onVolumeChange(0);
-            } else {
-              onVolumeChange(lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 65);
-            }
-          }}
-        >
-          <AriaIcon name={ariaVolumeIcon(volume, false)} className="player-volume-icon size-5" />
-        </button>
-        <input
-          aria-label={volumeAriaLabel}
-          type="range"
-          min="0"
-          max="100"
-          value={volume}
-          onChange={(event) => onVolumeChange(Number(event.target.value))}
-          className="player-range min-w-0 w-full"
-          style={
-            {
-              "--range-color": palette.primary,
-              "--range-value": Math.min(1, Math.max(0, volume / 100)),
-            } as CSSProperties
-          }
-        />
-        <span className="player-volume-value text-xs font-medium leading-none tabular-nums text-neutral-500">{volume}</span>
-      </div>
+        <AriaIcon name={ariaVolumeIcon(volume, false)} className="player-volume-icon size-5" />
+      </button>
+      <input
+        aria-label={volumeAriaLabel}
+        type="range"
+        min="0"
+        max="100"
+        value={volume}
+        onChange={(event) => onVolumeChange(Number(event.target.value))}
+        className="player-range min-w-0 w-full"
+        style={
+          {
+            "--range-color": palette.primary,
+            "--range-value": Math.min(1, Math.max(0, volume / 100)),
+          } as CSSProperties
+        }
+      />
+      <span className="player-volume-value text-xs font-medium leading-none tabular-nums text-neutral-500">{volume}</span>
     </div>
   );
 }
@@ -238,7 +259,8 @@ function MvAudioQualitySelect({
     activeTrack.source === "netease" ||
     activeTrack.source === "qq" ||
     activeTrack.source === "bilibili" ||
-    activeTrack.source === "youtube";
+    activeTrack.source === "youtube" ||
+    activeTrack.source.startsWith("plugin:");
   if (onQualityLevelChange && qualitySwitchableSource) {
     const availableLevels = activeTrack.availableLevels ?? [];
     const hasKnown = availableLevels.length > 0;
@@ -302,6 +324,7 @@ function PlayerVideoCurtain({
   standaloneMvAudio = false,
   videoControlRef,
   videoUrl,
+  videoAudioUrl,
   videoQualities,
   videoQualityId,
   onVideoQualityChange,
@@ -322,6 +345,7 @@ function PlayerVideoCurtain({
   onYoutubeWebviewFallback,
   onSeek,
   durationSeconds,
+  playbackSpeed = 1,
   onTogglePlay,
   onPrevious,
   onNext,
@@ -346,6 +370,7 @@ function PlayerVideoCurtain({
   standaloneMvAudio?: boolean;
   videoControlRef: { current: VideoControl | null };
   videoUrl?: string;
+  videoAudioUrl?: string;
   videoQualities: Array<{ id: number; label: string }>;
   videoQualityId: number | null;
   onVideoQualityChange?: (qn: number | null) => void;
@@ -366,6 +391,7 @@ function PlayerVideoCurtain({
   onYoutubeWebviewFallback?: (reason: string) => void;
   onSeek: (time: number) => void;
   durationSeconds: number;
+  playbackSpeed?: number;
   onTogglePlay: () => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -373,6 +399,7 @@ function PlayerVideoCurtain({
   onCloseImmersive?: () => void;
   onCloseVideo: () => void;
 }) {
+  const isPresent = useIsPresent();
   const pipSupported = !youtubeWebviewActive && typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -431,7 +458,7 @@ function PlayerVideoCurtain({
     () => (immersive ? adaptPaletteForTheme(palette, true) : palette),
     [immersive, palette],
   );
-  const audioDetailText = formatAudioDetail(activeTrack);
+  const audioDetailText = standaloneMvAudio ? "MV 原声" : formatAudioDetail(activeTrack);
   const selectVariant = immersive ? "dark" : "glass";
   const controlsDimmed = immersive && playing && !chromeVisible;
 
@@ -466,7 +493,7 @@ function PlayerVideoCurtain({
         activeTrack.source === "youtube"
           ? "YouTube 实时视频舞台"
           : isStandaloneMvSource(activeTrack.source)
-            ? `${sourceLabel[activeTrack.source]}官方 MV 舞台`
+            ? `${getSourceLabel(activeTrack.source)}官方 MV 舞台`
             : "B站实时视频舞台"
       }
     >
@@ -497,8 +524,8 @@ function PlayerVideoCurtain({
               {youtubeWebviewActive
                 ? `YouTube Music · 音画融合${youtubeActiveQuality ? ` · ${youtubeActiveQuality}` : ""}`
                 : isStandaloneMvSource(activeTrack.source)
-                  ? `${sourceLabel[activeTrack.source]} · 官方 MV ${immersive ? "沉浸播放" : "原声播放"}`
-                  : `${sourceLabel[activeTrack.source]} · MV ${immersive ? "沉浸画面" : "实时画面"} · ${exclusiveMode ? "直通播放" : "独立音频输出"}`}
+                  ? `${getSourceLabel(activeTrack.source)} · 官方 MV ${immersive ? "沉浸播放" : "原声播放"}`
+                  : `${getSourceLabel(activeTrack.source)} · MV ${immersive ? "沉浸画面" : "实时画面"} · ${exclusiveMode ? "直通播放" : "独立音频输出"}`}
             </span>
           </p>
           <h2 className={cn("mt-1 truncate text-base font-semibold sm:text-lg", immersive ? "text-white" : "text-neutral-950")} title={activeTrack.title}>
@@ -638,8 +665,8 @@ function PlayerVideoCurtain({
                 variant="glass"
                 size="sm"
                 className="size-8 px-0"
-                aria-label="收起实时视频"
-                title="收起视频画面，返回专辑封面（音乐不中断）"
+                aria-label={standaloneMvAudio ? "返回歌曲" : "收起实时视频"}
+                title={standaloneMvAudio ? "收起 MV，返回原曲" : "收起视频画面，返回专辑封面"}
                 onClick={onCloseVideo}
               >
                 <AriaIcon name="close" className="size-4" />
@@ -673,10 +700,12 @@ function PlayerVideoCurtain({
               key="active-video-stage"
               track={activeTrack}
               src={videoUrl}
+              audioSrc={videoAudioUrl}
               standaloneAudio={standaloneMvAudio}
-              active={videoActive}
-              playing={playing}
+              active={isPresent && videoActive}
+              playing={isPresent && playing}
               volume={volume}
+              playbackSpeed={playbackSpeed}
               controlRef={videoControlRef}
               onDuration={onVideoDuration}
               onEnded={onVideoEnded}
@@ -712,7 +741,7 @@ function PlayerVideoCurtain({
           className={cn(
             "mx-auto w-full space-y-2.5",
             immersive
-              ? "max-w-[44rem] space-y-3 rounded-[1.5rem] border border-white/12 bg-black/52 p-4 backdrop-blur-xl"
+              ? "max-w-[44rem] space-y-3 rounded-[1.5rem] border border-white/12 bg-black/78 p-4"
               : "max-w-[40rem]",
           )}
         >
@@ -721,6 +750,7 @@ function PlayerVideoCurtain({
             durationSeconds={durationSeconds}
             activeTrack={activeTrack}
             onSeek={onSeek}
+            active={videoActive}
             label="视频进度"
             compact
             timeClassName={immersive ? "text-white/60" : undefined}
@@ -766,6 +796,7 @@ export function PlayerSurface({
   immersive = false,
   onCloseImmersive,
   videoMode,
+  resolvingMv = false,
   onToggleVideoMode,
   videoUrlOverride,
   videoAudioUrlOverride,
@@ -845,6 +876,7 @@ export function PlayerSurface({
   immersive?: boolean;
   onCloseImmersive?: () => void;
   videoMode: boolean;
+  resolvingMv?: boolean;
   onToggleVideoMode: () => void;
   standaloneMvAudio?: boolean;
   videoUrlOverride?: string;
@@ -909,18 +941,14 @@ export function PlayerSurface({
   onClearCrossSource?: () => void;
 }) {
   const canPlayVideo = canPlayTrackVideo(activeTrack);
-  const showVideo = canPlayVideo && videoMode;
-  void videoAudioUrlOverride;
-  const themePrimary = colorWithAlpha(palette.primary, 0.36);
-  const themeSecondary = colorWithAlpha(palette.secondary, 0.26);
-  const themeSoft = colorWithAlpha(palette.primary, 0.14);
+  const showVideo = canPlayVideo && videoMode && Boolean(videoUrlOverride || activeTrack.videoUrl);
   const availableLevels = activeTrack.availableLevels ?? [];
   const qualitySwitchableSource =
     activeTrack.source === "netease" ||
     activeTrack.source === "qq" ||
     activeTrack.source === "bilibili" ||
-    activeTrack.source === "youtube";
-  const hasKnownQualityLevels = qualitySwitchableSource && availableLevels.length > 0;
+    activeTrack.source === "youtube" ||
+    activeTrack.source.startsWith("plugin:");
   // When a requested tier (e.g. Hi-Res) is unavailable on the current track,
   // highlight the resolved fallback tier (e.g. 无损) so the pill group never
   // renders with zero active selection.
@@ -929,6 +957,7 @@ export function PlayerSurface({
     : qualityLevel;
   const [artworkMenuPosition, setArtworkMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [songOptionsOpen, setSongOptionsOpen] = useState(false);
+  const songOptionsButtonRef = useRef<HTMLButtonElement>(null);
   const [auditOpen, setAuditOpen] = useState(false);
   const [encyclopediaOpen, setEncyclopediaOpen] = useState(false);
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -952,9 +981,17 @@ export function PlayerSurface({
       setArtworkMenuPosition(null);
       setSongOptionsOpen(false);
     };
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closePointerMenus();
+      if (songOptionsOpen) songOptionsButtonRef.current?.focus();
+    };
+    window.addEventListener("keydown", closeWithEscape, true);
     window.addEventListener("pointerdown", closePointerMenus);
     window.addEventListener("blur", closeFocusMenus);
     return () => {
+      window.removeEventListener("keydown", closeWithEscape, true);
       window.removeEventListener("pointerdown", closePointerMenus);
       window.removeEventListener("blur", closeFocusMenus);
     };
@@ -984,7 +1021,7 @@ export function PlayerSurface({
       style={{
         ["--track-accent" as string]: palette.primary,
         ["--track-accent-fg" as string]: accentForeground,
-        background: `linear-gradient(135deg, ${themePrimary}, var(--player-sheen) 44%, ${themeSecondary})`,
+        ["--track-secondary" as string]: palette.secondary,
       }}
     >
       {encyclopediaOpen && <Suspense fallback={null}><SongEncyclopediaDialog key={activeTrack.id} track={activeTrack} onClose={() => setEncyclopediaOpen(false)} /></Suspense>}
@@ -1029,15 +1066,22 @@ export function PlayerSurface({
           )}
         </div>
       )}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-75"
-        style={{
-          background: `radial-gradient(circle at 28% 32%, ${palette.primary}3a, transparent 24rem), radial-gradient(circle at 82% 78%, ${palette.secondary}2e, transparent 18rem)`,
-        }}
-      />
-      <div className="relative grid h-full min-h-0 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] 2xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-        <div className="relative min-h-[260px] overflow-hidden bg-transparent lg:h-full lg:min-h-0">
-          <div className="absolute inset-0" data-taskbar-anchor="player-cover">
+      <div className="player-main-grid relative grid h-full min-h-0" data-video={showVideo}>
+        <div className="player-artwork-overlay">
+          <LosslessAuditPopover
+            open={auditOpen && !showVideo}
+            onClose={() => setAuditOpen(false)}
+            track={activeTrack}
+            streamUrl={activeStreamUrl}
+            analyserRef={analyserRef}
+            outputMode={visualizerMode}
+            equalizerEnabled={equalizerEnabled}
+            normalizationEnabled={normalizationEnabled}
+            playbackSpeed={playbackSpeed}
+          />
+        </div>
+        <div className="player-artwork-pane" inert={showVideo}>
+          <div className="player-artwork-stage" data-taskbar-anchor="player-cover">
             {activeTrack.id === "idle" ? (
               <div
                 className="player-idle-cover flex size-full items-center justify-center p-8 text-center"
@@ -1049,30 +1093,28 @@ export function PlayerSurface({
                 </div>
               </div>
             ) : (
-              <div className={cn("aria-cover-breathe size-full origin-center", playing ? "scale-[1.015]" : "scale-100")}>
+              <div className={cn("player-cover-frame aria-cover-breathe size-full origin-center", playing && "scale-[1.015]")}>
                 <CoverArt
                   track={activeTrack}
                   className="size-full"
                   fit="cover"
-                  large
+                  large unshaded
                   onArtworkContextMenu={openArtworkMenu}
                 />
               </div>
             )}
           </div>
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/5 via-transparent to-black/10" />
         </div>
 
-        <div
-          className="player-detail-panel no-scrollbar flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto p-5 pb-6 sm:p-7 sm:pb-8 2xl:p-9 2xl:pb-10"
-          style={{ background: `linear-gradient(160deg, var(--player-panel-sheen), ${themeSoft} 48%, ${themeSecondary})` }}
-        >
-          <div className="relative min-w-0 shrink-0">
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1 py-0.5">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-neutral-500">
-                  <span className="truncate">
-                    {sourceLabel[activeTrack.source]} · {exclusiveMode ? "直通" : crossSourceActive ? "跨源中" : "正在播放"}
+        <div className="player-detail-panel no-scrollbar" inert={showVideo}>
+          <div className="player-info">
+            <div className="player-toolbar">
+              <div className="player-origin">
+                <div className="player-source-state">
+                  <span className="player-source-name">
+                    <SourceLogo source={activeTrack.source} className="size-4 shrink-0" />
+                    <span className="truncate">{getSourceLabel(activeTrack.source)}</span>
+                    <span className="player-source-status">· {exclusiveMode ? "直通" : crossSourceActive ? "跨源中" : playing ? "正在播放" : "已暂停"}</span>
                   </span>
                   {onOpenCrossSource && activeTrack.id !== "idle" && (
                     <button
@@ -1080,7 +1122,7 @@ export function PlayerSurface({
                       onClick={onOpenCrossSource}
                       title={
                         crossSourceActive
-                          ? `当前已跨源至 ${sourceLabel[crossSourceActive.source]}（点击更换或恢复原音源）`
+                          ? `当前已跨源至 ${getSourceLabel(crossSourceActive.source)}（点击更换或恢复原音源）`
                           : "跨源搜索并无缝切换其他可用音源"
                       }
                       className={cn(
@@ -1091,7 +1133,7 @@ export function PlayerSurface({
                       )}
                     >
                       <ArrowLeftRight className="size-3" />
-                      {crossSourceActive ? `已换源 (${sourceLabel[crossSourceActive.source]})` : "换源"}
+                      {crossSourceActive ? `已换源 (${getSourceLabel(crossSourceActive.source)})` : "换源"}
                     </button>
                   )}
                   {crossSourceActive && onClearCrossSource && (
@@ -1104,30 +1146,6 @@ export function PlayerSurface({
                     </button>
                   )}
                 </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={activeTrack.id === "idle"}
-                    aria-expanded={auditOpen}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => {
-                      setSongOptionsOpen(false);
-                      setAuditOpen((prev) => !prev);
-                    }}
-                    title="查看音频信号链与真假无损频谱鉴伪"
-                    className={cn(
-                      "-ml-2 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 py-1 text-xs font-medium leading-4 tabular-nums transition-[background-color,border-color,color] duration-150 disabled:opacity-50",
-                      auditOpen
-                        ? "border-[var(--canvas-border-subtle)] bg-[var(--canvas-wash)] text-[var(--text-primary)]"
-                        : "bg-transparent text-neutral-600 hover:border-[var(--canvas-border-subtle)] hover:bg-[var(--canvas-wash)] hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white",
-                    )}
-                  >
-                    <Activity className="size-3.5 shrink-0 text-[var(--accent)]" />
-                    <span className="whitespace-nowrap">
-                      {formatAudioDetail(activeTrack)} <span className="text-neutral-400">· {activeTrack.duration}</span>
-                    </span>
-                  </button>
-                </div>
               </div>
               <div className="player-header-actions ml-auto flex shrink-0 items-center gap-1.5">
                 {activeTrack.source === "netease" && /^\d{1,20}$/.test(activeTrack.providerId ?? activeTrack.id.replace(/^netease:/, "")) && <Button variant="glass" size="icon" aria-label="歌曲百科" title="歌曲百科与制作人员" onClick={() => setEncyclopediaOpen(true)}><BookOpen /></Button>}
@@ -1137,14 +1155,19 @@ export function PlayerSurface({
                     variant="glass"
                     size="icon"
                     aria-label="歌曲选项"
+                    ref={songOptionsButtonRef}
                     aria-expanded={songOptionsOpen}
+                    onPointerDown={(event) => event.stopPropagation()}
                     title="歌曲选项（歌词 / 倍速 / 定时 / 淡入淡出）"
                     className={cn(
                       "relative",
                       (sleepTimerMode !== "off" || Math.abs(playbackSpeed - 1) > 0.01 || crossfadeSeconds > 0) &&
                         "text-violet-700",
                     )}
-                    onClick={() => setSongOptionsOpen((open) => !open)}
+                    onClick={() => {
+                      setAuditOpen(false);
+                      setSongOptionsOpen((open) => !open);
+                    }}
                   >
                     <AriaIcon name="sliders" className="size-4" />
                     {(sleepTimerMode !== "off" || Math.abs(playbackSpeed - 1) > 0.01 || crossfadeSeconds > 0) && (
@@ -1158,7 +1181,7 @@ export function PlayerSurface({
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96, y: -3 }}
                         transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                        className="aria-select-menu absolute right-0 top-full z-30 mt-2 w-72 origin-top-right space-y-3 rounded-[1.2rem] border border-white/80 bg-white/94 p-3.5 shadow-[0_18px_46px_rgba(23,23,23,0.16)] backdrop-blur-2xl"
+                        className="aria-select-menu player-options-menu absolute top-full z-30 mt-2 w-72 origin-top-right space-y-3 overflow-y-auto rounded-[1.2rem] border border-white/80 bg-white/94 p-3.5 shadow-[0_18px_46px_rgba(23,23,23,0.16)] backdrop-blur-2xl"
                         onPointerDown={(event) => event.stopPropagation()}
                       >
                         <div className="flex items-center justify-between text-sm font-semibold">
@@ -1397,37 +1420,27 @@ export function PlayerSurface({
                     variant="glass"
                     size="sm"
                     disabled={!canPlayVideo}
-                    title={
-                      !canPlayVideo
-                        ? "当前曲目暂无关联 MV 或视频（支持网易云、QQ 音乐、B站与 YouTube）"
-                        : isStandaloneMvSource(activeTrack.source)
-                          ? videoMode
-                            ? "收起 MV 画面"
-                            : "播放官方 MV"
-                          : videoMode
-                            ? "收起实时视频"
-                            : "播放实时视频（不中断音频输出）"
-                    }
-                    aria-label={
-                      !canPlayVideo
-                        ? "当前曲目无视频"
-                        : isStandaloneMvSource(activeTrack.source)
-                          ? videoMode
-                            ? "收起 MV 画面"
-                            : "播放官方 MV"
-                          : videoMode
-                            ? "收起实时视频"
-                            : "播放实时视频"
-                    }
+                    aria-busy={resolvingMv}
+                    title={resolvingMv ? "正在查找 MV，点击取消" : !canPlayVideo
+                      ? "当前曲目暂无关联 MV 或视频（支持网易云、QQ 音乐、B站与 YouTube）"
+                      : isStandaloneMvSource(activeTrack.source)
+                        ? videoMode ? "收起 MV 画面" : "播放官方 MV"
+                        : videoMode ? "收起实时视频" : "播放实时视频（不中断音频输出）"}
+                    aria-label={resolvingMv ? "取消查找 MV" : !canPlayVideo
+                      ? "当前曲目无视频"
+                      : isStandaloneMvSource(activeTrack.source)
+                        ? videoMode ? "收起 MV 画面" : "播放官方 MV"
+                        : videoMode ? "收起实时视频" : "播放实时视频"}
                     aria-pressed={showVideo}
                     className={cn(
-                      "relative size-8 px-0",
+                      "player-mv-toggle relative size-8 px-0",
                       showVideo && "text-violet-700",
                       !canPlayVideo && "cursor-not-allowed opacity-40",
                     )}
                     onClick={onToggleVideoMode}
                   >
-                    <Video />
+                    {resolvingMv ? <LoaderCircle className="motion-safe:animate-spin" /> : <Video />}
+                    <span aria-hidden="true">MV</span>
                     {showVideo && <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-violet-500" />}
                   </Button>
                 )}
@@ -1436,17 +1449,7 @@ export function PlayerSurface({
                 </Button>
               </div>
             </div>
-            <LosslessAuditPopover
-              open={auditOpen}
-              onClose={() => setAuditOpen(false)}
-              track={activeTrack}
-              streamUrl={activeStreamUrl}
-              analyserRef={analyserRef}
-              outputMode={visualizerMode}
-              equalizerEnabled={equalizerEnabled}
-              normalizationEnabled={normalizationEnabled}
-              playbackSpeed={playbackSpeed}
-            />
+
             {activeTrack.id === "idle" ? (
               <div className="mt-4 rounded-[1.25rem] border border-white/70 bg-white/55 p-5 shadow-sm">
                 <h1 className="text-3xl font-semibold text-neutral-950">暂无播放</h1>
@@ -1454,20 +1457,21 @@ export function PlayerSurface({
               </div>
             ) : (
               <>
-                <h1 className="player-track-title mt-4 font-semibold text-neutral-950" title={activeTrack.title}>
+                <h1 className="player-track-title font-semibold" title={activeTrack.title}>
                   <CopyableTrackText track={activeTrack} field="title">{activeTrack.title}</CopyableTrackText>
                 </h1>
-                <p className="mt-2 truncate text-xl text-neutral-500">
+                <p className="player-artist truncate" title={activeTrack.artist}>
                   <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText>
                 </p>
-                <p className="mt-1 truncate text-sm text-neutral-400" title={activeTrack.album}>{activeTrack.album}</p>
+                {activeTrack.album && <p className="player-album truncate" title={activeTrack.album}>{activeTrack.album}</p>}
               </>
             )}
           </div>
 
-          <div className="mt-3 shrink-0">
-            <div className="px-1">
+          <div className="player-deck">
+            <div className="player-meter">
               <SpectrumCanvas
+                className="player-spectrum"
                 analyserRef={analyserRef}
                 playing={visualizerPlaying}
                 active={visualizerActive && !showVideo}
@@ -1481,10 +1485,11 @@ export function PlayerSurface({
                 durationSeconds={durationSeconds}
                 activeTrack={activeTrack}
                 onSeek={onSeek}
+                active={visualizerActive || videoActive}
               />
             </div>
 
-            <div className="mt-3">
+            <div className="player-transport">
               <PlayerTransportCluster
                 playing={playing}
                 liked={liked}
@@ -1502,45 +1507,19 @@ export function PlayerSurface({
               />
             </div>
 
-            <div className="player-quality mt-3 rounded-[1.25rem] border border-transparent p-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs font-medium text-neutral-500">音质</p>
-                <div className="flex items-center gap-2">
-                  {hifiEnabled && <Badge>HiFi 优先</Badge>}
-                  <div className="player-quality-group flex flex-wrap gap-1 rounded-full bg-white/60 p-1">
-                  {qualityOptions.map((option) => {
-                    const isAvailable =
-                      qualitySwitchableSource && (!hasKnownQualityLevels || availableLevels.includes(option.value));
-                    const isEmptySlot = !isAvailable;
-                    const isActive = isAvailable && resolvedQualityLevel === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        aria-pressed={isActive}
-                        title={isEmptySlot ? "当前音源暂无此档位" : undefined}
-                        className={cn(
-                          "player-quality-option rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition",
-                          isActive && "is-active bg-neutral-950 text-white shadow-sm",
-                          isEmptySlot && "is-empty-slot border border-dashed border-neutral-300/80 bg-transparent text-neutral-400/75 opacity-60",
-                        )}
-                        disabled={isEmptySlot}
-                        onClick={() => onQualityLevelChange(option.value)}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                  </div>
-                </div>
-              </div>
-              {activeTrack.source === "bilibili" && (
-                <p className="mt-2 text-xs leading-5 text-neutral-400">
-                  B站无损 / Hi-Res 与部分高画质需要大会员；登录后这里会显示账号实际可用的档位。
-                </p>
-              )}
-            </div>
+            <PlayerQuality
+              track={activeTrack}
+              level={resolvedQualityLevel}
+              selectable={qualitySwitchableSource}
+              hifi={hifiEnabled}
+              onChange={onQualityLevelChange}
+              auditOpen={auditOpen}
+              onAudit={() => {
+                setSongOptionsOpen(false);
+                setAuditOpen(open => !open);
+              }}
+            />
           </div>
-
         </div>
 
         <AnimatePresence>
@@ -1563,6 +1542,7 @@ export function PlayerSurface({
               standaloneMvAudio={standaloneMvAudio}
               videoControlRef={videoControlRef}
               videoUrl={videoUrlOverride}
+              videoAudioUrl={videoAudioUrlOverride}
               videoQualities={videoQualities}
               videoQualityId={videoQualityId ?? null}
               onVideoQualityChange={onVideoQualityChange}
@@ -1583,6 +1563,7 @@ export function PlayerSurface({
               onYoutubeWebviewFallback={onYoutubeWebviewFallback}
               onSeek={onSeek}
               durationSeconds={durationSeconds}
+              playbackSpeed={playbackSpeed}
               onTogglePlay={onTogglePlay}
               onPrevious={onPrevious}
               onNext={onNext}
@@ -1597,12 +1578,23 @@ export function PlayerSurface({
   );
 }
 
-const DEFAULT_IMMERSIVE_LYRICS: Track["lyrics"] = [{ time: "00:00", text: "暂无歌词" }];
 const noopHandler = () => undefined;
+
+// The stage uses the original pigments. Only interactive elements need a
+// lighter version for contrast against the dark background.
+function ImmersiveBackdrop({ colors }: { colors: CoverPalette }) {
+  return (
+    <div
+      className="immersive-light"
+      aria-hidden="true"
+      style={{ "--cover-primary": colors.primary, "--cover-secondary": colors.secondary } as CSSProperties}
+    />
+  );
+}
 
 export function ImmersivePlayerView({
   activeTrack,
-  palette,
+  palette: coverColors,
   playing,
   visualizerPlaying,
   durationSeconds,
@@ -1625,6 +1617,7 @@ export function ImmersivePlayerView({
   onPrevious,
   onSeek,
   videoMode,
+  resolvingMv = false,
   onToggleVideoMode,
   standaloneMvAudio = false,
   videoControlRef,
@@ -1642,6 +1635,7 @@ export function ImmersivePlayerView({
   onVideoError,
   videoActive,
   lyricDisplayMode = "bilingual",
+  playbackSpeed = 1,
   onLyricCopied,
 }: {
   activeTrack: Track;
@@ -1668,6 +1662,7 @@ export function ImmersivePlayerView({
   onPrevious: () => void;
   onSeek: (time: number) => void;
   videoMode: boolean;
+  resolvingMv?: boolean;
   onToggleVideoMode: () => void;
   standaloneMvAudio?: boolean;
   videoControlRef: { current: VideoControl | null };
@@ -1685,49 +1680,97 @@ export function ImmersivePlayerView({
   onVideoError: (message: string) => void;
   videoActive: boolean;
   lyricDisplayMode?: "original" | "bilingual";
+  playbackSpeed?: number;
   onLyricCopied?: (message: string) => void;
 }) {
+  const palette = useMemo(() => adaptPaletteForTheme(coverColors, true), [coverColors]);
   const lyrics = useMemo(() => {
-    if (activeTrack.source === "bilibili" && !BILIBILI_LYRICS_ENABLED) {
-      return DEFAULT_IMMERSIVE_LYRICS;
-    }
-    const normalized = normalizeBilingualLyrics(activeTrack.lyrics);
-    if (normalized.length) return normalized;
-    return [
-      {
-        time: "00:00",
-        text:
-          activeTrack.id !== "idle" && activeTrack.lyricStatus === "searchable"
-            ? "正在加载歌词…"
-            : "纯音乐或暂无歌词",
-      },
-    ];
-  }, [activeTrack.id, activeTrack.lyricStatus, activeTrack.lyrics, activeTrack.source]);
+    if (activeTrack.source === "bilibili" && !BILIBILI_LYRICS_ENABLED) return [];
+    return normalizeBilingualLyrics(activeTrack.lyrics);
+  }, [activeTrack.lyrics, activeTrack.source]);
   const activeLyricIndex = useSyncExternalStore(
     subscribePlaybackTime,
     () => getActiveLyricIndex(lyrics, getPlaybackTime()),
     () => getActiveLyricIndex(lyrics, getPlaybackTime()),
   );
   const videoActiveMode = BILIBILI_VIDEO_ENABLED && videoMode && Boolean(activeTrack.videoUrl);
-  const immersiveLineRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lyricFlowRef = useRef<HTMLDivElement>(null);
+  const currentLineRef = useRef<HTMLButtonElement>(null);
   const manualScrollUntilRef = useRef(0);
+  const manualScrollTimerRef = useRef<number | null>(null);
   const [manualScrolling, setManualScrolling] = useState(false);
   const [lyricMenu, setLyricMenu] = useState<LyricContextMenuTarget | null>(null);
+  const jewelCaseRef = useRef<HTMLDivElement | null>(null);
+  const canOpenVideo = canPlayTrackVideo(activeTrack);
+  const reducedMotion = useReducedMotion();
+
+  const handleStagePointerMove = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!playing || reducedMotion || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    const node = jewelCaseRef.current;
+    if (!node) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nx = (event.clientX - rect.left) / rect.width - 0.5;
+    const ny = (event.clientY - rect.top) / rect.height - 0.5;
+    node.style.transform = `rotateY(${nx * 7}deg) rotateX(${-ny * 7}deg)`;
+    node.style.setProperty("--glare-x", `${nx * 32}%`);
+  };
+
+  const resetJewelTilt = useCallback(() => {
+    const node = jewelCaseRef.current;
+    if (!node) return;
+    node.style.transform = "";
+    node.style.removeProperty("--glare-x");
+  }, []);
 
   useEffect(() => {
+    if (!playing || reducedMotion) resetJewelTilt();
+  }, [playing, reducedMotion, resetJewelTilt]);
+
+  useEffect(() => () => {
+    if (manualScrollTimerRef.current !== null) {
+      window.clearTimeout(manualScrollTimerRef.current);
+      manualScrollTimerRef.current = null;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
     setLyricMenu(null);
-  }, [activeTrack.id]);
+    manualScrollUntilRef.current = 0;
+    setManualScrolling(false);
+    resetJewelTilt();
+  }, [activeTrack.id, resetJewelTilt]);
 
-  useEffect(() => {
-    if (videoActiveMode) return;
-    if (typeof window !== "undefined" && Date.now() < manualScrollUntilRef.current) return;
-    immersiveLineRefs.current[activeLyricIndex]?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeLyricIndex, activeTrack.id, videoActiveMode]);
+  const centerLine = useCallback((behavior: ScrollBehavior) => {
+    const flow = lyricFlowRef.current;
+    const line = currentLineRef.current;
+    if (!flow || !line || Date.now() < manualScrollUntilRef.current) return;
+    const bounds = flow.getBoundingClientRect();
+    const row = line.getBoundingClientRect();
+    const top = flow.scrollTop + row.top - bounds.top + (row.height - bounds.height) / 2;
+    flow.scrollTo({ top, behavior });
+  }, []);
+
+  useLayoutEffect(() => {
+    const flow = lyricFlowRef.current;
+    if (!flow) return;
+    centerLine("instant");
+    const observer = new ResizeObserver(() => centerLine("instant"));
+    observer.observe(flow);
+    return () => observer.disconnect();
+  }, [activeTrack.id, lyrics.length, lyricDisplayMode, videoActiveMode, centerLine]);
+
+  useLayoutEffect(() => {
+    if (!manualScrolling) centerLine(reducedMotion ? "instant" : "smooth");
+  }, [activeLyricIndex, lyrics, reducedMotion, manualScrolling, centerLine]);
 
   const holdManualScroll = () => {
     manualScrollUntilRef.current = Date.now() + 3500;
-    setManualScrolling(true);
-    window.setTimeout(() => {
+    setManualScrolling((current) => (current ? current : true));
+    if (manualScrollTimerRef.current !== null) {
+      window.clearTimeout(manualScrollTimerRef.current);
+    }
+    manualScrollTimerRef.current = window.setTimeout(() => {
+      manualScrollTimerRef.current = null;
       if (Date.now() >= manualScrollUntilRef.current) {
         setManualScrolling(false);
       }
@@ -1741,10 +1784,10 @@ export function ImmersivePlayerView({
         ["--track-accent" as string]: palette.primary,
         ["--track-accent-fg" as string]: readableForegroundForAccent(palette.primary),
       } as CSSProperties}
-      initial={{ opacity: 0, scale: 0.97 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.97 }}
-      transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}
     >
       {videoActiveMode ? (
         <div className="relative h-full w-full bg-black" onDoubleClick={onClose}>
@@ -1756,6 +1799,7 @@ export function ImmersivePlayerView({
             active={videoActive}
             playing={playing}
             volume={volume}
+            playbackSpeed={playbackSpeed}
             controlRef={videoControlRef}
             onDuration={onVideoDuration}
             onEnded={onVideoEnded}
@@ -1823,12 +1867,13 @@ export function ImmersivePlayerView({
           </div>
 
           <div className="aria-mv-dock absolute inset-x-0 bottom-0 z-10 p-4 pb-6 sm:p-6 sm:pb-8">
-            <div className="mx-auto w-full max-w-[44rem] space-y-3 rounded-[1.5rem] border border-white/12 bg-black/50 p-4 backdrop-blur-xl">
+            <div className="mx-auto w-full max-w-[44rem] space-y-3 rounded-[1.5rem] border border-white/12 bg-black/78 p-4">
               <PlaybackProgress
                 palette={palette}
                 durationSeconds={durationSeconds}
                 activeTrack={activeTrack}
                 onSeek={onSeek}
+                active={videoActive}
                 label="视频进度"
                 compact
                 timeClassName="text-white/60"
@@ -1855,175 +1900,77 @@ export function ImmersivePlayerView({
           </div>
         </div>
       ) : (
-        <div className="relative h-full w-full">
-          <div className="absolute inset-0 bg-[linear-gradient(125deg,#080910,#10131d_48%,#07080c)]" />
-          <div
-            aria-hidden="true"
-            className={cn(
-              "aria-immersive-ambient",
-              (!playing || !visualizerActive) && "is-paused",
-            )}
-          >
-            <div
-              className="aria-ambient-orb-a"
-              style={{
-                background: `radial-gradient(circle at center, ${colorWithAlpha(palette.primary, 0.36)} 0%, transparent 66%)`,
-              }}
-            />
-            <div
-              className="aria-ambient-orb-b"
-              style={{
-                background: `radial-gradient(circle at center, ${colorWithAlpha(palette.secondary, 0.26)} 0%, transparent 64%)`,
-              }}
-            />
-            <div
-              className="aria-ambient-orb-c"
-              style={{
-                background: `radial-gradient(circle at center, ${colorWithAlpha(palette.primary, 0.16)} 0%, transparent 68%)`,
-              }}
-            />
-          </div>
-          <div className="relative z-10 grid h-full grid-rows-[auto_minmax(0,1fr)_auto] px-6 py-6 lg:px-10 2xl:px-14">
-            <div className="aria-immersive-header flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="whitespace-nowrap text-sm text-white/55">{sourceLabel[activeTrack.source]} · {formatAudioDetail(activeTrack)}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {BILIBILI_VIDEO_ENABLED && activeTrack.videoUrl && (
-                  <Button
-                    className="bg-white/10 text-white hover:bg-white/18"
-                    size="icon"
-                    aria-label="观看视频"
-                    title="观看视频"
-                    onClick={onToggleVideoMode}
-                  >
-                    <Video className="size-4" />
-                  </Button>
-                )}
-                <Button className="bg-white text-neutral-950 hover:bg-white/90" size="icon" aria-label="关闭沉浸视图" onClick={onClose}>
-                  <AriaIcon name="close" className="size-5" />
-                </Button>
-              </div>
+        <div className="immersive-audio" data-lyrics={lyrics.length > 0}>
+          <ImmersiveBackdrop colors={coverColors} />
+          <div aria-hidden="true" className="aria-immersive-grain" />
+          <header className="aria-immersive-header">
+            <div className="immersive-source">
+              <span>{getSourceLabel(activeTrack.source)}</span>
+              <span className="immersive-quality">{formatAudioDetail(activeTrack)}</span>
             </div>
-
-            <div className="flex min-h-0 flex-1 flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-8 2xl:gap-12">
-              <div className="flex min-w-0 items-center gap-4 lg:block">
-                <div
-                  className={cn(
-                    "aria-cover-breathe size-20 shrink-0 origin-center overflow-hidden rounded-2xl lg:mx-auto lg:aspect-square lg:h-auto lg:w-full lg:max-w-[min(46vh,28rem)] lg:rounded-[2rem]",
-                    playing
-                      ? "scale-100 shadow-[0_24px_70px_rgba(0,0,0,0.44)] lg:shadow-[0_42px_140px_rgba(0,0,0,0.48)]"
-                      : "scale-[0.93] shadow-[0_14px_38px_rgba(0,0,0,0.34)] lg:shadow-[0_22px_68px_rgba(0,0,0,0.36)]",
-                  )}
-                >
-                  <CoverArt track={activeTrack} className="size-full" fit="cover" large />
-                </div>
-                <div className="min-w-0 lg:hidden">
-                  <h1 className="truncate text-xl font-semibold leading-tight" title={activeTrack.title}>
-                    <CopyableTrackText track={activeTrack} field="title">{activeTrack.title}</CopyableTrackText>
-                  </h1>
-                  <p className="mt-1 truncate text-sm text-white/60">
-                    <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText>
-                  </p>
-                  <p className="mt-0.5 truncate text-xs text-white/35">{activeTrack.album}</p>
-                </div>
-              </div>
-
-              <div className="flex min-h-0 min-w-0 flex-col justify-center overflow-hidden lg:h-full lg:max-h-[min(66vh,40rem)]">
-                <div className="hidden shrink-0 lg:block">
-                  <h1 className="truncate text-3xl font-semibold leading-tight tracking-[-0.025em] 2xl:text-4xl" title={activeTrack.title}>
-                    <CopyableTrackText track={activeTrack} field="title">{activeTrack.title}</CopyableTrackText>
-                  </h1>
-                  <p className="mt-3 truncate text-lg text-white/65">
-                    <CopyableTrackText track={activeTrack} field="artist">{activeTrack.artist}</CopyableTrackText>
-                  </p>
-                  <p className="mt-1 truncate text-sm text-white/35">{activeTrack.album}</p>
-                </div>
-
-                <div
-                  className="aria-lyric-scroll aria-scroll-fade-y no-scrollbar mt-2 min-h-0 flex-1 overflow-y-auto pr-2 lg:mt-6"
-                  onWheel={holdManualScroll}
-                  onTouchStart={holdManualScroll}
-                  onPointerDown={holdManualScroll}
-                >
-                  <div className="space-y-1.5 py-6">
-                    {lyrics.map((line, index) => {
-                      const active = index === activeLyricIndex;
-                      const distance = activeLyricIndex >= 0 ? Math.abs(index - activeLyricIndex) : 0;
-                      const depthStyle: CSSProperties | undefined = active
-                        ? undefined
-                        : !manualScrolling && activeLyricIndex >= 0
-                          ? {
-                              opacity: distance === 1 ? 0.56 : distance === 2 ? 0.34 : 0.22,
-                            }
-                          : undefined;
-                      return (
-                        <button
-                          key={`${activeTrack.id}-immersive-${line.time}-${line.text}-${index}`}
-                          ref={(node) => {
-                            immersiveLineRefs.current[index] = node;
-                          }}
-                          style={depthStyle}
-                          className={cn(
-                            "aria-lyric-line grid w-full grid-cols-[3.75rem_minmax(0,1fr)] items-start gap-3 rounded-2xl px-3 py-2 text-left",
-                            active ? "is-active bg-white/10 text-white" : "text-white/45 hover:bg-white/5 hover:text-white/80",
-                          )}
-                          onClick={() => {
-                            manualScrollUntilRef.current = 0;
-                            setManualScrolling(false);
-                            onSeek(getLyricStartTime(line));
-                          }}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setLyricMenu({
-                              x: event.clientX,
-                              y: event.clientY,
-                              line,
-                              lines: lyrics,
-                              mode: lyricDisplayMode,
-                            });
-                          }}
-                        >
-                          <span className={cn("pt-1 text-xs font-medium tabular-nums", active ? "text-white/55" : "text-white/30")}>
-                            {line.time}
-                          </span>
-                          <span className={cn("min-w-0 origin-left whitespace-pre-wrap break-words transition-[transform,font-size] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]", active ? "text-lg font-semibold leading-7 sm:text-xl sm:leading-8" : "text-sm leading-6")}>
-                            <WordLyricText line={line} active={active} playing={playing} color="#ffffff" pendingColor="rgba(255,255,255,0.38)" />
-                            {lyricDisplayMode === "bilingual" && line.translation && (
-                              <span className={cn("mt-1 block text-xs font-medium leading-5", active ? "text-white/55" : "text-white/30")}>
-                                {line.translation}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+            <div className="immersive-tools">
+              <PlayerVolume volume={volume} onVolumeChange={onVolumeChange} palette={palette} volumeAriaLabel="沉浸音量" />
+              {canOpenVideo && (
+                <button type="button" aria-busy={resolvingMv} aria-label={resolvingMv ? "取消查找 MV" : "观看视频"}
+                  title={resolvingMv ? "正在查找 MV，点击取消" : "观看视频"} onClick={onToggleVideoMode}>
+                  {resolvingMv ? <LoaderCircle className="motion-safe:animate-spin" /> : <Video />}
+                </button>
+              )}
+              <button type="button" aria-label="关闭沉浸视图" title="退出沉浸播放 (Esc)" onClick={onClose}>
+                <X />
+              </button>
             </div>
-
-            <div className="mx-auto mt-4 w-full max-w-6xl">
-              <SpectrumCanvas
-                analyserRef={analyserRef}
-                playing={visualizerPlaying}
-                active={visualizerActive}
-                palette={palette}
-                fallback={activeTrack.waveform}
-                outputMode={visualizerMode}
-                outputVolume={volume}
-              />
-              <PlaybackProgress
-                palette={palette}
-                durationSeconds={durationSeconds}
-                activeTrack={activeTrack}
-                onSeek={onSeek}
-                label="沉浸播放进度"
-                timeClassName="text-white/54"
-              />
-              <div className="aria-mv-dock mt-3">
+          </header>
+          <div className="immersive-composition">
+            <div className="immersive-album">
+              <div
+                className="aria-jewel-wrap"
+                data-taskbar-anchor="immersive"
+                onMouseMove={handleStagePointerMove}
+                onMouseLeave={resetJewelTilt}
+              >
+                <div ref={jewelCaseRef} className="aria-jewel-case">
+                  <CoverArt track={activeTrack} className="immersive-artwork-image size-full" large unshaded />
+                  <div className="aria-jewel-glare" aria-hidden="true" />
+                </div>
+              </div>
+              <div className="immersive-caption">
+                <div className="min-w-0">
+                  <h1 title={activeTrack.title}>
+                    <CopyableTrackText track={activeTrack} field="title" />
+                  </h1>
+                  <p title={[activeTrack.artist, activeTrack.album].filter(Boolean).join(" · ")}>
+                    <CopyableTrackText track={activeTrack} field="artist" />
+                    {activeTrack.album && activeTrack.album !== activeTrack.title && (
+                      <span> · {activeTrack.album}</span>
+                    )}
+                  </p>
+                </div>
+                <LikeButton liked={liked} onToggleLike={onToggleLike} />
+              </div>
+              <div className="aria-immersive-stage-controls">
+                <SpectrumCanvas
+                  key={activeTrack.id}
+                  analyserRef={analyserRef}
+                  playing={visualizerPlaying}
+                  active={visualizerActive && visualizerPlaying && playing && !reducedMotion && volume > 0}
+                  palette={palette}
+                  fallback={activeTrack.waveform}
+                  outputMode={visualizerMode}
+                  outputVolume={volume}
+                  className="aria-immersive-spectrum"
+                />
+                <PlaybackProgress
+                  palette={palette}
+                  durationSeconds={durationSeconds}
+                  activeTrack={activeTrack}
+                  onSeek={onSeek}
+                  active={visualizerActive}
+                  label="沉浸播放进度"
+                  timeClassName="text-white/70"
+                />
                 <PlayerTransportCluster
+                  immersive
                   playing={playing}
                   liked={liked}
                   shuffleEnabled={shuffleEnabled}
@@ -2031,8 +1978,6 @@ export function ImmersivePlayerView({
                   volume={volume}
                   palette={palette}
                   controlsAriaLabel="沉浸播放控制"
-                  volumeAriaLabel="沉浸音量"
-                  compact
                   onTogglePlay={onTogglePlay}
                   onToggleShuffle={onToggleShuffle}
                   onCycleRepeatMode={onCycleRepeatMode}
@@ -2043,6 +1988,61 @@ export function ImmersivePlayerView({
                 />
               </div>
             </div>
+
+            {lyrics.length > 0 ? (
+              <div
+                className="aria-immersive-lyric-flow no-scrollbar"
+                ref={lyricFlowRef}
+                aria-label="同步歌词"
+                onWheel={holdManualScroll}
+                onTouchStart={holdManualScroll}
+                onPointerDown={holdManualScroll}
+              >
+                <div className="immersive-verses">
+                  {lyrics.map((line, index) => {
+                    const active = index === activeLyricIndex;
+                    const distance = Math.abs(index - activeLyricIndex);
+                    return (
+                      <button
+                        type="button"
+                        key={`${activeTrack.id}-immersive-${index}`}
+                        ref={active ? currentLineRef : undefined}
+                        aria-current={active ? "true" : undefined}
+                        style={{ opacity: active ? 1 : manualScrolling || reducedMotion ? 0.74 : distance === 1 ? 0.65 : 0.44 }}
+                        className={cn("aria-immersive-lyric-row", active && "is-active")}
+                        onClick={() => {
+                          manualScrollUntilRef.current = 0;
+                          setManualScrolling(false);
+                          onSeek(getLyricStartTime(line));
+                        }}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setLyricMenu({ x: event.clientX, y: event.clientY, line, lines: lyrics, mode: lyricDisplayMode });
+                        }}
+                      >
+                        <span className="immersive-original">
+                          <WordLyricText
+                            line={line}
+                            active={active}
+                            playing={playing}
+                            color="#ffffff"
+                            pendingColor="rgba(255,255,255,0.53)"
+                          />
+                        </span>
+                        {lyricDisplayMode === "bilingual" && line.translation && (
+                          <span className="immersive-translation">{line.translation}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className="immersive-lyric-status" role="status">
+                {activeTrack.lyricStatus === "searchable" ? "正在加载歌词…" : "纯音乐或暂无歌词"}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -2061,6 +2061,7 @@ function PlaybackProgress({
   durationSeconds,
   activeTrack,
   onSeek,
+  active = true,
   label = "播放进度",
   compact = false,
   timeClassName = "text-neutral-500",
@@ -2069,12 +2070,16 @@ function PlaybackProgress({
   durationSeconds: number;
   activeTrack: Track;
   onSeek: (time: number) => void;
+  active?: boolean;
   label?: string;
   compact?: boolean;
   timeClassName?: string;
 }) {
-  const currentTime = usePlaybackTime();
-  const resolvedDuration = durationSeconds || parseDuration(activeTrack.duration);
+  const currentTime = usePlaybackTime(active);
+  const isLiveDuration = durationSeconds === Infinity;
+  const resolvedDuration =
+    (Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0) ||
+    parseDuration(activeTrack.duration);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; ratio: number } | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
@@ -2104,11 +2109,16 @@ function PlaybackProgress({
 
   const updateHoverFromPointer = (clientX: number, rect: DOMRect) => {
     if (!rect.width || !resolvedDuration) {
-      setHoverPreview(null);
+      setHoverPreview((prev) => (prev ? null : prev));
       return;
     }
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    setHoverPreview({ time: ratio * resolvedDuration, ratio });
+    const nextTime = ratio * resolvedDuration;
+    setHoverPreview((prev) =>
+      prev && Math.abs(prev.ratio - ratio) < 0.004 && Math.round(prev.time) === Math.round(nextTime)
+        ? prev
+        : { time: nextTime, ratio },
+    );
   };
 
   const tooltipState =
@@ -2116,9 +2126,13 @@ function PlaybackProgress({
       ? { time: scrubTime, ratio: Math.min(1, Math.max(0, scrubTime / resolvedDuration)) }
       : hoverPreview;
 
-  const rightTimeText = showRemaining && resolvedDuration > 0
-    ? `-${formatDuration(Math.max(0, resolvedDuration - clampedDisplayTime))}`
-    : formatDuration(resolvedDuration);
+  const elapsedLabel = clampedDisplayTime === 0 && resolvedDuration > 0 ? "0:00" : formatDuration(clampedDisplayTime);
+  const remaining = Math.max(0, resolvedDuration - clampedDisplayTime);
+  const rightTimeText = isLiveDuration
+    ? "LIVE"
+    : showRemaining && resolvedDuration > 0
+      ? remaining === 0 ? "-0:00" : `-${formatDuration(remaining)}`
+      : formatDuration(resolvedDuration);
 
   const rangeElement = (
     <div className="relative flex min-w-0 flex-1 items-center">
@@ -2128,11 +2142,13 @@ function PlaybackProgress({
           className="aria-scrub-tooltip pointer-events-none absolute -top-8 z-20 -translate-x-1/2 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums"
           style={{ left: `${Math.min(96, Math.max(4, tooltipState.ratio * 100))}%` }}
         >
-          {formatDuration(tooltipState.time)}
+          {tooltipState.time > 0 ? formatDuration(tooltipState.time) : "0:00"}
         </div>
       )}
       <input
         aria-label={label}
+        aria-valuetext={isLiveDuration ? "直播" : `${elapsedLabel} / ${formatDuration(resolvedDuration)}`}
+        disabled={isLiveDuration || !resolvedDuration}
         type="range"
         min="0"
         max={maxSeconds}
@@ -2187,7 +2203,7 @@ function PlaybackProgress({
     return (
       <div className="flex items-center gap-3">
         <span className={cn("w-11 shrink-0 text-xs font-medium tabular-nums", timeClassName)}>
-          {formatDuration(clampedDisplayTime)}
+          {elapsedLabel}
         </span>
         {rangeElement}
         <button
@@ -2207,7 +2223,7 @@ function PlaybackProgress({
     <div className="mt-3">
       {rangeElement}
       <div className={cn("mt-2 flex items-center justify-between text-xs font-medium tabular-nums", timeClassName)}>
-        <span>{formatDuration(clampedDisplayTime)}</span>
+        <span>{elapsedLabel}</span>
         <button
           type="button"
           onClick={() => setShowRemaining((prev) => !prev)}

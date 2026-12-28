@@ -57,8 +57,10 @@ declare global {
           };
           channelBalance?: number;
           monoAudio?: boolean;
+          speed?: number;
         }) => Promise<unknown>;
         loadNext?: (payload: { trackId: string; url: string }) => Promise<unknown>;
+        clearNext?: () => Promise<unknown>;
         setPaused?: (paused: boolean, options?: { fadeMs?: number }) => Promise<unknown>;
         seek?: (position: number) => Promise<unknown>;
         setVolume?: (volume: number) => Promise<unknown>;
@@ -98,6 +100,7 @@ declare global {
       };
       apiBase?: string;
       minimizeToTray?: () => void;
+      purgeRendererCache?: () => void;
       minimizeWindow?: () => void;
       toggleMaximizeWindow?: () => void;
       closeWindow?: () => void;
@@ -110,6 +113,7 @@ declare global {
       quitApp?: () => void;
       setBackgroundEnabled?: (enabled: boolean) => void;
       chooseMusicFolder?: () => Promise<string | null>;
+      importLocalMedia?: (scriptId: string) => Promise<{ count: number } | null>;
       showItemInFolder?: (filePath: string) => Promise<boolean>;
       getPathForFile?: (file: File) => string;
       consumePendingOpenFiles?: () => Promise<string[]>;
@@ -558,7 +562,7 @@ export type AriaRoomTrackPayload = {
   nonce: string;
   id: string;
   providerId?: string;
-  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | `plugin:${string}`;
   title: string;
   artist: string;
   album: string;
@@ -802,6 +806,23 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+function normalizeSourceAccount<T extends SourceAccountSummary | null>(sourceId: string, account: T): T {
+  if (
+    sourceId === "youtube" &&
+    account &&
+    typeof account.avatarUrl === "string" &&
+    /^https?:\/\//i.test(account.avatarUrl)
+  ) {
+    return {
+      ...account,
+      avatarUrl: apiUrl(
+        `/api/sources/${encodeURIComponent(sourceId)}/cover?url=${encodeURIComponent(account.avatarUrl)}`,
+      ),
+    };
+  }
+  return account;
+}
+
 export const api = {
   resolveUrl(url: string) {
     return apiUrl(url);
@@ -818,7 +839,7 @@ export const api = {
   startLibraryScan(folderPath: string, persist = true) {
     return request<{ jobId: string }>("/api/library/scan/start", {
       method: "POST",
-      body: JSON.stringify({ folderPath, persist }),
+      body: JSON.stringify({ folderPath, persist, compact: true }),
     });
   },
   getLibraryScanProgress(jobId: string) {
@@ -829,6 +850,8 @@ export const api = {
       total: number;
       folderPath: string;
       error: string | null;
+      scannedCount?: number;
+      firstTrackId?: string | null;
       tracks?: ApiScannedTrack[];
       library?: ApiLibraryIndex | null;
     }>(`/api/library/scan/progress/${encodeURIComponent(jobId)}`);
@@ -1089,9 +1112,9 @@ export const api = {
     const params = new URLSearchParams({ q: query, mode, limit: String(limit), offset: String(offset) });
     return request<NeteaseSearchResults>(`/api/providers/netease/search?${params}`);
   },
-  getNeteaseSearchSuggestions(query: string) {
+  getNeteaseSearchSuggestions(query: string, signal?: AbortSignal) {
     const params = new URLSearchParams({ q: query });
-    return request<{ suggestions: string[] }>(`/api/providers/netease/search/suggestions?${params}`);
+    return request<{ suggestions: string[] }>(`/api/providers/netease/search/suggestions?${params}`, { signal });
   },
   getNeteaseStyles() {
     return request<{ groups: ProviderStyleGroup[] }>("/api/providers/netease/styles");
@@ -1237,7 +1260,7 @@ export const api = {
     const suffix = params.size ? `?${params}` : "";
     return apiUrl(`/api/sources/bilibili/tracks/${encodeURIComponent(trackId)}/video-audio${suffix}`);
   },
-  getSourceVideoMeta(sourceId: string, trackId: string, level?: string, qn?: number | null) {
+  getSourceVideoMeta(sourceId: string, trackId: string, level?: string, qn?: number | null, signal?: AbortSignal) {
     const params = new URLSearchParams();
     if (level) params.set("level", level);
     if (qn) params.set("qn", String(qn));
@@ -1256,17 +1279,18 @@ export const api = {
       width?: number | null;
       height?: number | null;
       expiresAt?: number | null;
-    }>(`/api/sources/${encodeURIComponent(sourceId)}/tracks/${encodeURIComponent(trackId)}/video-meta${suffix}`);
+    }>(`/api/sources/${encodeURIComponent(sourceId)}/tracks/${encodeURIComponent(trackId)}/video-meta${suffix}`, { signal });
   },
   getSourceLyrics(sourceId: string, trackId: string) {
     return request<{ lyrics: LyricLine[] }>(
       `/api/sources/${encodeURIComponent(sourceId)}/tracks/${encodeURIComponent(trackId)}/lyrics`,
     );
   },
-  getSourceAccount(sourceId: string) {
-    return request<{ account: SourceAccountSummary }>(
+  async getSourceAccount(sourceId: string) {
+    const res = await request<{ account: SourceAccountSummary }>(
       `/api/sources/${encodeURIComponent(sourceId)}/account`,
     );
+    return { account: normalizeSourceAccount(sourceId, res.account) };
   },
   getSourceLikedTracks(sourceId: string) {
     return request<{ tracks: ProviderTrack[] }>(`/api/sources/${encodeURIComponent(sourceId)}/liked`);
@@ -1287,11 +1311,12 @@ export const api = {
       { method: "POST", body: JSON.stringify({ url }) },
     );
   },
-  saveSourceCookie(sourceId: string, cookie: string) {
-    return request<{ ok: boolean; account: SourceAccountSummary }>(
+  async saveSourceCookie(sourceId: string, cookie: string) {
+    const res = await request<{ ok: boolean; account: SourceAccountSummary }>(
       `/api/sources/${encodeURIComponent(sourceId)}/cookie`,
       { method: "POST", body: JSON.stringify({ cookie }) },
     );
+    return { ...res, account: normalizeSourceAccount(sourceId, res.account) };
   },
   clearSourceCookie(sourceId: string) {
     return request<{ ok: boolean; account: SourceAccountSummary }>(
@@ -1312,14 +1337,18 @@ export const api = {
       method: "POST",
     });
   },
-  checkSourceQrLogin(sourceId: string, key: string) {
+  async checkSourceQrLogin(sourceId: string, key: string) {
     const params = new URLSearchParams({ key });
-    return request<{
+    const res = await request<{
       code: number;
       status: "waiting" | "scanned" | "expired" | "success";
       message: string;
       account: SourceAccountSummary | null;
     }>(`/api/sources/${encodeURIComponent(sourceId)}/qr/check?${params}`);
+    return {
+      ...res,
+      account: normalizeSourceAccount(sourceId, res.account),
+    };
   },
   setSourceLike(sourceId: string, trackId: string, liked: boolean) {
     return request<{ ok: boolean; liked: boolean }>(
@@ -1672,10 +1701,21 @@ export const api = {
     const query = instanceId ? `?instanceId=${encodeURIComponent(instanceId)}` : "";
     return request<{ tracks: ProviderTrack[] }>(`/api/private-cloud/tracks${query}`);
   },
-  scrobbleSubsonic(instanceId: string, songId: string, submission = true) {
+  getRecentNeteasePlays(signal?: AbortSignal) {
+    return request<{ entries: { id: string; title: string; artist: string; playedAt: number }[] }>(
+      "/api/sources/netease/history", { signal, cache: "no-store" });
+  },
+  reportPlayback(source: "netease" | "bilibili" | "youtube", id: string, receipt: import("./listeningHistory").HistoryReceipt,
+    playId: string, signal?: AbortSignal) {
+    return request<{ ok: boolean }>(
+      `/api/sources/${source}/tracks/${encodeURIComponent(id)}/history`,
+      { method: "POST", body: JSON.stringify({ ...receipt, playId }), signal },
+    );
+  },
+  scrobbleSubsonic(instanceId: string, songId: string, submission = true, signal?: AbortSignal) {
     return request<{ ok: boolean }>(
       `/api/private-cloud/subsonic/${encodeURIComponent(instanceId)}/scrobble/${encodeURIComponent(songId)}`,
-      { method: "POST", body: JSON.stringify({ submission }) },
+      { method: "POST", body: JSON.stringify({ submission }), signal },
     );
   },
   pushWebdavBackup(instanceId: string, remotePath: string, snapshot: unknown) {

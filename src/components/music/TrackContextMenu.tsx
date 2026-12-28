@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftRight, Copy, Disc3, FolderOpen, ListEnd, ListPlus, Play, UserRound } from "lucide-react";
+import { ArrowLeftRight, Copy, Disc3, FolderOpen, ListEnd, ListPlus, Play, UserRound } from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import { copyTrackTextToClipboard } from "@/lib/clipboard";
 

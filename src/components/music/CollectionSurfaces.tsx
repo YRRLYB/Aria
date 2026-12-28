@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Clock3, Cloud, Disc3, Heart, Link2, LoaderCircle, Play, Plus, Radio, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Clock3, Cloud, Disc3, Link2, LoaderCircle, Play, Plus, Radio, RefreshCw, Sparkles, Trash2 } from "@/components/icons/controls";
 import { AriaIcon } from "@/components/icons/aria";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import type { LocalPlaylist, LocalPlaylistRemoteRef, PlaylistInsertPosition } fr
 import { computeListeningInsights, formatListeningDuration } from "@/lib/listeningStats";
 import type { PlayHistoryEntry } from "@/lib/playHistory";
 import { formatAudioDetail, mergeTracks } from "@/lib/playerPresentation";
+import { getSourceLabel } from "@/lib/trackLabels";
 import { providerTrackToUiTrack } from "@/lib/trackMappers";
 import { useVirtualRows } from "@/lib/virtualRows";
 import { cn } from "@/lib/utils";
@@ -25,9 +26,8 @@ import { SuperMixSurface, type SuperMixSurfaceProps } from "./SuperMixSurfaces";
 import { ArtistAvatar, CopyableTrackText, CoverArt, EmptyState } from "./shared";
 import { useTrackContextMenu } from "./TrackContextMenu";
 
-// 我喜欢页的来源筛选。YouTube v1 不提供账号收藏（capabilities.liked=false），
-// 因此这里显式列出四源，不随 SourceToggleOption 自动扩展。
-type LikedSource = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube";
+// 我喜欢页的来源筛选：支持本地、内置/官方音源，以及已安装的第三方插件音源（按各自真实名称展示）。
+type LikedSource = "all" | "local" | "netease" | "qq" | "bilibili" | "youtube" | `plugin:${string}`;
 
 export function CollectionSurface({
   title,
@@ -50,11 +50,16 @@ export function CollectionSurface({
   onRefresh?: () => void;
   onPickTrack: (id: string, queue?: Track[]) => void;
   /** 多源切换:每日推荐/私人漫游等聚合页按 logo 切换网易云、QQ 与 YouTube。*/
-  sourceToggle?: { value: "netease" | "qq" | "youtube"; onChange: (source: "netease" | "qq" | "youtube") => void };
+  sourceToggle?: {
+    value: "netease" | "qq" | "youtube";
+    onChange: (source: "netease" | "qq" | "youtube") => void;
+    options?: Array<"netease" | "qq" | "youtube">;
+  };
   emptyText?: string;
   loading?: boolean;
   error?: string | null;
 }) {
+  const toggleOptions = sourceToggle?.options ?? ["netease", "qq", "youtube"];
   return (
     <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
       <div className="aria-page-header flex shrink-0 items-center justify-between gap-3 pb-4">
@@ -72,14 +77,14 @@ export function CollectionSurface({
           </Button>
         )}
       </div>
-      {sourceToggle && (
+      {sourceToggle && toggleOptions.length > 1 && (
         <div className="mt-5 shrink-0">
           <SourceToggle
             value={sourceToggle.value}
             onChange={(source) => {
               if (source === "netease" || source === "qq" || source === "youtube") sourceToggle.onChange(source);
             }}
-            options={["netease", "qq", "youtube"]}
+            options={toggleOptions}
             ariaLabel="推荐来源"
           />
         </div>
@@ -116,6 +121,7 @@ export function LikedSurface({
   qqTracks,
   bilibiliTracks,
   youtubeTracks = [],
+  pluginTracksBySource = {},
   neteaseConnected,
   qqConnected,
   bilibiliConnected,
@@ -123,6 +129,8 @@ export function LikedSurface({
   bilibiliError = null,
   youtubeError = null,
   refreshing = false,
+  availableSources,
+  sourceLabels,
   onRefresh,
   onVisibleTracksChange,
   onPickTrack,
@@ -132,6 +140,7 @@ export function LikedSurface({
   qqTracks: Track[];
   bilibiliTracks: Track[];
   youtubeTracks?: Track[];
+  pluginTracksBySource?: Record<string, Track[]>;
   neteaseConnected: boolean;
   qqConnected: boolean;
   bilibiliConnected: boolean;
@@ -139,28 +148,80 @@ export function LikedSurface({
   bilibiliError?: string | null;
   youtubeError?: string | null;
   refreshing?: boolean;
+  availableSources?: Array<Exclude<LikedSource, "all">>;
+  sourceLabels?: Record<string, string>;
   onRefresh?: (source: LikedSource) => void;
   onVisibleTracksChange?: (tracks: Track[]) => void;
   onPickTrack: (id: string, queue?: Track[]) => void;
 }) {
+  const resolvedAvailableSources = useMemo(
+    () => availableSources ?? (["local", "netease", "qq", "bilibili", "youtube"] as const),
+    [availableSources],
+  );
+  const enabledSourceSet = useMemo(() => new Set<string>(resolvedAvailableSources), [resolvedAvailableSources]);
+  const installedPluginLikedSources = useMemo(
+    () => resolvedAvailableSources.filter((s): s is `plugin:${string}` => s.startsWith("plugin:")),
+    [resolvedAvailableSources],
+  );
+  const hasOnlineSources = resolvedAvailableSources.some((source) => source !== "local");
+  const toggleOptions = useMemo<LikedSource[]>(
+    () => (hasOnlineSources ? ["all", ...resolvedAvailableSources] : ["local"]),
+    [hasOnlineSources, resolvedAvailableSources],
+  );
   // 全部来源聚合是默认视图；来源按钮仍可单独查看。
-  const [likedSource, setLikedSource] = useState<LikedSource>("all");
+  const [likedSource, setLikedSource] = useState<LikedSource>(() =>
+    hasOnlineSources ? "all" : "local",
+  );
+  useEffect(() => {
+    if (!toggleOptions.includes(likedSource)) {
+      setLikedSource(hasOnlineSources ? "all" : "local");
+    }
+  }, [hasOnlineSources, likedSource, toggleOptions]);
   const connectionRef = useRef({ neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected });
   useEffect(() => {
     const previous = connectionRef.current;
-    if (!previous.qqConnected && qqConnected && !neteaseConnected && likedSource === "netease") setLikedSource("qq");
-    if (!previous.neteaseConnected && neteaseConnected && !qqConnected && likedSource === "qq") setLikedSource("netease");
+    if (!previous.qqConnected && qqConnected && !neteaseConnected && likedSource === "netease" && enabledSourceSet.has("qq")) {
+      setLikedSource("qq");
+    }
+    if (!previous.neteaseConnected && neteaseConnected && !qqConnected && likedSource === "qq" && enabledSourceSet.has("netease")) {
+      setLikedSource("netease");
+    }
     connectionRef.current = { neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected };
-  }, [neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected, likedSource]);
+  }, [neteaseConnected, qqConnected, bilibiliConnected, youtubeConnected, likedSource, enabledSourceSet]);
+
+  const pluginAllTracks = useMemo(
+    () => installedPluginLikedSources.flatMap((pluginId) => pluginTracksBySource[pluginId] ?? []),
+    [installedPluginLikedSources, pluginTracksBySource],
+  );
 
   const allTracks = useMemo(
-    () => mergeTracks([...localTracks, ...neteaseTracks, ...qqTracks, ...bilibiliTracks, ...youtubeTracks]),
-    [localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks],
+    () =>
+      mergeTracks([
+        ...(enabledSourceSet.has("local") ? localTracks : []),
+        ...(enabledSourceSet.has("netease") ? neteaseTracks : []),
+        ...(enabledSourceSet.has("qq") ? qqTracks : []),
+        ...(enabledSourceSet.has("bilibili") ? bilibiliTracks : []),
+        ...(enabledSourceSet.has("youtube") ? youtubeTracks : []),
+        ...pluginAllTracks,
+      ]),
+    [enabledSourceSet, localTracks, neteaseTracks, qqTracks, bilibiliTracks, youtubeTracks, pluginAllTracks],
   );
-  const columns: Record<LikedSource, { title: string; subtitle: string; emptyText: string; tracks: Track[] }> = {
+  const sourceSummaryLabel = useMemo(() => {
+    const labels: Record<string, string> = {
+      local: "本地",
+      netease: "网易云",
+      qq: "QQ 音乐",
+      bilibili: "B站",
+      youtube: "YouTube",
+    };
+    return resolvedAvailableSources
+      .map((s) => labels[s] ?? sourceLabels?.[s] ?? getSourceLabel(s))
+      .join("、");
+  }, [resolvedAvailableSources, sourceLabels]);
+  const columns: Record<"all" | "local" | "netease" | "qq" | "bilibili" | "youtube", { title: string; subtitle: string; emptyText: string; tracks: Track[] }> = {
     all: {
       title: "全部喜欢",
-      subtitle: `本地、网易云、QQ 音乐、B站、YouTube 共 ${allTracks.length} 首`,
+      subtitle: `${sourceSummaryLabel} 共 ${allTracks.length} 首`,
       emptyText: "还没有红心歌曲；在播放页点亮红心后会出现在这里。",
       tracks: allTracks,
     },
@@ -213,54 +274,81 @@ export function LikedSurface({
       tracks: bilibiliTracks,
     },
   };
-  const active = columns[likedSource];
+  const active = likedSource.startsWith("plugin:")
+    ? (() => {
+        const pluginLabel = sourceLabels?.[likedSource] ?? getSourceLabel(likedSource);
+        const pluginTracks = pluginTracksBySource[likedSource] ?? [];
+        return {
+          title: `${pluginLabel} 我喜欢`,
+          subtitle: `来自「${pluginLabel}」的本地红心收藏 · 共 ${pluginTracks.length} 首`,
+          emptyText: `暂无「${pluginLabel}」红心歌曲；在播放页点亮红心后会保存在这里。`,
+          tracks: pluginTracks,
+        };
+      })()
+    : columns[likedSource as keyof typeof columns];
+
+  const sourceCounts = useMemo<Partial<Record<LikedSource, number>>>(() => {
+    const map: Partial<Record<LikedSource, number>> = {
+      all: allTracks.length,
+      local: localTracks.length,
+      netease: neteaseTracks.length,
+      qq: qqTracks.length,
+      bilibili: bilibiliTracks.length,
+      youtube: youtubeTracks.length,
+    };
+    for (const pluginId of installedPluginLikedSources) {
+      map[pluginId] = pluginTracksBySource[pluginId]?.length ?? 0;
+    }
+    return map;
+  }, [allTracks.length, bilibiliTracks.length, installedPluginLikedSources, localTracks.length, neteaseTracks.length, pluginTracksBySource, qqTracks.length, youtubeTracks.length]);
 
   return (
     <div className="aria-page-shell flex h-full min-h-[620px] flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
       <div className="aria-page-header flex shrink-0 flex-col gap-4 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">我喜欢</h1>
-          <p className="mt-1 text-xs text-neutral-500">全部来源聚合在一起，也可以按来源单独查看。</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            {hasOnlineSources
+              ? "全部来源聚合在一起，也可以按来源单独查看。"
+              : "当前展示本地红心歌曲；安装在线音源插件后可同步各平台喜欢的音乐。"}
+          </p>
         </div>
-        <Button
-          variant="glass"
-          size="sm"
-          onClick={() => onRefresh?.(likedSource)}
-          disabled={likedSource === "local" || refreshing}
-          title={likedSource === "local" ? "本地红心由播放页维护" : likedSource === "all" ? "同时同步网易云、QQ 音乐、B站与 YouTube" : "重新同步当前音源的喜欢列表"}
-        >
-          <RefreshCw className={cn(refreshing && "animate-spin")} />
-          {refreshing ? "同步中…" : "同步红心"}
-        </Button>
+        {hasOnlineSources && (
+          <Button
+            variant="glass"
+            size="sm"
+            onClick={() => onRefresh?.(likedSource)}
+            disabled={likedSource === "local" || likedSource.startsWith("plugin:") || refreshing}
+            title={
+              likedSource === "local" || likedSource.startsWith("plugin:")
+                ? "本地与扩展红心由播放页维护"
+                : likedSource === "all"
+                  ? "同时同步已启用的在线音源"
+                  : "重新同步当前音源的喜欢列表"
+            }
+          >
+            <RefreshCw className={cn(refreshing && "animate-spin")} />
+            {refreshing ? "同步中…" : "同步红心"}
+          </Button>
+        )}
       </div>
 
-      <div className="mt-5 shrink-0">
-        <SourceToggle
-          value={likedSource}
-          onChange={(source) => {
-            if (
-              source === "all" ||
-              source === "local" ||
-              source === "netease" ||
-              source === "qq" ||
-              source === "bilibili" ||
-              source === "youtube"
-            ) {
-              setLikedSource(source);
-            }
-          }}
-          options={["all", "local", "netease", "qq", "bilibili", "youtube"]}
-          counts={{
-            all: allTracks.length,
-            local: localTracks.length,
-            netease: neteaseTracks.length,
-            qq: qqTracks.length,
-            bilibili: bilibiliTracks.length,
-            youtube: youtubeTracks.length,
-          }}
-          ariaLabel="我喜欢来源"
-        />
-      </div>
+      {hasOnlineSources && (
+        <div className="mt-5 min-w-0 shrink-0">
+          <SourceToggle
+            value={likedSource}
+            onChange={(source) => {
+              if (toggleOptions.includes(source as LikedSource)) {
+                setLikedSource(source as LikedSource);
+              }
+            }}
+            options={toggleOptions}
+            counts={sourceCounts}
+            labels={sourceLabels}
+            ariaLabel="我喜欢来源"
+          />
+        </div>
+      )}
 
       {bilibiliConnected && bilibiliError && (likedSource === "all" || likedSource === "bilibili") && (
         <p role="alert" className="mt-3 shrink-0 rounded-2xl bg-amber-50 px-4 py-2 text-xs text-amber-700">
@@ -303,7 +391,7 @@ function LikedColumn({
   onPickTrack: (id: string, queue?: Track[]) => void;
 }) {
   const trackMenu = useTrackContextMenu();
-  const virtual = useVirtualRows({ count: tracks.length, rowHeight: 72, overscan: 10 });
+  const virtual = useVirtualRows({ count: tracks.length, rowHeight: 80, overscan: 10 });
   const visibleTracks = useMemo(
     () => virtual.rows.map(({ index }) => tracks[index]).filter((track): track is Track => Boolean(track)),
     [tracks, virtual.rows],
@@ -338,12 +426,12 @@ function LikedColumn({
               <button
                 key={track.id}
                 data-track-context-row="true"
-                className="aria-flat-row absolute left-0 right-0 grid h-16 w-full grid-cols-[3rem_minmax(0,1fr)_auto_1.75rem] items-center gap-3 rounded-xl px-2.5 text-left"
+                className="aria-flat-row absolute left-0 right-0 grid h-[76px] w-full grid-cols-[3.5rem_minmax(0,1fr)_auto_1.75rem] items-center gap-3 rounded-xl px-2.5 text-left"
                 style={{ top: offsetTop }}
                 onClick={() => onPickTrack(track.id, tracks)}
                 onContextMenu={(event) => trackMenu?.open(event, track, tracks)}
               >
-                <CoverArt track={track} className="size-12 rounded-xl" />
+                <CoverArt track={track} className="size-14 rounded-xl" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold" title={track.title}>
                     <CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText>
@@ -356,8 +444,8 @@ function LikedColumn({
                   <SourceBadge source={track.source} compact />
                   <Badge className="inline-flex shrink-0 whitespace-nowrap">{formatAudioDetail(track)}</Badge>
                 </span>
-                <span className="flex size-7 items-center justify-center rounded-full bg-white/70">
-                  <Heart className="size-4 fill-neutral-950" />
+                <span className="liked-track-mark" title="已喜欢">
+                  <AriaIcon name="heart-fill" className="size-5" />
                 </span>
               </button>
             );
@@ -443,6 +531,7 @@ export function PlaylistSurface({
   qq,
   bilibili,
   youtube,
+  availableSources,
   initialSource = null,
   sourceRequest = null,
 }: {
@@ -479,6 +568,7 @@ export function PlaylistSurface({
   };
   bilibili: BilibiliPlaylistTabProps;
   youtube: PlaylistSurfacePropsYoutube;
+  availableSources?: PlaylistSourceTab[];
   /** 从搜索/探索直接打开某个来源的歌单时强制初始标签。*/
   initialSource?: PlaylistSourceTab | null;
   /**
@@ -487,17 +577,38 @@ export function PlaylistSurface({
    */
   sourceRequest?: { source: PlaylistSourceTab; nonce: number } | null;
 }) {
-  const [playlistFilter, setPlaylistFilter] = useState<"all" | "owned" | "saved">("all");
-  const [playlistSource, setPlaylistSource] = useState<PlaylistSourceTab>(() =>
-    initialSource ?? (qq.connected && !canCreatePlaylist ? "qq" : "netease"),
+  const resolvedAvailableSources = useMemo(
+    () =>
+      availableSources ??
+      (["super-mix", "netease", "qq", "bilibili", "youtube", "local"] as PlaylistSourceTab[]),
+    [availableSources],
   );
+  const [playlistFilter, setPlaylistFilter] = useState<"all" | "owned" | "saved">("all");
+  const [playlistSource, setPlaylistSource] = useState<PlaylistSourceTab>(() => {
+    if (initialSource && resolvedAvailableSources.includes(initialSource)) return initialSource;
+    if (qq.connected && !canCreatePlaylist && resolvedAvailableSources.includes("qq")) return "qq";
+    if (resolvedAvailableSources.includes("netease")) return "netease";
+    if (resolvedAvailableSources.includes("local")) return "local";
+    return resolvedAvailableSources[0] ?? "local";
+  });
+  useEffect(() => {
+    if (!resolvedAvailableSources.includes(playlistSource)) {
+      setPlaylistSource(
+        resolvedAvailableSources.includes("local") ? "local" : (resolvedAvailableSources[0] ?? "local"),
+      );
+    }
+  }, [playlistSource, resolvedAvailableSources]);
   const playlistConnectionRef = useRef({ netease: canCreatePlaylist, qq: qq.connected });
   useEffect(() => {
     const previous = playlistConnectionRef.current;
-    if (!previous.qq && qq.connected && !canCreatePlaylist) setPlaylistSource("qq");
-    if (!previous.netease && canCreatePlaylist && !qq.connected) setPlaylistSource("netease");
+    if (!previous.qq && qq.connected && !canCreatePlaylist && resolvedAvailableSources.includes("qq")) {
+      setPlaylistSource("qq");
+    }
+    if (!previous.netease && canCreatePlaylist && !qq.connected && resolvedAvailableSources.includes("netease")) {
+      setPlaylistSource("netease");
+    }
     playlistConnectionRef.current = { netease: canCreatePlaylist, qq: qq.connected };
-  }, [canCreatePlaylist, qq.connected]);
+  }, [canCreatePlaylist, qq.connected, resolvedAvailableSources]);
   const [createOpen, setCreateOpen] = useState(false);
   const [playlistName, setPlaylistName] = useState("");
   const [isPrivate, setIsPrivate] = useState(false);
@@ -507,8 +618,10 @@ export function PlaylistSurface({
 
   // 父组件（如B站标签）在页面停留期间请求切换来源标签。"
   useEffect(() => {
-    if (sourceRequest) setPlaylistSource(sourceRequest.source);
-  }, [sourceRequest]);
+    if (sourceRequest && resolvedAvailableSources.includes(sourceRequest.source)) {
+      setPlaylistSource(sourceRequest.source);
+    }
+  }, [resolvedAvailableSources, sourceRequest]);
 
   async function submitPlaylist(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -540,20 +653,23 @@ export function PlaylistSurface({
     return playlists;
   }, [playlistFilter, playlists]);
 
-  const pickerCatalog = useMemo<Omit<PickerPlaylistCatalog, "allTracks">>(() => ({
-    neteasePlaylists: playlists,
-    localPlaylists: [...local.playlists, ...bilibili.referencedPlaylists],
-    qqPlaylists: qq.playlists,
-    bilibiliPlaylists: bilibili.playlists,
-    youtubePlaylists: youtube.playlists,
-  }), [playlists, local.playlists, bilibili.referencedPlaylists, qq.playlists, bilibili.playlists, youtube.playlists]);
+  const pickerCatalog = useMemo<Omit<PickerPlaylistCatalog, "allTracks">>(() => {
+    const allowed = new Set(resolvedAvailableSources);
+    return {
+      neteasePlaylists: allowed.has("netease") ? playlists : [],
+      localPlaylists: [...local.playlists, ...(allowed.has("bilibili") ? bilibili.referencedPlaylists : [])],
+      qqPlaylists: allowed.has("qq") ? qq.playlists : [],
+      bilibiliPlaylists: allowed.has("bilibili") ? bilibili.playlists : [],
+      youtubePlaylists: allowed.has("youtube") ? youtube.playlists : [],
+    };
+  }, [resolvedAvailableSources, playlists, local.playlists, bilibili.referencedPlaylists, qq.playlists, bilibili.playlists, youtube.playlists]);
 
   if (playlistSource === "super-mix" && superMix) {
     return (
       <SuperMixSurface
         {...superMix}
         pickerCatalog={pickerCatalog}
-        headerTabs={<SourceTabs playlistSource="super-mix" onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />}
+        headerTabs={<SourceTabs playlistSource="super-mix" options={resolvedAvailableSources} onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />}
       />
     );
   }
@@ -563,17 +679,17 @@ export function PlaylistSurface({
       <LocalPlaylistSurface
         {...local}
         pickerCatalog={pickerCatalog}
-        headerTabs={<SourceTabs playlistSource="local" onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />}
+        headerTabs={<SourceTabs playlistSource="local" options={resolvedAvailableSources} onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />}
       />
     );
   }
 
   if (playlistSource === "bilibili") {
-    return <BilibiliPlaylistTab bilibili={bilibili} playCounts={playCounts} pickerCatalog={pickerCatalog} onRequireLogin={onRequireLogin} onSelectSource={setPlaylistSource} />;
+    return <BilibiliPlaylistTab bilibili={bilibili} playCounts={playCounts} pickerCatalog={pickerCatalog} onRequireLogin={onRequireLogin} availableSources={resolvedAvailableSources} onSelectSource={setPlaylistSource} />;
   }
 
   if (playlistSource === "youtube") {
-    return <YoutubePlaylistTab youtube={youtube} playCounts={playCounts} onRequireLogin={onRequireLogin} onSelectSource={setPlaylistSource} />;
+    return <YoutubePlaylistTab youtube={youtube} playCounts={playCounts} onRequireLogin={onRequireLogin} availableSources={resolvedAvailableSources} onSelectSource={setPlaylistSource} />;
   }
 
   if (playlistSource === "qq") {
@@ -598,29 +714,29 @@ export function PlaylistSurface({
             <Button size="sm" onClick={onRequireLogin}>前往登录</Button>
           </div>
         )}
-        <SourceTabs playlistSource="qq" onSelect={setPlaylistSource} />
-        <div className="mt-5 grid gap-3.5 md:grid-cols-3">
+        <SourceTabs playlistSource="qq" options={resolvedAvailableSources} onSelect={setPlaylistSource} />
+        <div className="playlist-shelf mt-5">
           {qq.playlists.map((playlist) => (
             <button
               key={playlist.id}
-              className="aria-flat-tile flex flex-col rounded-2xl p-4 text-left"
+              className="aria-flat-tile playlist-tile"
               onClick={() => qq.onOpen(playlist)}
             >
               {playlist.coverUrl ? (
                 <ArtworkImage
                   src={playlist.coverUrl}
-                  cacheSize={160}
+                  cacheSize={320}
                   alt=""
                   loading="lazy"
                   decoding="async"
                   fetchPriority="low"
                   draggable={false}
-                  className="size-14 rounded-xl object-cover"
+                  className="playlist-art object-cover"
                 />
               ) : (
-                <Cloud className="size-6 text-neutral-500" />
+                <span className="playlist-art playlist-empty-art"><Cloud /></span>
               )}
-              <h2 className="mt-5 line-clamp-2 text-lg font-semibold leading-snug">{playlist.name}</h2>
+              <h2 className="playlist-title line-clamp-2 break-words">{playlist.name}</h2>
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-neutral-500">
                 <span>{playlist.trackCount ? `${playlist.trackCount} 首` : "在 QQ 音乐中查看"}</span>
                 <span>{playlist.owned ? "创建歌单" : "收藏歌单"}</span>
@@ -698,7 +814,7 @@ export function PlaylistSurface({
           )}
         </section>
       )}
-      <SourceTabs playlistSource={playlistSource} onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />
+      <SourceTabs playlistSource={playlistSource} options={resolvedAvailableSources} onSelect={(source) => { setCreateOpen(false); setPlaylistSource(source); }} />
       <div className="mt-4 flex flex-wrap gap-2">
         {[
           ["all", "全部歌单"],
@@ -718,28 +834,28 @@ export function PlaylistSurface({
           </button>
         ))}
       </div>
-      <div className="mt-4 grid gap-3.5 md:grid-cols-3">
+      <div className="playlist-shelf mt-4">
         {visiblePlaylists.map((playlist) => (
           <button
             key={playlist.id}
-            className="aria-flat-tile flex flex-col rounded-2xl p-4 text-left"
+            className="aria-flat-tile playlist-tile"
             onClick={() => onOpenPlaylist(playlist)}
           >
             {playlist.coverUrl ? (
               <ArtworkImage
                 src={playlist.coverUrl}
-                cacheSize={160}
+                cacheSize={320}
                 alt=""
                 loading="lazy"
                 decoding="async"
                 fetchPriority="low"
                 draggable={false}
-                className="size-14 rounded-xl object-cover"
+                className="playlist-art object-cover"
               />
             ) : (
-              <Cloud className="size-6 text-neutral-500" />
+              <span className="playlist-art playlist-empty-art"><Cloud /></span>
             )}
-            <h2 className="mt-5 line-clamp-2 text-lg font-semibold leading-snug">{playlist.name}</h2>
+            <h2 className="playlist-title line-clamp-2 break-words">{playlist.name}</h2>
             <div className="mt-2 flex items-center justify-between gap-2 text-xs text-neutral-500">
               <span>{playlist.trackCount} 首</span>
               <span>{playlist.subscribed ? "收藏歌单" : "创建歌单"}</span>
@@ -752,13 +868,16 @@ export function PlaylistSurface({
   );
 }
 
-function SourceTabs({ playlistSource, onSelect }: {
+function SourceTabs({ playlistSource, options, onSelect }: {
   playlistSource: PlaylistSourceTab;
+  options?: PlaylistSourceTab[];
   onSelect: (source: PlaylistSourceTab) => void;
 }) {
+  const toggleOptions = options ?? ["super-mix", "netease", "qq", "bilibili", "youtube", "local"];
+  if (toggleOptions.length <= 1) return null;
   return (
     <div className="mt-6">
-      <SourceToggle value={playlistSource} onChange={onSelect} options={["super-mix", "netease", "qq", "bilibili", "youtube", "local"]} ariaLabel="歌单来源" />
+      <SourceToggle value={playlistSource} onChange={onSelect} options={toggleOptions} ariaLabel="歌单来源" />
     </div>
   );
 }
@@ -771,11 +890,13 @@ function YoutubePlaylistTab({
   youtube,
   playCounts,
   onRequireLogin,
+  availableSources,
   onSelectSource,
 }: {
   youtube: PlaylistSurfacePropsYoutube;
   playCounts: Record<string, number>;
   onRequireLogin: () => void;
+  availableSources?: PlaylistSourceTab[];
   onSelectSource: (source: PlaylistSourceTab) => void;
 }) {
   if (youtube.selectedPlaylist) {
@@ -832,31 +953,31 @@ function YoutubePlaylistTab({
           <Button size="sm" onClick={onRequireLogin}>前往登录</Button>
         </div>
       )}
-      <SourceTabs playlistSource="youtube" onSelect={onSelectSource} />
-      <div className="mt-5 grid gap-3.5 md:grid-cols-3">
+      <SourceTabs playlistSource="youtube" options={availableSources} onSelect={onSelectSource} />
+      <div className="playlist-shelf mt-5">
         {youtube.playlists.map((playlist) => (
           <button
             key={playlist.id}
-            className="aria-flat-tile flex flex-col rounded-2xl p-4 text-left"
+            className="aria-flat-tile playlist-tile"
             onClick={() => youtube.onOpen(playlist)}
           >
             {playlist.coverUrl ? (
               <ArtworkImage
                 src={playlist.coverUrl}
-                cacheSize={160}
+                cacheSize={320}
                 alt=""
                 loading="lazy"
                 decoding="async"
                 fetchPriority="low"
                 draggable={false}
-                className="size-14 rounded-xl object-cover"
+                className="playlist-art object-cover"
               />
             ) : (
-              <span className="flex size-14 items-center justify-center rounded-xl bg-[#ffe0e6] text-[#FF0033]">
+              <span className="playlist-art playlist-empty-art bg-[#ffe0e6] text-[#FF0033]">
                 <SourceLogo source="youtube" className="size-6" />
               </span>
             )}
-            <h2 className="mt-5 line-clamp-2 break-words text-lg font-semibold leading-snug">{playlist.name}</h2>
+            <h2 className="playlist-title line-clamp-2 break-words">{playlist.name}</h2>
             <div className="mt-2 flex items-center justify-between gap-2 text-xs text-neutral-500">
               <span>{playlist.trackCount ? `${playlist.trackCount} 首` : playlist.id === "FEmusic_liked_songs" ? "喜欢的音乐" : "打开查看曲目"}</span>
               <span>YouTube Music</span>
@@ -884,12 +1005,14 @@ function BilibiliPlaylistTab({
   playCounts,
   pickerCatalog,
   onRequireLogin,
+  availableSources,
   onSelectSource,
 }: {
   bilibili: BilibiliPlaylistTabProps;
   playCounts: Record<string, number>;
   pickerCatalog?: Omit<PickerPlaylistCatalog, "allTracks">;
   onRequireLogin: () => void;
+  availableSources?: PlaylistSourceTab[];
   onSelectSource: (source: PlaylistSourceTab) => void;
 }) {
   const [importOpen, setImportOpen] = useState(false);
@@ -1005,23 +1128,23 @@ function BilibiliPlaylistTab({
         </div>
       )}
       {syncError && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">{syncError}</p>}
-      <SourceTabs playlistSource="bilibili" onSelect={onSelectSource} />
+      <SourceTabs playlistSource="bilibili" options={availableSources} onSelect={onSelectSource} />
       <section className="aria-section-divider mt-6 border-b pb-6" aria-labelledby="bilibili-own-playlists">
         <div className="flex items-center justify-between gap-3">
           <h2 id="bilibili-own-playlists" className="text-base font-semibold">我的收藏夹</h2>
           <span className="text-xs text-neutral-400">登录账号实时读取 · 只读</span>
         </div>
-        <div className="mt-3 grid gap-3.5 md:grid-cols-3">
+        <div className="playlist-shelf mt-3">
           {bilibili.playlists.map((playlist) => (
             <button
               key={playlist.id}
-              className="aria-flat-tile flex flex-col rounded-2xl p-4 text-left"
+              className="aria-flat-tile playlist-tile"
               onClick={() => bilibili.onOpen(playlist)}
             >
-              <span className="flex size-12 items-center justify-center rounded-xl bg-[#e6f7ff] text-[#00AEEC]">
+              <span className="playlist-art playlist-empty-art bg-[#e6f7ff] text-[#00AEEC]">
                 <SourceLogo source="bilibili" className="size-6" />
               </span>
-              <h3 className="mt-4 line-clamp-2 break-words text-lg font-semibold leading-snug">{playlist.name}</h3>
+              <h3 className="playlist-title line-clamp-2 break-words">{playlist.name}</h3>
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-neutral-500">
                 <span>{playlist.trackCount ? `${playlist.trackCount} 首` : "空收藏夹"}</span>
                 <span>B站收藏夹</span>
@@ -1042,18 +1165,18 @@ function BilibiliPlaylistTab({
           <h2 id="bilibili-referenced-playlists" className="text-base font-semibold">引入的B站歌单</h2>
           <span className="text-xs text-neutral-400">别人的收藏夹 / 合集 · 可刷新同步</span>
         </div>
-        <div className="mt-3 grid gap-3.5 md:grid-cols-3">
+        <div className="playlist-shelf mt-3">
           {bilibili.referencedPlaylists.map((playlist) => (
             <div key={playlist.id} className="group relative">
               <button
                 type="button"
-                className="aria-flat-tile flex h-full w-full flex-col rounded-2xl p-4 text-left"
+                className="aria-flat-tile playlist-tile"
                 onClick={() => bilibili.onOpenReferenced(playlist.id)}
               >
-                <span className="flex size-12 items-center justify-center rounded-xl bg-[#e6f7ff] text-[#00AEEC]">
+                <span className="playlist-art playlist-empty-art bg-[#e6f7ff] text-[#00AEEC]">
                   <SourceLogo source="bilibili" className="size-6" />
                 </span>
-                <h3 className="mt-4 line-clamp-2 break-words pr-12 text-lg font-semibold leading-snug">{playlist.name}</h3>
+                <h3 className="playlist-title line-clamp-2 break-words">{playlist.name}</h3>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
                   <span>{playlist.trackIds.length} 首</span>
                   <span>

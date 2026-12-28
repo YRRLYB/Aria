@@ -1,5 +1,6 @@
 import type { Track } from "@/data/music";
 import type { ProviderPlaylist } from "@/lib/api";
+import { neteasePlayback } from "./neteasePlayback";
 
 export const NETEASE_SNAPSHOT_STORAGE_KEY = "aria-netease-snapshot-v1";
 const snapshotVersion = 1;
@@ -43,7 +44,8 @@ function sanitizeTrack(value: unknown): Track | null {
   if (typeof track.id !== "string" || !track.id || typeof track.title !== "string") return null;
   return {
     id: track.id,
-    providerId: typeof track.providerId === "string" ? track.providerId : undefined,
+    ...neteasePlayback(track.id, typeof track.providerId === "string" ? track.providerId : undefined,
+      typeof track.streamUrl === "string" ? track.streamUrl : undefined),
     albumId: typeof track.albumId === "string" ? track.albumId : null,
     artistIds: Array.isArray(track.artistIds) ? track.artistIds.filter((id): id is string => typeof id === "string") : [],
     matchedLyric: typeof track.matchedLyric === "string" ? track.matchedLyric : null,
@@ -53,10 +55,6 @@ function sanitizeTrack(value: unknown): Track | null {
     duration: typeof track.duration === "string" ? track.duration : "--:--",
     quality: track.quality ?? "320K",
     source: "netease",
-    // Stream routes are stable provider URLs. Dropping them here made the
-    // restored library shadow fresh search results with an unplayable copy
-    // of the same track id.
-    streamUrl: typeof track.streamUrl === "string" ? track.streamUrl : undefined,
     coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : undefined,
     likedAt: typeof track.likedAt === "number" ? track.likedAt : null,
     bpm: typeof track.bpm === "number" ? track.bpm : null,

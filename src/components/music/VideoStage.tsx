@@ -12,6 +12,7 @@ function HtmlVideoStage({
   active,
   playing,
   volume,
+  playbackSpeed = 1,
   controlRef,
   onDuration,
   onEnded,
@@ -25,6 +26,7 @@ function HtmlVideoStage({
   active: boolean;
   playing: boolean;
   volume: number;
+  playbackSpeed?: number;
   controlRef: RefObject<VideoControl | null>;
   onDuration?: (seconds: number) => void;
   onEnded?: () => void;
@@ -46,6 +48,7 @@ function HtmlVideoStage({
     standaloneAudio,
     playing,
     volume,
+    playbackSpeed,
     controlRef,
     onDuration,
     onEnded,
@@ -74,6 +77,7 @@ export function VideoStage({
   active,
   playing,
   volume,
+  playbackSpeed = 1,
   controlRef,
   onDuration,
   onEnded,
@@ -92,6 +96,7 @@ export function VideoStage({
   active: boolean;
   playing: boolean;
   volume: number;
+  playbackSpeed?: number;
   controlRef: RefObject<VideoControl | null>;
   onDuration?: (seconds: number) => void;
   onEnded?: () => void;
@@ -128,6 +133,7 @@ export function VideoStage({
       active={active}
       playing={playing}
       volume={volume}
+      playbackSpeed={playbackSpeed}
       controlRef={controlRef}
       onDuration={onDuration}
       onEnded={onEnded}

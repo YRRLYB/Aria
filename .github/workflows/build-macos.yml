@@ -51,17 +51,8 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Prepare mpv
-        run: npm run ensure:mpv
-
-      - name: Build native addon
-        run: npm run build:native
-
-      - name: Build updater
-        run: npm run build:updater
-
-      - name: Build web and server
-        run: npm run build:web && npm run build:server
+      - name: Build desktop runtime and bundled plugins
+        run: npm run build:desktop
 
       - name: Package DMG
         run: npx electron-builder --config electron-builder.config.cjs --publish never --mac dmg --${{ matrix.arch }}

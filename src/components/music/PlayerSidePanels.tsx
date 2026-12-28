@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { motion } from "framer-motion";
-import { ArrowDown, ArrowUp, ListEnd, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ListEnd, Search, Trash2, X } from "@/components/icons/controls";
 import { AriaIcon } from "@/components/icons/aria";
 import { CopyableTrackText, CoverArt, EmptyState } from "@/components/music/shared";
 import { SourceLogo } from "@/components/music/SourceLogos";
@@ -14,6 +14,7 @@ import {
   colorWithAlpha,
   formatAudioDetail,
   getActiveLyricIndex,
+  readableForegroundForAccent,
   type CoverPalette,
 } from "@/lib/playerPresentation";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,11 @@ import { WordLyricText } from "./WordLyricText";
 import { getLyricStartTime } from "@/lib/lyricTiming";
 import { LyricContextMenu, type LyricContextMenuTarget } from "./LyricContextMenu";
 import { useTrackContextMenu } from "./TrackContextMenu";
+import { useVirtualRows } from "@/lib/virtualRows";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+
+const queueRowHeight = 88;
+
 export function QueueList({
   tracks,
   activeTrackId,
@@ -43,23 +49,33 @@ export function QueueList({
   const trackMenu = useTrackContextMenu();
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; position: "before" | "after" } | null>(null);
-  const displayTracks = useMemo(() => {
-    const firstTracks = tracks.slice(0, 24);
-    if (firstTracks.some((track) => track.id === activeTrackId)) return firstTracks;
-    const activeTrack = tracks.find((track) => track.id === activeTrackId);
-    return activeTrack ? [activeTrack, ...firstTracks.slice(0, 23)] : firstTracks;
-  }, [activeTrackId, tracks]);
-  const hiddenCount = Math.max(0, tracks.length - displayTracks.length);
+  const { container, containerRef, rows, totalHeight } = useVirtualRows({ count: tracks.length, rowHeight: queueRowHeight });
+  const activeIndex = useMemo(() => tracks.findIndex((track) => track.id === activeTrackId), [activeTrackId, tracks]);
+  useLayoutEffect(() => {
+    if (!container || activeIndex < 0) return;
+    const top = activeIndex * queueRowHeight;
+    const nextBottom = top + 2 * queueRowHeight;
+    if (top < container.scrollTop || nextBottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = Math.max(0, top - queueRowHeight);
+    }
+  }, [activeTrackId, activeIndex, container]);
 
   return (
-    <div className="aria-lyric-scroll no-scrollbar relative mt-4 flex-1 space-y-2 overflow-y-auto pb-4">
-      {displayTracks.map((track) => {
+    <div ref={containerRef} className="aria-scroll-fade-y no-scrollbar relative mt-4 min-h-0 flex-1 overflow-y-auto">
+      <div role="list" aria-label="播放队列" className="relative" style={{ height: totalHeight }}>
+      {rows.map(({ index, offsetTop }) => {
+        const track = tracks[index];
+        if (!track) return null;
         const draggable = Boolean(onReorder && track.id !== activeTrackId);
         const dropBefore = dropTarget?.id === track.id && dropTarget.position === "before";
         const dropAfter = dropTarget?.id === track.id && dropTarget.position === "after";
         return (
         <div
           key={track.id}
+          role="listitem"
+          aria-posinset={index + 1}
+          aria-setsize={tracks.length}
+          style={{ top: offsetTop, height: queueRowHeight - 8 }}
           data-track-context-row="true"
           draggable={draggable}
           onDragStart={(event) => {
@@ -97,28 +113,29 @@ export function QueueList({
           }}
           onContextMenu={(event) => trackMenu?.open(event, track, tracks)}
           className={cn(
-            "group relative flex w-full items-center rounded-2xl p-2 text-left transition hover:bg-white/65",
+            "group absolute left-0 flex w-full items-center rounded-2xl p-2 text-left transition-colors hover:bg-white/65",
             activeTrackId === track.id && "bg-white/75",
             draggedId === track.id && "opacity-45",
           )}
         >
           {dropBefore && <span aria-hidden="true" className="pointer-events-none absolute inset-x-3 top-0 h-0.5 rounded-full bg-violet-500" />}
           {dropAfter && <span aria-hidden="true" className="pointer-events-none absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-violet-500" />}
-          <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onPickTrack(track.id)}>
-            <CoverArt track={track} className="size-14 rounded-2xl" />
+          <button type="button" aria-current={activeTrackId === track.id ? "true" : undefined}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onPickTrack(track.id)}>
+            <CoverArt track={track} className="size-16 rounded-2xl" />
             <div className="min-w-0 flex-1">
               {/* Actions float above the row instead of reserving ~130px of
                   transparent width, so song names can use the full sidebar. */}
-              <p className="min-w-0 truncate text-sm font-semibold leading-5" title={track.title}>
+              <p className="min-w-0 truncate text-[15px] font-semibold leading-5" title={track.title}>
                 <CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText>
               </p>
-              <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
+              <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-neutral-500">
                 <SourceLogo source={track.source} className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">
                   <CopyableTrackText track={track} field="artist">{track.artist}</CopyableTrackText>
                 </span>
-                <span className="shrink-0 whitespace-nowrap text-neutral-400" title={formatAudioDetail(track)}>· {formatAudioDetail(track)}</span>
               </p>
+              <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--text-secondary)]" title={formatAudioDetail(track)}>{formatAudioDetail(track)}</p>
             </div>
             {activeTrackId === track.id && playing && (
               <AriaIcon name="playing" className="mr-1.5 size-4 shrink-0 text-[var(--accent)]" />
@@ -173,12 +190,8 @@ export function QueueList({
         </div>
         );
       })}
-      {hiddenCount > 0 && (
-        <div className="rounded-2xl bg-white/45 px-3 py-2 text-center text-xs text-neutral-500">
-          还有 {hiddenCount} 首，使用搜索快速定位
-        </div>
-      )}
-      {!tracks.length && <EmptyState text="暂无队列，先扫描本地目录或登录在线音源。" />}
+      </div>
+      {!tracks.length && <EmptyState text="播放一首歌后，待播歌曲会出现在这里。" />}
     </div>
   );
 }
@@ -221,7 +234,10 @@ export function PlayerSidePanel({
   onLyricCopied?: (message: string) => void;
 }) {
   return (
-    <aside className="glass aria-canvas-side-panel hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex">
+    <aside
+      className="player-side-panel glass aria-canvas-side-panel hidden min-h-0 min-w-0 flex-col rounded-[1.5rem] p-4 lg:flex"
+      style={{ "--side-accent": palette.primary, "--side-fg": readableForegroundForAccent(palette.primary) } as CSSProperties}
+    >
       <div className="flex items-center justify-between gap-3 border-b border-transparent pb-3">
         <h2 className="text-base font-semibold tracking-tight">{mode === "lyrics" ? (track.lyrics.some((line) => line.words?.length) && !mvLyricsUnavailable ? "逐字歌词" : "同步歌词") : "下一首"}</h2>
         <div className="flex rounded-full bg-neutral-950/[0.045] p-0.5">
@@ -229,7 +245,7 @@ export function PlayerSidePanel({
             type="button"
             className={cn(
               "relative rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96]",
-              mode === "lyrics" && "text-white",
+              mode === "lyrics" && "is-current",
             )}
             onClick={() => onModeChange("lyrics")}
           >
@@ -237,7 +253,7 @@ export function PlayerSidePanel({
               <motion.span
                 layoutId="aria-player-side-pill"
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full bg-neutral-950 shadow-sm"
+                className="player-side-pill absolute inset-0 rounded-full shadow-sm"
                 transition={{ type: "spring", stiffness: 460, damping: 36 }}
               />
             )}
@@ -247,7 +263,7 @@ export function PlayerSidePanel({
             type="button"
             className={cn(
               "relative rounded-full px-3 py-1.5 text-xs font-medium text-neutral-500 transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96]",
-              mode === "queue" && "text-white",
+              mode === "queue" && "is-current",
             )}
             onClick={() => onModeChange("queue")}
           >
@@ -255,7 +271,7 @@ export function PlayerSidePanel({
               <motion.span
                 layoutId="aria-player-side-pill"
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full bg-neutral-950 shadow-sm"
+                className="player-side-pill absolute inset-0 rounded-full shadow-sm"
                 transition={{ type: "spring", stiffness: 460, damping: 36 }}
               />
             )}
@@ -383,11 +399,12 @@ function SidebarLyrics({
   const showPlaceholderLyrics = !(track.source === "bilibili" && (!BILIBILI_LYRICS_ENABLED || track.lyricStatus !== "linked"));
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const manualScrollUntilRef = useRef(0);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (mvLyricsUnavailable || Date.now() < manualScrollUntilRef.current) return;
-    lineRefs.current[activeLyricIndex]?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeLyricIndex, mvLyricsUnavailable, track.id]);
+    lineRefs.current[activeLyricIndex]?.scrollIntoView({ block: "center", behavior: reducedMotion ? "instant" : "smooth" });
+  }, [activeLyricIndex, mvLyricsUnavailable, track.id, reducedMotion]);
 
   const holdManualScroll = () => {
     manualScrollUntilRef.current = Date.now() + 3500;
@@ -497,7 +514,7 @@ function SidebarLyrics({
         </div>
       ) : (
         <div
-          className="aria-lyric-scroll aria-scroll-fade-y no-scrollbar relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
+          className="player-lyrics-surface aria-lyric-scroll aria-scroll-fade-y no-scrollbar relative z-10 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
           onWheel={holdManualScroll}
           onTouchStart={holdManualScroll}
           onPointerDown={holdManualScroll}
@@ -509,7 +526,7 @@ function SidebarLyrics({
             const depthStyle: CSSProperties | undefined = active
               ? { backgroundColor: `${palette.primary}18` }
               : activeLyricIndex >= 0
-                ? { opacity: distance === 1 ? 0.72 : distance === 2 ? 0.48 : 0.28 }
+                ? { opacity: distance === 1 ? 0.82 : distance === 2 ? 0.68 : 0.56 }
                 : undefined;
             return (
               <button
@@ -539,7 +556,7 @@ function SidebarLyrics({
                 }}
               >
                 <span className="pt-0.5 text-xs font-medium tabular-nums text-neutral-400">{line.time}</span>
-                <span className={cn("min-w-0 whitespace-pre-wrap break-words leading-7 transition-[color,font-size,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]", active ? "text-2xl font-semibold" : "text-base")}>
+                <span className={cn("min-w-0 whitespace-pre-wrap break-words leading-7 transition-colors duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]", active ? "text-2xl font-semibold" : "text-base")}>
                   <WordLyricText line={line} active={active} playing={playing} color={palette.primary} />
                   {lyricDisplayMode === "bilingual" && line.translation && (
                     <span className={cn("mt-1 block text-sm font-medium leading-6", active ? "text-neutral-600" : "text-neutral-400")}>

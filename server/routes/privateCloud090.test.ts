@@ -542,7 +542,10 @@ describe("Aria v0.9.0 Private Cloud (OpenSubsonic + WebDAV), Backup Roaming & TU
         body: JSON.stringify({
           instanceId: davId,
           remotePath: "/Aria/.aria-backup.json",
-          snapshot: sampleSnapshot,
+          snapshot: {
+            ...sampleSnapshot,
+            modules: { preferences: { ...sampleSnapshot.modules.preferences, authorization: "sensitive-fixture" } },
+          },
         }),
       });
       expect(pushRes.status).toBe(200);

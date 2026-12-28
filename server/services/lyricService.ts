@@ -1,4 +1,4 @@
-import neteaseApi from "NeteaseCloudMusicApi";
+import { loadNeteaseApi } from "../clients/neteaseApi";
 import { withNeteaseIdentity } from "../clients/neteaseIdentity";
 import { readStore } from "../store";
 import { parseNeteaseLyrics, type NeteaseLyricBody } from "../utils/lyricParser";
@@ -10,6 +10,7 @@ export async function fetchNeteaseLyrics(songId: string | number) {
       ? store.neteaseCookie.trim()
       : null;
   const query = cookie ? { id: songId, cookie } : { id: songId };
+  const neteaseApi = await loadNeteaseApi();
   try {
     const response = await neteaseApi.lyric_new(await withNeteaseIdentity(query));
     const body = (response.body ?? {}) as NeteaseLyricBody;

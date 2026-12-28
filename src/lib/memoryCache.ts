@@ -1,7 +1,6 @@
 export const memoryLimits = {
   neteaseWarmup: 120,
   artistRequest: 80,
-  artistAvatarLookup: 256,
   artistAvatarCache: 256,
   localCoverWarmup: 120,
   artworkSyncing: 240,

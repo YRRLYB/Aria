@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  ChevronDown,
   Disc3,
   ListEnd,
   ListMusic,
@@ -8,7 +9,7 @@ import {
   LoaderCircle,
   Play,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import {
   api,
@@ -122,16 +123,16 @@ export function PlaylistDiscoveryCard({
     <button
       type="button"
       onClick={() => onPick(playlist)}
-      className="aria-flat-tile group flex min-w-0 items-center gap-3 rounded-2xl p-3 text-left"
+      className="playlist-tile group"
     >
       <DiscoveryArtwork
         src={playlist.coverUrl}
         name={playlist.name}
-        className="size-20 rounded-xl"
-        cacheSize={160}
+        className="playlist-art"
+        cacheSize={320}
       />
-      <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-sm font-semibold leading-relaxed group-hover:text-violet-700">
+      <span className="min-w-0 w-full">
+        <span className="playlist-title line-clamp-2">
           {playlist.name}
         </span>
         <span className="mt-1.5 block text-xs text-neutral-500">
@@ -154,16 +155,16 @@ export function AlbumDiscoveryCard({
     <button
       type="button"
       onClick={() => onPick(album)}
-      className="aria-flat-tile group flex min-w-0 items-center gap-3 rounded-2xl p-3 text-left"
+      className="playlist-tile group"
     >
       <DiscoveryArtwork
         src={album.coverUrl}
         name={album.name}
-        className="size-20 rounded-xl"
-        cacheSize={160}
+        className="playlist-art"
+        cacheSize={320}
       />
-      <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-sm font-semibold leading-relaxed group-hover:text-violet-700">
+      <span className="min-w-0 w-full">
+        <span className="playlist-title line-clamp-2">
           {album.name}
         </span>
         <span className="mt-1 block truncate text-xs text-neutral-500">
@@ -217,7 +218,7 @@ export function DiscoveryTrackRow({
             {String(index + 1).padStart(2, "0")}
           </span>
         )}
-        <CoverArt track={track} className="size-12 rounded-lg" />
+        <CoverArt track={track} className="size-14 rounded-xl" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">
             <CopyableTrackText track={track} field="title">
@@ -301,9 +302,10 @@ export function UserDetailSurface({
       <BackButton onBack={onBack} label="返回用户搜索" />
       <header className="aria-page-header my-4 flex shrink-0 items-center gap-5 pb-4">
         <ArtistAvatar
+          lookup={false}
           name={user.nickname}
           avatarUrl={user.avatarUrl}
-          className="size-20 rounded-full"
+          className="playlist-detail-art rounded-2xl"
         />
         <div className="min-w-0">
           <p className="text-xs text-neutral-400">网易云用户</p>
@@ -326,7 +328,7 @@ export function UserDetailSurface({
       <h2 className="mb-3 text-lg font-semibold">公开歌单</h2>
       <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
         <DiscoveryError error={error} onRetry={onRetry} />
-        <div className="mt-2 grid gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+        <div className="mt-2 playlist-shelf">
           {playlists.map((playlist) => (
             <PlaylistDiscoveryCard
               key={playlist.id}
@@ -378,12 +380,12 @@ export function AlbumDetailSurface({
     <section className="aria-page-shell flex h-full min-h-0 flex-col overflow-hidden rounded-[1.5rem] p-5 sm:p-7">
       <BackButton onBack={onBack} label="返回" />
       <div className="no-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-        <header className="aria-page-header flex items-center gap-6 pb-5">
+        <header className="aria-page-header detail-masthead">
           <DiscoveryArtwork
             src={album.coverUrl}
             name={album.name}
             cacheSize={512}
-            className="size-36 rounded-2xl"
+            className="playlist-detail-art rounded-2xl"
           />
           <div className="min-w-0 flex-1">
             <h1 className="break-words text-2xl font-semibold leading-snug sm:text-3xl">
@@ -405,7 +407,7 @@ export function AlbumDetailSurface({
                 : "发行日期未知"}{" "}
               · {tracks.length || album.trackCount || 0} 首
             </p>
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={!tracks.length}
@@ -431,7 +433,7 @@ export function AlbumDetailSurface({
         </header>
         {album.description && (
           <details className="aria-flat-well mt-5 rounded-xl px-4 py-3 text-sm text-neutral-600">
-            <summary className="cursor-pointer font-medium">专辑介绍</summary>
+            <summary className="flex cursor-pointer list-none items-center gap-2 font-medium"><ChevronDown className="size-4" />专辑介绍</summary>
             <p className="mt-3 whitespace-pre-line leading-7">
               {album.description}
             </p>

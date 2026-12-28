@@ -13,6 +13,7 @@ import {
   encodeMediaPacket,
   evaluateAriaRoomDrift,
   formatAriaBitrateKbps,
+  isAriaRoomHostOnline,
   mergeIncomingPlaybackState,
   normalizeAriaRoomCode,
   normalizePortableApiUrl,
@@ -436,7 +437,7 @@ describe("ariaRoomSync utilities", () => {
       },
       "host-1",
     );
-    expect(hostViewOfHostOnline.streamUrl).toBe("/api/providers/netease/stream/555");
+    expect(hostViewOfHostOnline.streamUrl).toBe("/api/providers/netease/tracks/555/stream");
   });
 
   it("canonicalizes aria-room tracks, prioritizes Bilibili VIP relay, and routes YouTube covers through guest proxy first when relay data exists", () => {
@@ -460,7 +461,7 @@ describe("ariaRoomSync utilities", () => {
     expect(canonicalTrackId(guestTrack)).toBe("netease:987654");
     const canonicalized = canonicalizeTrackForLibrary(guestTrack);
     expect(canonicalized.id).toBe("netease:987654");
-    expect(canonicalized.streamUrl).toBe("/api/providers/netease/stream/987654");
+    expect(canonicalized.streamUrl).toBe("/api/providers/netease/tracks/987654/stream");
 
     const ranked = rankRelayCandidates(
       [
@@ -579,5 +580,68 @@ describe("ariaRoomSync utilities", () => {
     expect(updated.playbackRate).toBe(2);
     expect(updated.playing).toBe(true);
     expect(updated.positionSec).toBe(25);
+  });
+
+  it("detects when the room host is offline or absent so guests can fall back to free local playback", () => {
+    const baseMember = {
+      peerId: "host-1",
+      nickname: "Host",
+      avatarUrl: null,
+      role: "host" as const,
+      joinedAt: 1,
+      connectedVia: "ws" as const,
+      shareEnabled: true,
+      capabilities: { netease: "vip" as const, qq: "none" as const, bilibili: "free" as const, youtube: "unreachable" as const },
+    };
+
+    expect(
+      isAriaRoomHostOnline({
+        active: true,
+        role: "guest",
+        networkMode: "cloudflare",
+        signalingState: "connected",
+        members: [{ ...baseMember, online: true, presence: "active" }],
+      }),
+    ).toBe(true);
+
+    expect(
+      isAriaRoomHostOnline({
+        active: true,
+        role: "guest",
+        networkMode: "cloudflare",
+        signalingState: "connected",
+        members: [{ ...baseMember, online: false, presence: "offline" }],
+      }),
+    ).toBe(false);
+
+    expect(
+      isAriaRoomHostOnline({
+        active: true,
+        role: "guest",
+        networkMode: "cloudflare",
+        signalingState: "connected",
+        members: [{ ...baseMember, peerId: "guest-1", role: "guest", online: true, presence: "active" }],
+      }),
+    ).toBe(false);
+
+    expect(
+      isAriaRoomHostOnline({
+        active: true,
+        role: "guest",
+        networkMode: "direct",
+        signalingState: "reconnecting",
+        members: [{ ...baseMember, online: true, presence: "active" }],
+      }),
+    ).toBe(false);
+
+    expect(
+      isAriaRoomHostOnline({
+        active: true,
+        role: "host",
+        networkMode: "cloudflare",
+        signalingState: "connected",
+        members: [],
+      }),
+    ).toBe(true);
   });
 });

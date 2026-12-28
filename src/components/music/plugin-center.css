@@ -1,0 +1,168 @@
+/* The store, installed extensions and developer tools share one desktop canvas. */
+.app-browse .app-view > .marketplace-page {
+  --store-line: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --store-card: color-mix(in srgb, var(--surface) 85%, var(--page));
+  --store-soft: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --store-muted: var(--text-secondary);
+  container: marketplace / inline-size;
+  padding-bottom: 34px;
+}
+.marketplace-page > * { flex-shrink: 0; min-width: 0; }
+.marketplace-page > .aria-page-header {
+  position: sticky;
+  top: -1px;
+  z-index: 10;
+  padding: 4px 0 18px;
+  background: var(--page);
+}
+.marketplace-page .settings-segment { display: flex; gap: 3px; padding: 4px; border: 1px solid var(--store-line); background: var(--store-soft); }
+.marketplace-page .settings-segment-item, .catalog-categories button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding-inline: 15px;
+  font-size: 14px;
+  font-weight: 540;
+  white-space: nowrap;
+  color: var(--store-muted);
+}
+.marketplace-page .settings-segment-item.is-active, .marketplace-page .catalog-categories [aria-pressed=true] {
+  background: var(--text-primary);
+  color: var(--page);
+}
+.catalog-sections { display: grid; gap: 24px; }
+.catalog-toolbar, .community-intro, .workbench-templates, .bench-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.catalog-categories { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.catalog-toolbar .relative { width: clamp(230px, 24cqi, 345px); }
+.catalog-toolbar input { font-size: 14px; height: 37px; border-radius: 999px; }
+.catalog-section h2 { font-size: 20px; font-weight: 635; letter-spacing: -.025em; color: var(--text-primary); }
+.catalog-section h2 + span { font-size: 14px; }
+.catalog-section > div:first-child:not(.catalog-grid) { margin-bottom: 12px; padding: 0; }
+.catalog-grid, .community-showcase {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.aria-stage .marketplace-page :is(.catalog-item, .aria-plugin-card) {
+  min-width: 0;
+  background: var(--store-card);
+  border-radius: 18px;
+  border: 1px solid var(--store-line);
+  padding: 16px 18px;
+  box-shadow: 0 4px 15px -11px rgb(13 20 42 / .13);
+}
+.catalog-item .plugin-emblem { display: grid; place-items: center; flex: none; width: 60px; aspect-ratio: 1; background: var(--store-soft); border-radius: 17px; }
+.catalog-item .catalog-identity { min-height: 63px; }
+.catalog-item .catalog-identity p { text-wrap: pretty; white-space: normal; overflow: visible; line-height: 1.5; }
+.catalog-item > div:first-child > div button { min-width: 68px; min-height: 35px; font-size: 14px; }
+.catalog-item > div:nth-child(2) { font-size: 14px; line-height: 1.6; }
+.catalog-item > div:nth-child(2) .truncate { white-space: normal; font-size: 13px; }
+.catalog-item[data-expanded=true], .aria-stage .marketplace-page .catalog-item:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.catalog-permissions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.catalog-permissions span:not(:first-child) { font-size: 12px; border-radius: 6px; padding: 2px 7px; background: var(--store-soft); overflow-wrap: anywhere; }
+.marketplace-page .aria-plugin-card p.text-xs { font-size: 13px; }
+.marketplace-page .aria-plugin-card button { font-size: 13px; }
+.community-intro h2 { font-size: 20px; }
+.community-intro p { font-size: 14px; }
+.community-intro button { padding: 0 16px; height: 37px; background: var(--accent-soft); color: var(--accent); }
+.community-page .aria-plugin-card pre { overflow: auto; max-height: 300px; white-space: pre-wrap; }
+.marketplace-page code { overflow-wrap: anywhere; }
+.aria-stage .marketplace-page .aria-plugin-card:has(pre) { min-width: 0; }
+.aria-stage .marketplace-page .aria-plugin-card pre { max-width: 100%; }
+.marketplace-page .installed-extensions:empty { display: none; }
+.workbench { display: grid; gap: 17px; }
+.workbench-templates button, .bench-note button { font-size: 14px; }
+.workbench-grid {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 1fr);
+  gap: 18px;
+}
+.bench-editor, .bench-inspector {
+  min-width: 0;
+  border-radius: 18px;
+  border: 1px solid var(--store-line);
+  overflow: hidden;
+}
+.bench-editor { display: flex; flex-direction: column; background: #181a28; color: #f1efff; }
+.bench-editor header, .bench-editor footer, .bench-run {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.bench-editor header { background: #232539; padding: 9px 15px; font-size: 14px; }
+.bench-editor header button { width: 33px; height: 33px; border-radius: 9px; display: grid; place-items: center; }
+.bench-editor header button:hover { background: #ffffff20; }
+.bench-editor :is(header button,footer) svg { width: 17px; height: 17px; }
+.bench-editor textarea, .bench-inspector textarea, .bench-output {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.58;
+  font-variant-ligatures: none;
+  resize: none;
+  width: 100%;
+  tab-size: 2;
+}
+.bench-editor textarea {
+  flex: 1;
+  height: 0;
+  min-height: 280px;
+  padding: 16px;
+  white-space: pre;
+  background: #181a28;
+  color: #e1e2fb;
+  caret-color: #b4e5dd;
+  scrollbar-color: #555774 transparent;
+}
+.bench-editor textarea:focus-visible { outline: 1px solid #938ad4; outline-offset: -1px; }
+.bench-editor footer { background: #232539; padding: 11px 16px; font-size: 12px; color: #c9cae8; }
+.bench-editor footer svg { color: #88dac8; }
+.bench-editor footer span { margin-left: auto; }
+.bench-inspector { display: grid; align-content: start; gap: 11px; background: var(--store-card); padding: 16px; font-size: 14px; }
+.bench-methods { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
+.bench-methods button { border-radius: 10px; padding: 7px 3px; background: var(--store-soft); font-weight: 540; font-size: 13px; }
+.bench-methods button[aria-pressed=true] { background: var(--text-primary); color: var(--page); }
+.bench-signature > code, .bench-api-reference h3 + code { font-size: 14px; font-weight: 620; }
+.bench-signature p, .bench-api-reference p, .bench-note p { margin-block: 4px; font-size: 13px; color: var(--store-muted); line-height: 1.55; }
+.bench-run > strong { flex: 1; }
+.bench-run button { min-width: 90px; }
+.bench-inspector textarea, .bench-output, .bench-error {
+  border: 1px solid var(--store-line);
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: var(--store-soft);
+  overflow: auto;
+  color: var(--text-primary);
+}
+.bench-output, .bench-error { min-height: 88px; max-height: clamp(95px, 17dvh, 220px); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.bench-error { background: #eb586211; color: #c83350; }
+html.dark .bench-error { color: #ff97ad; }
+.bench-note { gap: 4px; }
+.bench-note p { flex: 1 1 340px; }
+.bench-api-reference { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(320px,100%),1fr)); gap: 12px; }
+.bench-api-reference section { padding: 14px; background: var(--store-soft); border-radius: 13px; }
+.bench-api-reference h3 { font-size: 16px; margin-bottom: 6px; font-weight: 620; }
+@container marketplace (min-width: 1200px) {
+  .community-showcase { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@container marketplace (max-width: 920px) {
+  .marketplace-page .settings-segment-item { padding-inline: 10px; }
+  .aria-stage .marketplace-page .catalog-item { padding: 12px; }
+  .catalog-item .plugin-emblem { width: 47px; border-radius: 12px; }
+}
+@container marketplace (max-width: 760px) {
+  .workbench-grid, .catalog-grid, .community-showcase { grid-template-columns: minmax(0,1fr); }
+  .bench-editor textarea { min-height: 320px; }
+}
+@media (hover:hover) {
+  .aria-stage .marketplace-page .catalog-item:hover { background-color: color-mix(in srgb,var(--store-card) 94%,var(--accent)); }
+  .catalog-categories button[aria-pressed=false]:hover, .bench-methods button[aria-pressed=false]:hover { background: var(--canvas-wash-hover); }
+}

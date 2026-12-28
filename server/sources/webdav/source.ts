@@ -5,7 +5,7 @@ import { getPrivateCloudInstance, listEnabledPrivateCloudInstances } from "../pr
 import { getWebdavFileText, testWebdavConnection } from "./client";
 import { getWebdavIndexDb, type WebdavTrackRow } from "./db";
 import { webdavManifest } from "./manifest";
-import { buildWebdavBasicAuthHeader, buildWebdavRemoteUrl, fetchWebdavWithAuthStrip } from "./proxy";
+import { buildWebdavBasicAuthHeader, buildWebdavRemoteUrl } from "./proxy";
 import { getPrivateCloudPassword } from "../privateCloudStore";
 
 function qualityFromWebdavRow(row: WebdavTrackRow): ProviderTrack["quality"] {
@@ -114,12 +114,12 @@ export const webdavSource: MusicSource = {
           : formatLower === "flac" || formatLower === "wav" || formatLower === "alac"
             ? "lossless"
             : "exhigh",
-      fetcher: (targetUrl, init) =>
-        fetchWebdavWithAuthStrip(targetUrl, authHeader, {
-          method: init?.method,
-          headers: (init?.headers as Record<string, string>) ?? {},
-          signal: init?.signal ?? undefined,
-        }),
+      headers: {
+        "User-Agent": "Aria/0.9.0",
+        ...(authHeader ? { Authorization: authHeader } : {}),
+      },
+      egress: "direct",
+      stripAuthOnRedirect: true,
     };
   },
 

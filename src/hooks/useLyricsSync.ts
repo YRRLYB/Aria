@@ -23,6 +23,7 @@ export function useLyricsSync(options: {
   const activeTrackRef = useRef(options.activeTrack);
   activeTrackRef.current = options.activeTrack;
   const lyricSyncingRef = useRef<Set<string>>(new Set());
+  const failedLocalBindRef = useRef<Set<string>>(new Set());
   const lyricEnrichmentRefreshRef = useRef<Set<string>>(new Set());
   // 首曲恢复/冷启动时后端可能还没就绪，歌词请求会失败一次。以前失败后
   // 没有重试，用户看到的就是“第一首歌没歌词”。这里对同一首歌最多重试 3 次。
@@ -38,10 +39,15 @@ export function useLyricsSync(options: {
     return matchedLocal ? canonicalTrackId(matchedLocal) : trackId;
   }
 
-  function applyLyricsToTrack(trackId: string, lyrics: Track["lyrics"], candidateId?: string) {
+  function applyLyricsToTrack(
+    trackId: string,
+    lyrics: Track["lyrics"],
+    candidateId?: string,
+    explicitBindingKey?: string,
+  ) {
     const normalized = normalizeBilingualLyrics(lyrics);
     if (!normalized.length) return;
-    const bindingKey = resolveBindingKey(trackId);
+    const bindingKey = explicitBindingKey || resolveBindingKey(trackId);
     if (candidateId) {
       lyricBindingsRef.current = { ...lyricBindingsRef.current, [bindingKey]: candidateId };
       setLyricBindings((current) => ({ ...current, [bindingKey]: candidateId }));
@@ -68,13 +74,14 @@ export function useLyricsSync(options: {
   async function acquireLyricsForTrack(track: Track): Promise<"applied" | "empty" | "unavailable"> {
     const bindingKey = canonicalTrackId(track);
     const binding = lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id];
+    const bindingUnchanged = () =>
+      (lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id]) === binding;
     if (binding) {
       const result = await api.bindLyric(bindingKey, binding, binding);
-      const latestBinding = lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id];
-      if (!result.accepted || latestBinding !== binding) return "unavailable";
+      if (!result.accepted || !bindingUnchanged()) return "unavailable";
       const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
       if (normalized.length) {
-        applyLyricsToTrack(track.id, normalized);
+        applyLyricsToTrack(track.id, normalized, undefined, bindingKey);
         return "applied";
       }
       if (track.source === "local" || track.source === "youtube") {
@@ -87,9 +94,10 @@ export function useLyricsSync(options: {
     if (track.source === "qq" || track.source === "subsonic" || track.source === "webdav") {
       if (!providerId) return "unavailable";
       const result = await api.getSourceLyrics(track.source, providerId);
+      if (!bindingUnchanged()) return "unavailable";
       const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
       if (normalized.length) {
-        applyLyricsToTrack(track.id, normalized);
+        applyLyricsToTrack(track.id, normalized, undefined, bindingKey);
         return "applied";
       }
       markLyricsMissing(track.id);
@@ -98,9 +106,10 @@ export function useLyricsSync(options: {
     if (track.source === "bilibili") {
       if (!BILIBILI_LYRICS_ENABLED || !providerId) return "unavailable";
       const result = await api.getSourceLyrics("bilibili", providerId);
+      if (!bindingUnchanged()) return "unavailable";
       const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
       if (normalized.length) {
-        applyLyricsToTrack(track.id, normalized);
+        applyLyricsToTrack(track.id, normalized, undefined, bindingKey);
         return "applied";
       }
       markLyricsMissing(track.id);
@@ -109,30 +118,33 @@ export function useLyricsSync(options: {
     if (track.source === "netease") {
       if (!providerId) return "unavailable";
       const result = await api.getNeteaseLyrics(providerId);
+      if (!bindingUnchanged()) return "unavailable";
       const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
       if (normalized.length) {
-        applyLyricsToTrack(track.id, normalized);
+        applyLyricsToTrack(track.id, normalized, undefined, bindingKey);
         return "applied";
       }
       try {
         const searchInput = { title: track.title, artist: track.artist, album: track.album };
         const candidates = await api.searchLyrics(searchInput);
         const best = selectAutomaticMetadataCandidate(searchInput, candidates.candidates);
-        if (best && !(lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id])) {
+        if (best && bindingUnchanged() && !(lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id])) {
           const bound = await api.bindLyric(bindingKey, best.id, null);
           const boundNormalized = Array.isArray(bound.lyrics) ? normalizeBilingualLyrics(bound.lyrics) : [];
           if (
             bound.accepted &&
             boundNormalized.length &&
+            bindingUnchanged() &&
             !(lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id])
           ) {
-            applyLyricsToTrack(track.id, boundNormalized, best.id);
+            applyLyricsToTrack(track.id, boundNormalized, best.id, bindingKey);
             return "applied";
           }
         }
       } catch {
         // Cross-source fallback is best-effort; confirmed empty primary still resolves cleanly.
       }
+      if (!bindingUnchanged()) return "unavailable";
       markLyricsMissing(track.id);
       return "empty";
     }
@@ -142,13 +154,14 @@ export function useLyricsSync(options: {
         ? cleanYoutubeTrackQuery(track)
         : { title: track.title, artist: track.artist, album: track.album };
       const candidates = await api.searchLyrics(searchInput);
+      if (!bindingUnchanged()) return "unavailable";
       const best = selectAutomaticMetadataCandidate(searchInput, candidates.candidates);
-      if (!best || (lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id]) !== binding) {
-        if (!best) markLyricsMissing(track.id);
-        return best ? "unavailable" : "empty";
+      if (!best) {
+        markLyricsMissing(track.id);
+        return "empty";
       }
       const result = await api.bindLyric(bindingKey, best.id, binding ?? null);
-      if (!result.accepted || (lyricBindingsRef.current[bindingKey] ?? lyricBindingsRef.current[track.id]) !== binding) {
+      if (!result.accepted || !bindingUnchanged()) {
         return "unavailable";
       }
       const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
@@ -156,7 +169,7 @@ export function useLyricsSync(options: {
         markLyricsMissing(track.id);
         return "empty";
       }
-      applyLyricsToTrack(track.id, normalized, best.id);
+      applyLyricsToTrack(track.id, normalized, best.id, bindingKey);
       return "applied";
     }
     return "unavailable";
@@ -168,21 +181,31 @@ export function useLyricsSync(options: {
 
   useEffect(() => {
     const boundTracks = options.localTracks
-      .filter((track) => lyricBindings[track.id] && !hasSyncedLyrics(track) && !lyricSyncingRef.current.has(track.id))
+      .filter((track) => {
+        const binding = lyricBindings[track.id];
+        if (!binding || hasSyncedLyrics(track) || lyricSyncingRef.current.has(track.id)) return false;
+        return !failedLocalBindRef.current.has(`${track.id}:${binding}`);
+      })
       .slice(0, 8);
     if (!boundTracks.length) return;
 
     boundTracks.forEach((track) => {
       const binding = lyricBindings[track.id];
+      const attemptKey = `${track.id}:${binding}`;
       lyricSyncingRef.current.add(track.id);
       api
         .bindLyric(track.id, binding, binding)
         .then((result) => {
           if (!result.accepted || lyricBindingsRef.current[track.id] !== binding) return;
-          applyLyricsToTrack(track.id, result.lyrics);
+          const normalized = Array.isArray(result.lyrics) ? normalizeBilingualLyrics(result.lyrics) : [];
+          if (!normalized.length) {
+            failedLocalBindRef.current.add(attemptKey);
+            return;
+          }
+          applyLyricsToTrack(track.id, normalized, undefined, canonicalTrackId(track));
         })
         .catch(() => {
-          // Keep using cached placeholder if rebinding fails.
+          failedLocalBindRef.current.add(attemptKey);
         })
         .finally(() => {
           lyricSyncingRef.current.delete(track.id);

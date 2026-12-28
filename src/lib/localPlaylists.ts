@@ -1,7 +1,28 @@
-import type { Track } from "@/data/music";
+import type { PluginTrackSource, Track } from "@/data/music";
 import { createCachedQueueSnapshots } from "@/lib/playerPresentation";
 
+/**
+ * Extracts the canonical source prefix from either 2-segment built-in IDs
+ * (`netease:123`) or 3-segment plugin IDs (`plugin:lx-demo:song:123`).
+ */
+export function parseSourceFromTrackId(trackId: string): Track["source"] {
+  if (trackId.startsWith("plugin:")) {
+    const secondColon = trackId.indexOf(":", "plugin:".length);
+    if (secondColon > "plugin:".length) {
+      return trackId.slice(0, secondColon) as PluginTrackSource;
+    }
+  }
+  const firstColon = trackId.indexOf(":");
+  if (firstColon > 0) {
+    return trackId.slice(0, firstColon) as Track["source"];
+  }
+  return "local";
+}
+
 export const LOCAL_PLAYLISTS_STORAGE_KEY = "aria-local-playlists-v1";
+// A playlist is durable. Its remote entries must outlive the much shorter
+// restore queue even when a provider hasn't populated the library yet.
+const maxPlaylistTracks = 20_000;
 
 /**
  * A referenced platform playlist (currently Bilibili favourite folders and
@@ -23,7 +44,7 @@ export type SuperMixStrategy = "interleave" | "shuffle" | "sequential";
 
 export type SuperMixSourceRef = {
   key: string;
-  source: "local" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | PluginTrackSource;
   playlistId: string;
   name: string;
   coverUrl?: string | null;
@@ -102,7 +123,7 @@ export function createLocalPlaylist(
 export function createPlaylistTrackSnapshots(tracks: Track[]): Record<string, Track> {
   const remote = tracks.filter((track) => track.source !== "local");
   if (!remote.length) return {};
-  return Object.fromEntries(createCachedQueueSnapshots(remote).map((track) => [track.id, track]));
+  return Object.fromEntries(createCachedQueueSnapshots(remote, maxPlaylistTracks).map((track) => [track.id, track]));
 }
 
 function sanitizeSnapshots(value: unknown, trackIds: Set<string>): Record<string, Track> | undefined {
@@ -112,6 +133,7 @@ function sanitizeSnapshots(value: unknown, trackIds: Set<string>): Record<string
   );
   const compact = createCachedQueueSnapshots(
     candidates.filter((track) => typeof track.id === "string" && trackIds.has(track.id)),
+    maxPlaylistTracks,
   );
   return compact.length ? Object.fromEntries(compact.map((track) => [track.id, track])) : undefined;
 }
@@ -206,7 +228,7 @@ export function sanitizeLocalPlaylists(value: unknown): LocalPlaylist[] {
     if (typeof candidate.id !== "string" || !candidate.id || typeof candidate.name !== "string") return [];
     const now = Date.now();
     const trackIds = Array.isArray(candidate.trackIds)
-      ? [...new Set(candidate.trackIds.filter((id): id is string => typeof id === "string" && Boolean(id)))].slice(0, 20_000)
+      ? [...new Set(candidate.trackIds.filter((id): id is string => typeof id === "string" && Boolean(id)))].slice(0, maxPlaylistTracks)
       : [];
     const trackSnapshots = sanitizeSnapshots(candidate.trackSnapshots, new Set(trackIds));
     const remoteRef = sanitizeRemoteRef(candidate.remoteRef);
@@ -245,7 +267,7 @@ export function mergeReferenceSync(
     .filter((trackId) => !syncedIds.has(trackId))
     .filter((trackId) => {
       const snapshot = playlist.trackSnapshots?.[trackId];
-      const source = snapshot?.source ?? (trackId.split(":")[0] as Track["source"]);
+      const source = snapshot?.source ?? parseSourceFromTrackId(trackId);
       return source !== "bilibili";
     });
   const manualSnapshots = manualTracks.length && playlist.trackSnapshots
@@ -322,18 +344,4 @@ export function mergePlaylistTrackIds(
   return position === "top" ? [...newOnly, ...existingIds] : [...existingIds, ...newOnly];
 }
 
-export function resolveLocalPlaylistTracks(playlist: LocalPlaylist | null | undefined, tracks: Track[]) {
-  if (!playlist) return [];
-  const liveById = new Map(tracks.map((track) => [track.id, track]));
-  const snapshotsById = new Map(
-    (playlist.trackSnapshots ? Object.values(playlist.trackSnapshots) : []).map((track) => [track.id, track]),
-  );
-  return playlist.trackIds.flatMap((id) => {
-    const live = liveById.get(id);
-    const cached = snapshotsById.get(id);
-    // Prefer a playable copy, but keep a metadata-only live row so unavailable
-    // songs remain visible instead of silently disappearing from the playlist.
-    const track = live?.streamUrl ? live : cached?.streamUrl ? cached : live ?? cached;
-    return track ? [track] : [];
-  });
-}
+export { indexPlaylistTracks, resolveLocalPlaylistTracks } from "./playlistIndex";

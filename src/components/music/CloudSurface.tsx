@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Cloud, HardDrive, ListEnd, LoaderCircle, Play, RefreshCw } from "lucide-react";
+import { Cloud, HardDrive, ListEnd, LoaderCircle, Play, RefreshCw } from "@/components/icons/controls";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import type { Track } from "@/data/music";
@@ -28,7 +28,7 @@ export function CloudSurface({
   const [pendingTrackId, setPendingTrackId] = useState<string | null>(null);
   const [playError, setPlayError] = useState<string | null>(null);
   const [failedTrack, setFailedTrack] = useState<Track | null>(null);
-  const virtual = useVirtualRows({ count: visibleTracks.length, rowHeight: 72, overscan: 8 });
+  const virtual = useVirtualRows({ count: visibleTracks.length, rowHeight: 80, overscan: 8 });
   const metadata = useMemo(() => new Map(items.map((item) => [`netease:${item.track.id}`, item])), [items]);
   const searching = Boolean(query.trim());
   const progress = maxSize && size != null ? Math.min(100, Math.max(0, size / maxSize * 100)) : null;
@@ -165,7 +165,7 @@ export function CloudSurface({
                       }
                     }}
                     className={cn(
-                      "aria-flat-row absolute left-0 right-0 grid h-[64px] grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_minmax(7rem,0.45fr)_auto] items-center gap-3 rounded-xl px-3 text-left",
+                      "aria-flat-row absolute left-0 right-0 grid h-[76px] grid-cols-[1.75rem_3.5rem_minmax(0,1fr)_minmax(7rem,0.45fr)_auto] items-center gap-3 rounded-xl px-3 text-left",
                       activeTrackId === track.id && "is-current",
                     )}
                     style={{ top: offsetTop }}
@@ -173,7 +173,7 @@ export function CloudSurface({
                     <span className="flex justify-center text-xs text-neutral-400 tabular-nums">
                       {pending ? <LoaderCircle className="size-4 animate-spin" /> : String(index + 1).padStart(2, "0")}
                     </span>
-                    <CoverArt track={track} className="size-11 rounded-lg" />
+                    <CoverArt track={track} className="size-14 rounded-xl" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold">
                         <CopyableTrackText track={track} field="title">{track.title}</CopyableTrackText>

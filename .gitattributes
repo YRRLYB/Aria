@@ -1,0 +1,3 @@
+# Keep Node entry points portable. A CR left after a shebang breaks Vitest's ESM transform.
+*.mjs text eol=lf
+*.mp4 binary

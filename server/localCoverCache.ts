@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseFile } from "music-metadata";
 import type { ScannedTrack } from "./types";
@@ -23,14 +23,26 @@ localCoverPruneTimer.unref?.();
 
 const pendingCovers = new Map<string, Promise<CachedLocalCover>>();
 
+async function localArtwork(track: ScannedTrack) {
+  const name = track.localArtwork;
+  if (!name || name !== path.basename(name) || /[\\/:]/.test(name) || !/\.(png|jpe?g|webp)$/i.test(name)) return null;
+  const directory = path.dirname(track.path);
+  const image = path.join(directory, name);
+  const info = await lstat(image);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024 ||
+      path.dirname(await realpath(image)) !== await realpath(directory)) return null;
+  return { image, stamp: image + ":" + info.size + ":" + info.mtimeMs };
+}
+
 export async function readOrExtractLocalCover(track: ScannedTrack, size?: 320 | 768): Promise<CachedLocalCover> {
   if (track.mediaKind === "audio-cd") throw new HttpError(404, "Cover art not found", "COVER_NOT_FOUND");
 
   const fileStat = await stat(track.path);
-  const cacheKey = createHash("sha1").update(`${track.path}:${fileStat.mtimeMs}:${fileStat.size}`).digest("hex") + (size ? `-${size}` : "");
+  const art = track.localArtwork ? await localArtwork(track).catch(() => null) : null;
+  const cacheKey = createHash("sha1").update(art?.stamp ?? `${track.path}:${fileStat.mtimeMs}:${fileStat.size}`).digest("hex") + (size ? `-${size}` : "");
   const pending = pendingCovers.get(cacheKey);
   if (pending) return pending;
-  const request = loadCover(track, cacheKey, size);
+  const request = loadCover(track, cacheKey, size, art?.image);
   pendingCovers.set(cacheKey, request);
   try {
     return await request;
@@ -39,7 +51,7 @@ export async function readOrExtractLocalCover(track: ScannedTrack, size?: 320 | 
   }
 }
 
-async function loadCover(track: ScannedTrack, cacheKey: string, size?: 320 | 768): Promise<CachedLocalCover> {
+async function loadCover(track: ScannedTrack, cacheKey: string, size?: 320 | 768, image?: string): Promise<CachedLocalCover> {
   const cachedPath = path.join(localCoverCacheDir, `${cacheKey}.img`);
   const cachedMetaPath = path.join(localCoverCacheDir, `${cacheKey}.json`);
 
@@ -53,7 +65,17 @@ async function loadCover(track: ScannedTrack, cacheKey: string, size?: 320 | 768
 
   let body: Buffer;
   let contentType: string;
-  if (size) {
+  if (image) {
+    // Return decoded raster images only, never arbitrary file contents.
+    const pixels = await readFile(image);
+    const signature = pixels.toString("hex", 0, 4);
+    if (!(signature.startsWith("ffd8ff") || signature === "89504e47" ||
+        (signature === "52494646" && pixels.toString("ascii", 8, 12) === "WEBP"))) {
+      throw new HttpError(404, "不支持的本地封面", "COVER_NOT_FOUND");
+    }
+    body = await createCoverThumbnail(pixels, size ?? 768);
+    contentType = "image/webp";
+  } else if (size) {
     const original = await readOrExtractLocalCover(track);
     try {
       body = await createCoverThumbnail(original.body, size);

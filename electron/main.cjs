@@ -8,6 +8,8 @@ const path = require("node:path");
 const tls = require("node:tls");
 const zlib = require("node:zlib");
 const { createLogger, serializeError } = require("./logger.cjs");
+const { attachDesktopSession, lockDesktopNavigation } = require("./desktopSession.cjs");
+const { readProfileAuth, sealProfileAuth } = require("./profileSecrets.cjs");
 const { MpvAudioEngine } = require("./mpvEngine.cjs");
 const { buildQqLoginCookie } = require("./qqLoginCookies.cjs");
 const {
@@ -58,6 +60,7 @@ const nativeIconicThumbnailEnabled = process.platform === "win32" && process.env
 
 const apiPort = Number(process.env.ARIA_API_PORT || process.env.MUSICBOX_API_PORT || 3636);
 const apiBase = `http://127.0.0.1:${apiPort}`;
+const desktopSession = crypto.randomBytes(32).toString("hex");
 
 let mainWindow = null;
 let desktopLyricsWindow = null;
@@ -105,7 +108,10 @@ let windowMaterial = "default";
 const taskbarRetryTimers = new Set();
 let lastTaskbarClipLogKey = "";
 let taskbarButtonCreatedEver = false;
+let taskbarButtonPendingCreate = false;
 let lastIconicBitmap = null;
+let backgroundTrimTimer = null;
+let backgroundTrimInterval = null;
 // Taskbar hover preview: clip the window thumbnail to the current cover art.
 // Electron BrowserWindow rectangles and renderer getBoundingClientRect() both
 // use device-independent/CSS pixels. setThumbarButtons drops an existing
@@ -254,6 +260,9 @@ function ensureWindowsTaskbarPreviewPolicy() {
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=192 --optimize-for-size --expose-gc");
 app.commandLine.appendSwitch("enable-features", "MediaSessionService");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+app.commandLine.appendSwitch("media-cache-size", "16777216");
+app.commandLine.appendSwitch("disk-cache-size", "67108864");
+app.commandLine.appendSwitch("renderer-process-limit", "2");
 // Aria is a mainland-first NetEase client. The app session is switched to
 // direct network once Electron is ready (configureDirectNetwork), because a
 // stale system proxy made artwork and the first library refresh appear frozen.
@@ -294,8 +303,14 @@ function scheduleNativeAudioRecovery(reason, delayMs = 900) {
 function attachPowerRecoveryHandlers() {
   if (powerRecoveryAttached) return;
   powerRecoveryAttached = true;
-  powerMonitor.on("resume", () => scheduleNativeAudioRecovery("system-resume", 1100));
-  powerMonitor.on("unlock-screen", () => scheduleNativeAudioRecovery("unlock-screen", 700));
+  powerMonitor.on("resume", () => {
+    scheduleNativeAudioRecovery("system-resume", 1100);
+    if (process.platform === "win32") scheduleTaskbarSync("resume");
+  });
+  powerMonitor.on("unlock-screen", () => {
+    scheduleNativeAudioRecovery("unlock-screen", 700);
+    if (process.platform === "win32") scheduleTaskbarSync("unlock-screen");
+  });
   powerMonitor.on("suspend", () => writeLog("native-audio.log", "system suspend"));
 }
 
@@ -387,7 +402,7 @@ function readRemoteAccessFile() {
 function writeRemoteAccessFile(config) {
   const file = remoteAccessFilePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(config, null, 2), "utf8");
+  fs.writeFileSync(file, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 }
 
 function lanAddresses() {
@@ -454,6 +469,8 @@ function directBackendEnvironment() {
     ARIA_API_PORT: String(apiPort),
     MUSICBOX_API_PORT: String(apiPort),
     ARIA_DATA_DIR: path.join(app.getPath("userData"), "data"),
+    ARIA_DESKTOP_SESSION: desktopSession,
+    ARIA_PURE_CORE: process.env.ARIA_PURE_CORE ?? "1",
   };
   // The backend performs NetEase requests directly. Strip inherited proxy
   // variables as well as the Chromium switch above so a stale system proxy
@@ -487,6 +504,8 @@ async function startBackend() {
       process.env.ARIA_API_PORT = env.ARIA_API_PORT;
       process.env.MUSICBOX_API_PORT = env.MUSICBOX_API_PORT;
       process.env.ARIA_DATA_DIR = env.ARIA_DATA_DIR;
+      process.env.ARIA_DESKTOP_SESSION = env.ARIA_DESKTOP_SESSION;
+      process.env.ARIA_PURE_CORE = env.ARIA_PURE_CORE;
       for (const key of Object.keys(process.env)) {
         if (/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)) delete process.env[key];
       }
@@ -541,6 +560,80 @@ function showWindow() {
   mainWindow.focus();
   sendWindowVisibility(true);
   sendWindowFocus(true);
+}
+
+function cancelBackgroundMemoryTrim() {
+  if (backgroundTrimTimer) {
+    clearTimeout(backgroundTrimTimer);
+    backgroundTrimTimer = null;
+  }
+  if (backgroundTrimInterval) {
+    clearInterval(backgroundTrimInterval);
+    backgroundTrimInterval = null;
+  }
+}
+
+function runBackgroundMemoryTrim(reason = "background") {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isVisible() && !mainWindow.isMinimized()) return;
+
+  try {
+    if (mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send("aria:purge-memory");
+    }
+  } catch {
+    // Ignore renderer purge failures.
+  }
+
+  const trimBackend = typeof globalThis.__ariaTrimMemory === "function"
+    ? Promise.resolve(globalThis.__ariaTrimMemory()).catch(() => undefined)
+    : Promise.resolve();
+
+  void trimBackend.finally(() => {
+    try {
+      if (typeof global.gc === "function") global.gc();
+    } catch {
+      // Optional V8 GC hook.
+    }
+    if (process.platform !== "win32" || typeof iconicThumbAddon?.trimWorkingSet !== "function") return;
+    // Wait briefly so renderer webFrame.clearCache() and GC release pages
+    // before asking Windows to trim idle working sets.
+    const settleTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isVisible() && !mainWindow.isMinimized()) return;
+      try {
+        iconicThumbAddon.trimWorkingSet(process.pid);
+        const metrics = typeof app.getAppMetrics === "function" ? app.getAppMetrics() : [];
+        let trimmedCount = 1;
+        for (const metric of metrics) {
+          if (!metric?.pid || metric.pid === process.pid) continue;
+          const serviceName = String(metric.serviceName || metric.name || "").toLowerCase();
+          // Never trim active audio service processes while music plays.
+          if (serviceName.includes("audio")) continue;
+          if (metric.type === "Tab" || metric.type === "GPU" || metric.type === "Utility") {
+            if (iconicThumbAddon.trimWorkingSet(metric.pid)) trimmedCount += 1;
+          }
+        }
+        writeLog("desktop.log", `background memory trim complete: reason=${reason} processes=${trimmedCount}`);
+      } catch {
+        // Working-set trimming is best-effort.
+      }
+    }, 450);
+    settleTimer.unref?.();
+  });
+}
+
+function scheduleBackgroundMemoryTrim(reason) {
+  cancelBackgroundMemoryTrim();
+  backgroundTrimTimer = setTimeout(() => {
+    backgroundTrimTimer = null;
+    runBackgroundMemoryTrim(reason);
+    backgroundTrimInterval = setInterval(() => {
+      runBackgroundMemoryTrim("background-periodic");
+    }, 180_000);
+    backgroundTrimInterval.unref?.();
+  }, 1200);
+  backgroundTrimTimer.unref?.();
 }
 
 function sendWindowVisibility(visible) {
@@ -615,11 +708,33 @@ function pngChunk(type, data) {
   return Buffer.concat([length, typeBuffer, data, checksum]);
 }
 
-function createTaskbarButtonIcon(kind) {
+function isWindowsTaskbarLight() {
+  if (process.platform !== "win32") return true;
+  try {
+    const out = execFileSync(
+      "reg.exe",
+      [
+        "QUERY",
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "/v",
+        "SystemUsesLightTheme",
+      ],
+      { windowsHide: true, encoding: "utf8", timeout: 1500 },
+    );
+    const match = out.match(/SystemUsesLightTheme\s+REG_DWORD\s+0x([0-9a-f]+)/i);
+    if (match) return parseInt(match[1], 16) !== 0;
+  } catch {
+    // Fall back to Electron's system theme signal when registry query is unavailable.
+  }
+  return !nativeTheme.shouldUseDarkColors;
+}
+
+function createTaskbarButtonIcon(kind, lightBackground = true) {
   const width = 20;
   const height = 20;
   const pixels = Buffer.alloc(width * height * 4);
-  const setPixel = (x, y, red = 32, green = 36, blue = 43, alpha = 255) => {
+  const [glyphR, glyphG, glyphB] = lightBackground ? [28, 32, 40] : [242, 245, 250];
+  const setPixel = (x, y, red = glyphR, green = glyphG, blue = glyphB, alpha = 255) => {
     if (x < 0 || x >= width || y < 0 || y >= height) return;
     const offset = (y * width + x) * 4;
     pixels[offset] = red;
@@ -677,20 +792,36 @@ function createTaskbarButtonIcon(kind) {
   return icon;
 }
 
-const taskbarIcons = process.platform === "win32"
-  ? {
-      previous: createTaskbarButtonIcon("previous"),
-      play: createTaskbarButtonIcon("play"),
-      pause: createTaskbarButtonIcon("pause"),
-      next: createTaskbarButtonIcon("next"),
-    }
-  : null;
+function buildTaskbarIconSet(lightBackground) {
+  return {
+    lightBackground,
+    previous: createTaskbarButtonIcon("previous", lightBackground),
+    play: createTaskbarButtonIcon("play", lightBackground),
+    pause: createTaskbarButtonIcon("pause", lightBackground),
+    next: createTaskbarButtonIcon("next", lightBackground),
+  };
+}
+
+let taskbarIcons = process.platform === "win32" ? buildTaskbarIconSet(isWindowsTaskbarLight()) : null;
+
+function refreshTaskbarIconsIfNeeded() {
+  if (process.platform !== "win32") return false;
+  const light = isWindowsTaskbarLight();
+  if (taskbarIcons && taskbarIcons.lightBackground === light) return false;
+  taskbarIcons = buildTaskbarIconSet(light);
+  return true;
+}
 
 function taskbarDescription() {
   const title = String(taskbarPlayback.title || "").trim();
   const artist = String(taskbarPlayback.artist || "").trim();
   if (!title) return "Aria";
   return artist ? `${title} - ${artist}` : title;
+}
+
+function clearTaskbarRetryTimers() {
+  for (const timer of taskbarRetryTimers) clearTimeout(timer);
+  taskbarRetryTimers.clear();
 }
 
 function syncTaskbarPlayback(reason = "state") {
@@ -707,25 +838,45 @@ function syncTaskbarPlayback(reason = "state") {
   // setThumbnailToolTip and calling it aborts createWindow before loadFile
   // (which rendered as a permanently white window on 0.6.0 macOS builds).
   mainWindow.setThumbnailToolTip(description);
+
+  // When hidden in the system tray (neither visible nor minimized on the
+  // taskbar), Windows has no taskbar button for this HWND. Calling
+  // setThumbarButtons here fails and can leave Electron's TaskbarHost out of
+  // sync when the window is later shown.
+  if (!mainWindow.isVisible() && !mainWindow.isMinimized()) return;
+
   const hasTrack = Boolean(taskbarPlayback.title);
+  const isFallback = reason.includes("fallback");
+  const isTaskbarCreated = reason.startsWith("taskbar-button-created");
+  const shouldRefreshIconicSurface =
+    isTaskbarCreated ||
+    reason === "show:now" ||
+    reason === "restore:now" ||
+    reason === "material:now";
+
   if (nativeIconicThumbnailEnabled && iconicThumbAddon?.available) {
     try {
       const stats = iconicThumbAddon.getStats?.();
       if (stats?.taskbarButtonReady) taskbarButtonCreatedEver = true;
-      if (!taskbarButtonCreatedEver && stats && stats.taskbarButtonReady === false && !reason.includes("fallback")) {
+      if (
+        !isTaskbarCreated &&
+        !isFallback &&
+        (taskbarButtonPendingCreate || (!taskbarButtonCreatedEver && stats && stats.taskbarButtonReady === false))
+      ) {
         writeLog("desktop.log", `taskbar buttons waiting for TaskbarButtonCreated reason=${reason}`);
         return;
       }
-      if (reason.startsWith("show:") || reason.startsWith("restore:")) {
+      if (shouldRefreshIconicSurface) {
         iconicThumbAddon.attach(mainWindow.getNativeWindowHandle());
-      }
-      if (lastIconicBitmap && hasTrack) {
-        iconicThumbAddon.setBitmap(lastIconicBitmap.buffer, lastIconicBitmap.width, lastIconicBitmap.height);
+        if (lastIconicBitmap && hasTrack) {
+          iconicThumbAddon.setBitmap(lastIconicBitmap.buffer, lastIconicBitmap.width, lastIconicBitmap.height);
+        }
       }
     } catch {
       // The optional readiness probe is best effort; Electron remains the fallback.
     }
   }
+  if (!taskbarIcons) taskbarIcons = buildTaskbarIconSet(isWindowsTaskbarLight());
   try {
     const applied = mainWindow.setThumbarButtons([
       {
@@ -747,16 +898,22 @@ function syncTaskbarPlayback(reason = "state") {
         click: () => sendPlaybackCommand("next"),
       },
     ]);
-    const nextLogKey = `${Boolean(applied)}|${hasTrack}|${mainWindow.isVisible()}`;
+    const nextLogKey = `${Boolean(applied)}|${hasTrack}|${mainWindow.isVisible()}|${taskbarIcons.lightBackground}`;
     if (reason !== "state" || nextLogKey !== lastTaskbarButtonsLogKey || !applied) {
       lastTaskbarButtonsLogKey = nextLogKey;
-      const iconState = Object.entries(taskbarIcons)
-        .map(([name, icon]) => `${name}:${icon.isEmpty() ? "empty" : icon.getSize().width + "x" + icon.getSize().height}`)
+      const iconState = ["previous", "play", "pause", "next"]
+        .map((name) => {
+          const icon = taskbarIcons[name];
+          return `${name}:${icon.isEmpty() ? "empty" : icon.getSize().width + "x" + icon.getSize().height}`;
+        })
         .join(",");
       writeLog(
         "desktop.log",
-        `taskbar buttons applied: ${Boolean(applied)} track=${hasTrack} visible=${mainWindow.isVisible()} reason=${reason} icons=${iconState}`,
+        `taskbar buttons applied: ${Boolean(applied)} track=${hasTrack} visible=${mainWindow.isVisible()} light=${taskbarIcons.lightBackground} reason=${reason} icons=${iconState}`,
       );
+    }
+    if (!applied && reason === "state") {
+      scheduleTaskbarSync("state-retry");
     }
   } catch (error) {
     writeLog("desktop.log", `taskbar buttons failed: ${error?.stack || error}`);
@@ -769,14 +926,18 @@ function syncTaskbarPlayback(reason = "state") {
 }
 
 function scheduleTaskbarSync(reason) {
-  for (const timer of taskbarRetryTimers) clearTimeout(timer);
-  taskbarRetryTimers.clear();
+  clearTaskbarRetryTimers();
 
   syncTaskbarPlayback(`${reason}:now`);
-  for (const delay of [100, 300, 700, 1500, 3000, 5000]) {
+  const delays = reason === "taskbar-button-created"
+    ? [120, 450, 1200]
+    : [150, 450, 1200, 2600];
+  for (let i = 0; i < delays.length; i += 1) {
+    const delay = delays[i];
+    const isLast = i === delays.length - 1;
     const timer = setTimeout(() => {
       taskbarRetryTimers.delete(timer);
-      syncTaskbarPlayback(`${reason}:${delay}ms${delay === 5000 ? ":fallback" : ""}`);
+      syncTaskbarPlayback(`${reason}:${delay}ms${isLast ? ":fallback" : ""}`);
     }, delay);
     timer.unref?.();
     taskbarRetryTimers.add(timer);
@@ -950,6 +1111,7 @@ function createOrShowDesktopLyricsWindow() {
     refreshTrayMenu();
   });
 
+  lockDesktopNavigation(desktopLyricsWindow.webContents);
   void desktopLyricsWindow.loadFile(path.join(__dirname, "desktopLyrics.html"));
   pushDesktopLyricsStateToRenderer();
   refreshTrayMenu();
@@ -1051,6 +1213,9 @@ function applyWindowMaterial(mode) {
     );
   } catch {
     // Ignore background color adjustment failures.
+  }
+  if (process.platform === "win32" && mainWindow.isVisible()) {
+    scheduleTaskbarSync("material");
   }
   return windowMaterial;
 }
@@ -1186,8 +1351,10 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
+      backgroundThrottling: true,
     },
   });
+  lockDesktopNavigation(mainWindow.webContents);
   applyWindowMaterial(windowMaterial);
   if (process.platform !== "darwin") {
     // macOS keeps the application menu (traffic-light window + native roles);
@@ -1228,7 +1395,12 @@ async function createWindow() {
   }
   if (nativeIconicThumbnailEnabled && iconicThumbAddon?.available) {
     try {
-      const attached = iconicThumbAddon.attach(mainWindow.getNativeWindowHandle());
+      const attached = iconicThumbAddon.attach(mainWindow.getNativeWindowHandle(), () => {
+        taskbarButtonCreatedEver = true;
+        taskbarButtonPendingCreate = false;
+        writeLog("desktop.log", "TaskbarButtonCreated received; restoring taskbar toolbar");
+        scheduleTaskbarSync("taskbar-button-created");
+      });
       writeLog("desktop.log", `iconic thumbnail addon attached: ${Boolean(attached)}`);
     } catch (error) {
       writeLog("desktop.log", `iconic thumbnail attach failed: ${error?.message || error}`);
@@ -1313,22 +1485,39 @@ async function createWindow() {
   mainWindow.on("hide", () => {
     sendWindowVisibility(false);
     sendWindowFocus(false);
+    if (process.platform === "win32") {
+      clearTaskbarRetryTimers();
+      taskbarButtonPendingCreate = true;
+    }
+    scheduleBackgroundMemoryTrim("hide");
   });
   mainWindow.on("minimize", () => {
     sendWindowVisibility(false);
     sendWindowFocus(false);
+    scheduleBackgroundMemoryTrim("minimize");
   });
   mainWindow.on("blur", () => sendWindowFocus(false));
   mainWindow.on("focus", () => sendWindowFocus(true));
   mainWindow.on("show", () => {
+    cancelBackgroundMemoryTrim();
     sendWindowVisibility(true);
     sendWindowFocus(true);
     scheduleTaskbarSync("show");
   });
   mainWindow.on("restore", () => {
+    cancelBackgroundMemoryTrim();
     sendWindowVisibility(true);
     sendWindowFocus(true);
     scheduleTaskbarSync("restore");
+  });
+  mainWindow.on("maximize", () => {
+    if (process.platform === "win32") scheduleTaskbarSync("maximize");
+  });
+  mainWindow.on("unmaximize", () => {
+    if (process.platform === "win32") scheduleTaskbarSync("unmaximize");
+  });
+  mainWindow.on("leave-full-screen", () => {
+    if (process.platform === "win32") scheduleTaskbarSync("leave-full-screen");
   });
   mainWindow.on("swipe", (_event, direction) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1341,6 +1530,7 @@ async function createWindow() {
     else if (command === "browser-forward") mainWindow.webContents.send("aria:navigate-history", 1);
   });
   mainWindow.on("closed", () => {
+    cancelBackgroundMemoryTrim();
     iconicThumbAddon?.detachMediaSession?.();
     nowPlayingAddon?.detach?.();
     mediaSessionReady = false;
@@ -1396,6 +1586,28 @@ ipcMain.handle("aria:quit", () => {
 ipcMain.handle("aria:set-background-enabled", (_event, enabled) => {
   backgroundEnabled = Boolean(enabled);
   return backgroundEnabled;
+});
+
+ipcMain.handle("aria:import-local-media", async (event, scriptId) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== mainWindow.webContents.mainFrame ||
+      typeof scriptId !== "string" || !/^community\.[a-z0-9_.-]{1,120}$/.test(scriptId)) return null;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: "选择本次导入的音乐文件夹 · " + scriptId,
+    buttonLabel: "仅本次读取",
+    properties: ["openDirectory"],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const response = await fetch(apiBase + "/api/plugins/community/" + encodeURIComponent(scriptId) + "/import-media", {
+    method: "POST", redirect: "error",
+    headers: { "content-type": "application/json", "x-aria-local-import": desktopSession },
+    body: JSON.stringify({ folder: result.filePaths[0] }),
+  });
+  const data = await response.json();
+  if (!response.ok || !Number.isSafeInteger(data.count)) {
+    throw new Error(response.status === 409 ? "请等待上一次导入完成。" : "导入失败，请检查插件状态和音乐目录。");
+  }
+  return { count: data.count };
 });
 
 ipcMain.handle("aria:choose-music-folder", async () => {
@@ -1630,7 +1842,7 @@ function healStoredYoutubeProxy(storeFile, parsed, rawValue) {
   if (!parsed || typeof rawValue !== "string" || !healed || healed === rawValue) return healed;
   try {
     parsed.youtubeProxy = healed;
-    fs.writeFileSync(storeFile, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    saveDesktopStore(storeFile, parsed);
     writeLog("desktop.log", `youtube proxy auto-healed: ${rawValue} -> ${healed}`);
   } catch {
     // Store healing is best-effort.
@@ -1654,6 +1866,14 @@ function resolveYoutubeLoginProxy(rawProxy) {
   return direct;
 }
 
+function saveDesktopStore(file, parsed) {
+  const dir = path.dirname(file);
+  const disk = sealProfileAuth(readProfileAuth(parsed, dir), dir);
+  const temp = file + "." + crypto.randomUUID() + ".tmp";
+  fs.writeFileSync(temp, JSON.stringify(disk), { mode: 0o600, flag: "wx" });
+  fs.renameSync(temp, file);
+}
+
 function saveAutoDetectedYoutubeProxyToStore(proxyUrl) {
   const normalized = normalizeYoutubeProxyUrl(proxyUrl);
   if (!normalized || !/^http:\/\//i.test(normalized)) return;
@@ -1667,7 +1887,7 @@ function saveAutoDetectedYoutubeProxyToStore(proxyUrl) {
     }
     if (normalizeYoutubeProxyUrl(parsed.youtubeProxy)) return;
     parsed.youtubeProxy = normalized;
-    fs.writeFileSync(storeFile, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    saveDesktopStore(storeFile, parsed);
     writeLog("desktop.log", `youtube proxy auto-saved from detected local proxy: ${normalized}`);
   } catch {
     // Auto-save is best-effort.
@@ -2503,7 +2723,7 @@ function readStoredYoutubeStageConfig() {
   try {
     const storeFile = path.join(app.getPath("userData"), "data", "store.json");
     if (!fs.existsSync(storeFile)) return { youtubeProxy: "", youtubeCookie: "" };
-    const parsed = JSON.parse(fs.readFileSync(storeFile, "utf8")) || {};
+    const parsed = readProfileAuth(JSON.parse(fs.readFileSync(storeFile, "utf8")) || {}, path.dirname(storeFile));
     return {
       youtubeProxy: typeof parsed.youtubeProxy === "string" ? parsed.youtubeProxy : "",
       youtubeCookie: typeof parsed.youtubeCookie === "string" ? parsed.youtubeCookie : "",
@@ -2707,6 +2927,10 @@ ipcMain.handle("aria:native-audio:load-next", async (_event, payload) => {
   return getNativeAudioEngine().loadNext(payload || {});
 });
 
+ipcMain.handle("aria:native-audio:clear-next", async () => {
+  return getNativeAudioEngine().clearNext();
+});
+
 ipcMain.handle("aria:set-thumbnail-clip", (_event, rect) => {
   if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return false;
   const valid =
@@ -2833,6 +3057,16 @@ app.whenReady().then(async () => {
   // Registry/shell maintenance is not part of the first paint path.
   setImmediate(ensureWindowsTaskbarPreviewPolicy);
   await configureDirectNetwork();
+  attachDesktopSession(session.defaultSession, apiBase, desktopSession,
+    id => id === mainWindow?.webContents.id || id === desktopLyricsWindow?.webContents.id);
+  try {
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+      callback(contents === mainWindow?.webContents &&
+        ["fullscreen", "clipboard-sanitized-write", "speaker-selection"].includes(permission));
+    });
+  } catch {
+    // Permission handler is optional across Electron builds.
+  }
   setupUpdates({
     writeLog,
     resolveLocalProxy: () => resolveYoutubeLoginProxy(""),
@@ -2851,6 +3085,16 @@ app.whenReady().then(async () => {
   });
   await createWindow();
   syncGlobalShortcuts(globalShortcutConfig);
+  if (process.platform === "win32") {
+    nativeTheme.on("updated", () => {
+      if (refreshTaskbarIconsIfNeeded()) {
+        syncTaskbarPlayback("theme");
+      }
+    });
+    screen.on("display-metrics-changed", () => {
+      scheduleTaskbarSync("display-metrics");
+    });
+  }
 });
 
 app.on("window-all-closed", () => {

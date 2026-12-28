@@ -22,7 +22,7 @@ const ConfirmDialogContext = createContext<ConfirmFn | null>(null);
 
 /**
  * Provides an Apple-style frosted alertdialog for confirming destructive or irreversible actions.
- * Falls back to `window.confirm` when rendered outside `ConfirmDialogProvider` (e.g. unit tests).
+ * Without the provider, a destructive operation cannot receive confirmation.
  */
 export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingConfirm | null>(null);
@@ -85,9 +85,8 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
           >
-            <button
-              type="button"
-              aria-label="取消确认"
+            <div
+              aria-hidden="true"
               className="absolute inset-0 cursor-default bg-black/28 dark:bg-black/52"
               onClick={() => closeWith(false)}
             />
@@ -144,9 +143,7 @@ export function useConfirm(): ConfirmFn {
   return useCallback<ConfirmFn>(
     async (options) => {
       if (ctx) return ctx(options);
-      if (typeof window === "undefined") return false;
-      const text = options.description ? `${options.title}\n${options.description}` : options.title;
-      return window.confirm(text);
+      return false;
     },
     [ctx],
   );

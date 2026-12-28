@@ -15,7 +15,7 @@ import {
   Send,
   UserPlus,
   X,
-} from "lucide-react";
+} from "@/components/icons/controls";
 import type { Track } from "@/data/music";
 import {
   api,

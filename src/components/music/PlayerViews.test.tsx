@@ -164,7 +164,9 @@ describe("player and playlist surfaces", () => {
     const buttons = markup.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? [];
     expect(buttons.find((button) => button.includes(">标准</button>"))).toContain('aria-pressed="true"');
     expect(buttons.find((button) => button.includes(">无损</button>"))).toContain('aria-pressed="false"');
-    expect(markup).toMatch(/>无损 <span class="text-neutral-400">/); // actual stream detail remains visible
+    expect(markup).toContain('role="group" aria-label="播放音质"');
+    expect(markup).toContain('当前音质：无损'); // distinguish actual stream from requested tier
+    expect(markup).not.toContain("选择当前歌曲可用的播放档位");
     expect(markup).toContain('aria-label="当前曲目无视频"');
   });
 
@@ -271,8 +273,8 @@ describe("player and playlist surfaces", () => {
       <ImmersivePlayerView
         activeTrack={bilingualTrack}
         palette={{ primary: "#7b61df", secondary: "#e06c9f" }}
-        playing={false}
-        visualizerPlaying={false}
+        playing
+        visualizerPlaying
         durationSeconds={200}
         analyserRef={{ current: null }}
         visualizerMode="system"
@@ -296,6 +298,8 @@ describe("player and playlist surfaces", () => {
     );
     expect(bilingualMarkup).toContain("Take my hand tonight");
     expect(bilingualMarkup).toContain("今晚牵起我的手");
+    expect(bilingualMarkup).toContain("aria-eq-3");
+    expect(bilingualMarkup).toContain('aria-label="暂停"');
 
     const originalOnlyMarkup = renderToStaticMarkup(
       <ImmersivePlayerView
@@ -326,6 +330,55 @@ describe("player and playlist surfaces", () => {
     );
     expect(originalOnlyMarkup).toContain("Take my hand tonight");
     expect(originalOnlyMarkup).not.toContain("今晚牵起我的手");
+    expect(originalOnlyMarkup).toContain("aria-jewel-case");
+    expect(originalOnlyMarkup).not.toContain("aria-immersive-backdrop-spectrum");
+    expect(originalOnlyMarkup).toContain('cx="17.7"');
+    expect(originalOnlyMarkup).not.toContain("aria-eq-3");
+    expect(originalOnlyMarkup).toMatch(/aria-immersive-stage-controls[^>]*><canvas[^>]*aria-immersive-spectrum/);
+    expect(originalOnlyMarkup.match(/aria-label="沉浸播放进度"/g)).toHaveLength(1);
+    expect(originalOnlyMarkup.match(/aria-label="沉浸音量"/g)).toHaveLength(1);
+    expect(originalOnlyMarkup).toContain('data-taskbar-anchor="immersive"');
+    expect(originalOnlyMarkup).not.toContain("aria-optical-deck");
+
+    // MV / Video immersive branch stays 100% compatible without unmounting or breaking controls.
+    const mvTrack = {
+      ...bilingualTrack,
+      id: "bilibili:BV1demoMV",
+      source: "bilibili" as const,
+      videoUrl: "/api/sources/bilibili/tracks/BV1demoMV/video",
+      videoQuality: "1080P",
+    };
+    const mvImmersiveMarkup = renderToStaticMarkup(
+      <ImmersivePlayerView
+        activeTrack={mvTrack}
+        palette={{ primary: "#7b61df", secondary: "#e06c9f" }}
+        playing
+        visualizerPlaying
+        durationSeconds={240}
+        analyserRef={{ current: null }}
+        visualizerMode="system"
+        volume={70}
+        onVolumeChange={vi.fn()}
+        visualizerActive
+        onClose={vi.fn()}
+        onTogglePlay={vi.fn()}
+        onNext={vi.fn()}
+        onPrevious={vi.fn()}
+        onSeek={vi.fn()}
+        videoMode
+        onToggleVideoMode={vi.fn()}
+        videoControlRef={{ current: null }}
+        videoUrlOverride={mvTrack.videoUrl}
+        onVideoDuration={vi.fn()}
+        onVideoEnded={vi.fn()}
+        onVideoError={vi.fn()}
+        videoActive
+      />,
+    );
+    expect(mvImmersiveMarkup).toContain("Now playing · MV");
+    expect(mvImmersiveMarkup).toContain('aria-label="切回封面与音频模式"');
+    expect(mvImmersiveMarkup).toContain('aria-label="MV 播放控制"');
+    expect(mvImmersiveMarkup).not.toContain("aria-jewel-case");
   });
 
   it("uses shared video stage and button labels for both Bilibili and YouTube", () => {
@@ -767,5 +820,124 @@ describe("player and playlist surfaces", () => {
 
     expect(embeddedNeteaseMarkup).toContain("网易云一起听");
     expect(embeddedNeteaseMarkup).not.toContain('aria-label="返回上一页"');
+  });
+
+  it("shows the original format and measured rates without fake quality switches for local tracks", () => {
+    const localFlac = {
+      ...tracks[0],
+      id: "local:flac-1",
+      source: "local" as const,
+      quality: "FLAC" as const,
+      sampleRate: 48000,
+      bitrate: 1024000,
+    };
+    const markup = renderToStaticMarkup(
+      <PlayerSurface
+        activeTrack={localFlac}
+        palette={{ primary: "#777777", secondary: "#999999" }}
+        playing={false}
+        visualizerPlaying={false}
+        visualizerActive={false}
+        shuffleEnabled={false}
+        repeatMode="all"
+        onTogglePlay={vi.fn()}
+        onToggleShuffle={vi.fn()}
+        onCycleRepeatMode={vi.fn()}
+        onNext={vi.fn()}
+        onPrevious={vi.fn()}
+        onOpenImmersive={vi.fn()}
+        videoMode={false}
+        onToggleVideoMode={vi.fn()}
+        videoActive={false}
+        videoControlRef={{ current: null }}
+        onVideoDuration={vi.fn()}
+        onVideoEnded={vi.fn()}
+        onVideoError={vi.fn()}
+        equalizerEnabled={false}
+        onOpenEqualizer={vi.fn()}
+        onReplaceLocalArtwork={vi.fn(async () => undefined)}
+        liked={false}
+        onToggleLike={vi.fn()}
+        volume={60}
+        onVolumeChange={vi.fn()}
+        qualityLevel="hires"
+        onQualityLevelChange={vi.fn()}
+        hifiEnabled
+        masterQualityEnabled={false}
+        onMasterQualityEnabledChange={vi.fn()}
+        exclusiveMode={false}
+        durationSeconds={200}
+        analyserRef={{ current: null }}
+        visualizerMode="system"
+        lyricDisplayMode="original"
+        onLyricDisplayModeChange={vi.fn()}
+        onSeek={vi.fn()}
+      />,
+    );
+
+    expect(markup).not.toContain("player-quality-option");
+    expect(markup).toContain("本地原音 · FLAC");
+    expect(markup).toContain("48 kHz · 1024 kbps");
+    expect(markup).not.toContain("HiFi 优先");
+  });
+
+  it("renders standard 6-tier online quality pills for plugin audio sources (no 音源直出 label)", () => {
+    const pluginRadio = {
+      ...tracks[0],
+      id: "plugin:mf-radiobrowser:station-1",
+      source: "plugin:mf-radiobrowser" as const,
+      quality: "128K" as const,
+      currentLevel: "standard" as const,
+      availableLevels: ["standard"] as const,
+    };
+    const markup = renderToStaticMarkup(
+      <PlayerSurface
+        activeTrack={{ ...pluginRadio, availableLevels: [...pluginRadio.availableLevels] }}
+        palette={{ primary: "#777777", secondary: "#999999" }}
+        playing={false}
+        visualizerPlaying={false}
+        visualizerActive={false}
+        shuffleEnabled={false}
+        repeatMode="all"
+        onTogglePlay={vi.fn()}
+        onToggleShuffle={vi.fn()}
+        onCycleRepeatMode={vi.fn()}
+        onNext={vi.fn()}
+        onPrevious={vi.fn()}
+        onOpenImmersive={vi.fn()}
+        videoMode={false}
+        onToggleVideoMode={vi.fn()}
+        videoActive={false}
+        videoControlRef={{ current: null }}
+        onVideoDuration={vi.fn()}
+        onVideoEnded={vi.fn()}
+        onVideoError={vi.fn()}
+        equalizerEnabled={false}
+        onOpenEqualizer={vi.fn()}
+        onReplaceLocalArtwork={vi.fn(async () => undefined)}
+        liked={false}
+        onToggleLike={vi.fn()}
+        volume={60}
+        onVolumeChange={vi.fn()}
+        qualityLevel="hires"
+        onQualityLevelChange={vi.fn()}
+        hifiEnabled
+        masterQualityEnabled={false}
+        onMasterQualityEnabledChange={vi.fn()}
+        exclusiveMode={false}
+        durationSeconds={0}
+        analyserRef={{ current: null }}
+        visualizerMode="system"
+        lyricDisplayMode="original"
+        onLyricDisplayModeChange={vi.fn()}
+        onSeek={vi.fn()}
+      />,
+    );
+
+    const qualitySection = markup.slice(markup.indexOf("player-quality-group"));
+    expect((qualitySection.match(/player-quality-option/g) ?? []).length).toBe(6);
+    expect((qualitySection.match(/is-empty-slot/g) ?? []).length).toBe(5);
+    expect(qualitySection).toContain(">标准</button>");
+    expect(qualitySection).not.toContain("音源直出");
   });
 });

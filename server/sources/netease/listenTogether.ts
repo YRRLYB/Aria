@@ -1,4 +1,4 @@
-import neteaseApi from "NeteaseCloudMusicApi";
+import { loadNeteaseApi } from "../../clients/neteaseApi";
 import type { ProviderTrack } from "../../providers/musicProvider";
 import { neteaseClient } from "../../clients/neteaseClient";
 import { withNeteaseIdentity } from "../../clients/neteaseIdentity";
@@ -124,6 +124,7 @@ export async function shortenListenTogetherUrl(shareUrl: string, cookie: string)
   const cached = shortUrlCache.get(shareUrl);
   if (cached) return cached;
   try {
+    const neteaseApi = await loadNeteaseApi();
     const batchFn = (neteaseApi as unknown as Record<string, NcmCallable | undefined>).batch;
     if (!batchFn) return shareUrl;
     const response = await batchFn(
@@ -691,6 +692,7 @@ async function callNcmModule(
   query: Record<string, unknown>,
   options: { allowRoomClosed?: boolean } = {},
 ): Promise<Record<string, unknown>> {
+  const neteaseApi = await loadNeteaseApi();
   const fn = (neteaseApi as unknown as Record<string, NcmCallable>)[name];
   if (!fn) {
     throw new HttpError(501, `当前网易云模块不支持 ${name}`, "NETEASE_API_UNAVAILABLE");

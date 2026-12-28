@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGuardedAdvance, requestMediaPlayback } from "./mediaPlayback";
+import { createGuardedAdvance, requestMediaPlayback, resumeMediaPosition } from "./mediaPlayback";
 
 afterEach(() => vi.useRealTimers());
 
 describe("media playback requests", () => {
+  it("keeps the position across MV quality changes and resets past a shorter destination", () => {
+    expect(resumeMediaPosition(82.5, 240)).toBe(82.5);
+    expect(resumeMediaPosition(82.5, 0)).toBe(82.5);
+    expect(resumeMediaPosition(82.5, 60)).toBe(0);
+    expect(resumeMediaPosition(59.95, 60)).toBe(0);
+    expect(resumeMediaPosition(Number.NaN, 60)).toBe(0);
+  });
   it("does not stop a new track when an earlier play request rejects", async () => {
     let reject!: (error: Error) => void;
     const failure = vi.fn();

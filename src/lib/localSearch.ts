@@ -1,9 +1,11 @@
 import type { Track } from "../data/music";
 
 export function createLocalTrackSearchIndex(tracks: Track[]) {
-  return new Map(tracks.map((track) => [track.id,
-    [track.title, track.artist, track.album, track.quality].join(" ").toLowerCase(),
-  ]));
+  const index = new Map<string, string>();
+  for (const track of tracks) {
+    index.set(track.id, [track.title, track.artist, track.album, track.quality].join(" ").toLowerCase());
+  }
+  return index;
 }
 
 export function searchLocalTrackIndex(tracks: Track[], index: Map<string, string>, query: string, limit = 60) {

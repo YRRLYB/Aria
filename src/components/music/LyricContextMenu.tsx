@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Copy, FileText, Languages } from "lucide-react";
+import { Copy, FileText, Languages } from "@/components/icons/controls";
 import type { LyricLine } from "@/data/music";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { formatFullLyrics, formatSingleLyricLine } from "@/lib/lyricCopy";

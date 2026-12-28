@@ -1,12 +1,27 @@
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 const apiPort = Number(process.env.ARIA_API_PORT || process.env.MUSICBOX_API_PORT || 3636);
 const nativeIconicThumbnailEnabled = process.platform === "win32" && process.env.ARIA_NATIVE_ICONIC_THUMBNAIL !== "0";
+
+ipcRenderer.on("aria:purge-memory", () => {
+  try {
+    webFrame.clearCache();
+  } catch {
+    // Ignore cache clear failures when renderer is tearing down.
+  }
+});
 
 contextBridge.exposeInMainWorld("ariaDesktop", {
   platform: process.platform,
   apiBase: `http://127.0.0.1:${apiPort}`,
   minimizeToTray: () => ipcRenderer.invoke("aria:minimize-to-tray"),
+  purgeRendererCache: () => {
+    try {
+      webFrame.clearCache();
+    } catch {
+      // Ignore cache clear failures.
+    }
+  },
   minimizeWindow: () => ipcRenderer.invoke("aria:minimize-window"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("aria:toggle-maximize-window"),
   closeWindow: () => ipcRenderer.invoke("aria:close-window"),
@@ -41,6 +56,7 @@ contextBridge.exposeInMainWorld("ariaDesktop", {
   quitApp: () => ipcRenderer.invoke("aria:quit"),
   setBackgroundEnabled: (enabled) => ipcRenderer.invoke("aria:set-background-enabled", Boolean(enabled)),
   chooseMusicFolder: () => ipcRenderer.invoke("aria:choose-music-folder"),
+  importLocalMedia: (scriptId) => ipcRenderer.invoke("aria:import-local-media", scriptId),
   showItemInFolder: (filePath) => ipcRenderer.invoke("aria:show-item-in-folder", typeof filePath === "string" ? filePath : ""),
   getPathForFile: (file) => {
     try {
@@ -116,6 +132,7 @@ contextBridge.exposeInMainWorld("ariaDesktop", {
     getState: () => ipcRenderer.invoke("aria:native-audio:state"),
     load: (payload) => ipcRenderer.invoke("aria:native-audio:load", payload),
     loadNext: (payload) => ipcRenderer.invoke("aria:native-audio:load-next", payload || {}),
+    clearNext: () => ipcRenderer.invoke("aria:native-audio:clear-next"),
     setPaused: (paused, options) => ipcRenderer.invoke("aria:native-audio:pause", Boolean(paused), options || {}),
     seek: (position) => ipcRenderer.invoke("aria:native-audio:seek", Number(position) || 0),
     setVolume: (volume) => ipcRenderer.invoke("aria:native-audio:volume", Number(volume) || 0),

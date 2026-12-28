@@ -177,7 +177,7 @@ function jsonOf(response: LocalResponse): Record<string, unknown> {
 async function listen() {
   const app = express();
   app.use(express.json());
-  app.use("/api/sources", createSourcesRouter({ coverCaches: { qq: coverCache } }));
+  app.use("/api/sources", createSourcesRouter({ coverCaches: { qq: coverCache }, communityCoverDir: path.join(directory, "community") }));
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (error instanceof z.ZodError) {
       res.status(400).json({ error: "Bad request", issues: error.issues });
@@ -206,6 +206,41 @@ async function listen() {
 }
 
 describe("unified source routes", () => {
+  it("validates community artwork before a cache hit and on redirects, and caches approved raster images", async () => {
+    const manifest = { ...qqManifest, id: "plugin:mf-media", artworkHosts: ["image.example.org"],
+      capabilities: { ...qqManifest.capabilities, communitySandboxed: true } };
+    mocks.getSource.mockResolvedValue({ manifest });
+    const { base, close } = await listen();
+    try {
+      const cover = (url: string) => request(base + "/plugin%3Amf-media/cover?url=" + encodeURIComponent(url));
+      const safe = "https://image.example.org/hello.jpg";
+      expect((await cover("https://sub.image.example.org/file")).status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "http://localhost/file.jpg" } }));
+      expect((await cover("https://image.example.org/redirect")).status).toBe(403);
+      fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([1,2,3]), { headers: { "content-type": "image/png" } }));
+      expect((await cover(safe)).headers["content-type"]).toBe("image/png");
+      expect((await cover(safe)).status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      mocks.getSource.mockResolvedValue({ manifest: { ...manifest, artworkHosts: [] } });
+      expect((await cover(safe)).status).toBe(403);
+    } finally { await close(); }
+  });
+  it("validates listening time and de-duplicates a playback receipt even if two requests race", async () => {
+    const send = vi.fn(async () => undefined);
+    mocks.getSource.mockResolvedValue({ ...neteaseSource, reportPlayback: send });
+    const { base, close } = await listen();
+    try {
+      const url = base + "/netease/tracks/714/history";
+      const receipt = { playId: "12345678-1234-4123-8123-123456789abc", positionSec: 31, durationSec: 260, playedSec: 30 };
+      expect((await post(url, { ...receipt, playedSec: 12 })).status).toBe(400);
+      expect((await post(url, { ...receipt, cookie: "forbidden" })).status).toBe(400);
+      const responses = await Promise.all([post(url, receipt), post(url, receipt)]);
+      expect(responses.every(response => response.status === 200)).toBe(true);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith("714", { positionSec: 31, durationSec: 260, playedSec: 30 });
+    } finally { await close(); }
+  });
   it("lists registered source manifests", async () => {
     const { base, close } = await listen();
     try {

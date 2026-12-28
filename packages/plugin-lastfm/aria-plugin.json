@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "aria.integration.lastfm",
+  "name": "Last.fm Scrobbler",
+  "version": "1.0.0",
+  "description": "自动同步正在播放状态并在满足 50%/240 秒规则时上传听歌记录 (Scrobble) 到 Last.fm",
+  "engines": {
+    "aria": ">=0.9.2 <2.0.0"
+  },
+  "runtime": "official-worker",
+  "domains": [
+    "http-integration"
+  ],
+  "entry": "dist/index.mjs",
+  "permissions": {
+    "network": [
+      "ws.audioscrobbler.com"
+    ],
+    "secrets": true,
+    "storageQuotaMb": 4,
+    "playbackEvents": true,
+    "webviewLogin": false
+  },
+  "configSchema": [
+    {
+      "key": "apiKey",
+      "type": "string",
+      "label": "Last.fm API Key"
+    },
+    {
+      "key": "apiSecret",
+      "type": "string",
+      "label": "Last.fm API Secret"
+    },
+    {
+      "key": "sessionKey",
+      "type": "string",
+      "label": "Last.fm Session Key (sk)"
+    },
+    {
+      "key": "enableNowPlaying",
+      "type": "boolean",
+      "label": "同步正在播放状态 (Now Playing)",
+      "default": true
+    },
+    {
+      "key": "endpoint",
+      "type": "string",
+      "label": "Last.fm API Endpoint",
+      "default": "https://ws.audioscrobbler.com/2.0/"
+    }
+  ]
+}

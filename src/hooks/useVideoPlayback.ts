@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { uiVolumeToLinearGain } from "@/lib/audioVolume";
+import { requestMediaPlayback, resumeMediaPosition } from "@/lib/mediaPlayback";
 import { commitPlaybackTime, getPlaybackTime, subscribePlaybackTime } from "@/lib/playbackClock";
 
 export type VideoControl = {
@@ -26,17 +27,24 @@ export function useVideoPlayback(options: {
   standaloneAudio?: boolean;
   playing: boolean;
   volume: number;
+  playbackSpeed?: number;
   controlRef: RefObject<VideoControl | null>;
   onDuration?: (seconds: number) => void;
   onEnded?: () => void;
   onError: (message: string) => void;
 }) {
   const standaloneAudio = Boolean(options.standaloneAudio);
+  const resolvedSpeed =
+    typeof options.playbackSpeed === "number" && Number.isFinite(options.playbackSpeed)
+      ? Math.max(0.5, Math.min(2, options.playbackSpeed))
+      : 1;
   const sourceRef = useRef<string | null>(null);
   const playingRef = useRef(options.playing);
   playingRef.current = options.playing;
   const volumeRef = useRef(options.volume);
   volumeRef.current = options.volume;
+  const speedRef = useRef(resolvedSpeed);
+  speedRef.current = resolvedSpeed;
   const onDuration = useEffectEvent((seconds: number) => options.onDuration?.(seconds));
   const onEnded = useEffectEvent(() => options.onEnded?.());
   const onError = useEffectEvent(options.onError);
@@ -64,6 +72,8 @@ export function useVideoPlayback(options: {
 
     const alignToAudioClock = (forceJump = false) => {
       if (standaloneAudio || video.readyState < 1) return;
+      if (!forceJump && video.seeking) return;
+      const baseSpeed = speedRef.current;
       const target = Math.max(0, getPlaybackTime());
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
       const clampedTarget = duration !== null ? Math.min(target, Math.max(0, duration - 0.08)) : target;
@@ -72,7 +82,10 @@ export function useVideoPlayback(options: {
       if (!Number.isFinite(drift) || forceJump || Math.abs(drift) > 0.45) {
         try {
           video.currentTime = clampedTarget;
-          video.playbackRate = 1;
+          video.playbackRate = baseSpeed;
+          if (playingRef.current && video.paused && (duration === null || clampedTarget < duration - 0.12)) {
+            video.play().catch(() => undefined);
+          }
         } catch {
           // Stream metadata may still be settling; the next clock tick aligns it.
         }
@@ -80,9 +93,9 @@ export function useVideoPlayback(options: {
       }
 
       if (playingRef.current && !video.paused && Math.abs(drift) > 0.09) {
-        video.playbackRate = drift > 0 ? 0.96 : 1.04;
-      } else if (video.playbackRate !== 1) {
-        video.playbackRate = 1;
+        video.playbackRate = drift > 0 ? Math.max(0.5, baseSpeed * 0.96) : Math.min(2.08, baseSpeed * 1.04);
+      } else if (Math.abs(video.playbackRate - baseSpeed) >= 0.001) {
+        video.playbackRate = baseSpeed;
       }
     };
 
@@ -96,20 +109,19 @@ export function useVideoPlayback(options: {
       if (standaloneAudio) {
         const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
         if (duration !== null) onDuration(duration);
-        const resumeTarget = Math.max(0, getPlaybackTime());
+        const position = getPlaybackTime();
+        const resumeTarget = resumeMediaPosition(position, duration);
+        if (position !== resumeTarget) commitPlaybackTime(resumeTarget, true);
         if (resumeTarget > 0) {
-          const clamped = duration !== null ? Math.min(resumeTarget, Math.max(0, duration - 0.15)) : resumeTarget;
           try {
-            video.currentTime = clamped;
-            commitPlaybackTime(clamped, true);
+            video.currentTime = resumeTarget;
+            commitPlaybackTime(resumeTarget, true);
           } catch {
             // Seek will apply once ready.
           }
         }
         video.volume = uiVolumeToLinearGain(volumeRef.current);
-        if (playingRef.current) {
-          video.play().catch(() => undefined);
-        }
+        video.playbackRate = speedRef.current;
         return;
       }
       alignToAudioClock(true);
@@ -143,7 +155,7 @@ export function useVideoPlayback(options: {
     const unsubscribeClock = standaloneAudio
       ? () => undefined
       : subscribePlaybackTime(() => {
-          alignToAudioClock(false);
+          if (!video.seeking) alignToAudioClock(false);
         });
     const driftTimer = standaloneAudio
       ? null
@@ -156,18 +168,24 @@ export function useVideoPlayback(options: {
       seek: (seconds: number) => {
         if (!Number.isFinite(seconds)) return;
         const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : seconds;
-        const clamped = Math.max(0, Math.min(seconds, duration));
+        const maxSeek = !standaloneAudio && Number.isFinite(video.duration) && video.duration > 0
+          ? Math.max(0, video.duration - 0.08)
+          : duration;
+        const clamped = Math.max(0, Math.min(seconds, maxSeek));
         try {
           video.currentTime = clamped;
-          video.playbackRate = 1;
+          video.playbackRate = speedRef.current;
           if (standaloneAudio) commitPlaybackTime(clamped, true);
+          if (playingRef.current && video.paused && (!Number.isFinite(video.duration) || clamped < video.duration - 0.12)) {
+            video.play().catch(() => undefined);
+          }
         } catch {
           // Will catch up on loadedmetadata / clock subscription.
         }
       },
       pause: () => {
         video.pause();
-        video.playbackRate = 1;
+        video.playbackRate = speedRef.current;
       },
     };
 
@@ -201,20 +219,35 @@ export function useVideoPlayback(options: {
     if (options.playing) {
       if (!standaloneAudio && video.readyState >= 1) {
         const target = Math.max(0, getPlaybackTime());
-        if (Math.abs(video.currentTime - target) > 0.45) {
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+        const clampedTarget = duration !== null ? Math.min(target, Math.max(0, duration - 0.08)) : target;
+        if (Math.abs(video.currentTime - clampedTarget) > 0.45) {
           try {
-            video.currentTime = target;
+            video.currentTime = clampedTarget;
           } catch {
             // Ignored until metadata arrives.
           }
         }
       }
-      video.play().catch(() => undefined);
+      video.playbackRate = speedRef.current;
+      return requestMediaPlayback(video, (error) => {
+        if (video.error || !playingRef.current || !video.paused) return;
+        const reason = error instanceof DOMException && error.name === "NotAllowedError"
+          ? "系统阻止了自动播放，请再点击播放"
+          : "视频无法播放，请稍后重试";
+        onError(reason);
+      });
     } else {
       video.pause();
-      video.playbackRate = 1;
+      video.playbackRate = speedRef.current;
     }
   }, [options.active, options.playing, options.videoUrl, options.videoRef, standaloneAudio]);
+
+  useEffect(() => {
+    const video = options.videoRef.current;
+    if (!video || !options.active) return;
+    video.playbackRate = resolvedSpeed;
+  }, [options.active, resolvedSpeed, options.videoRef]);
 
   useEffect(() => {
     const video = options.videoRef.current;

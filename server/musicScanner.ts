@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { parseFile } from "music-metadata";
 import { readOriginalTracksForRoot } from "./libraryStore";
 import { quantizeBitrate } from "./utils/bitrate";
+import { HttpError } from "./utils/httpError";
 import { recoverJapaneseAlbumName, stripTrackPrefix } from "./utils/japaneseTags";
 import type { ScannedTrack } from "./types";
 
@@ -28,6 +29,10 @@ const audioExtensions = new Set([
   ".aif",
   ".aiff",
 ]);
+
+export function isAudioFileName(name: string) {
+  return audioExtensions.has(path.extname(name).toLowerCase());
+}
 
 export async function scanAudioFiles(filePaths: string[]): Promise<ScannedTrack[]> {
   const seen = new Set<string>();
@@ -175,18 +180,31 @@ async function scanCdDrive(drive: CdDrive, qualityMode: CdReadQuality): Promise<
   }
 }
 
-async function collectAudioFiles(dir: string): Promise<string[]> {
+async function collectAudioFiles(dir: string, root = dir): Promise<string[]> {
   let entries: Dirent<string>[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    // A failed root scan must never replace a previously indexed library
+    // with an empty one. Ignore inaccessible children on otherwise usable drives.
+    if (dir !== root) return [];
+    switch ((error as NodeJS.ErrnoException).code) {
+      case "ENOENT":
+        throw new HttpError(404, "找不到音乐文件夹，请检查路径或重新连接存储设备。", "LIBRARY_FOLDER_NOT_FOUND");
+      case "ENOTDIR":
+        throw new HttpError(400, "请选择音乐文件夹，不能直接扫描单个文件。", "LIBRARY_NOT_A_FOLDER");
+      case "EACCES":
+      case "EPERM":
+        throw new HttpError(403, "无法读取音乐文件夹，请检查访问权限。", "LIBRARY_FOLDER_FORBIDDEN");
+      default:
+        throw new HttpError(500, "无法读取音乐文件夹，请检查存储设备后重试。", "LIBRARY_FOLDER_UNREADABLE");
+    }
   }
 
   const nested = await Promise.all(
     entries.map(async (entry) => {
       const absolute = path.join(dir, entry.name);
-      if (entry.isDirectory()) return collectAudioFiles(absolute);
+      if (entry.isDirectory()) return collectAudioFiles(absolute, root);
       if (entry.isFile() && audioExtensions.has(path.extname(entry.name).toLowerCase())) {
         return [absolute];
       }
@@ -216,6 +234,9 @@ async function readTrackMetadata(
     ) {
       const recoveredAlbum = recoverJapaneseAlbumName(cached.album, folder);
       const nextTitle = recoveredAlbum !== cached.album ? stripTrackPrefix(filename) : cached.title;
+      if (recoveredAlbum === cached.album && cached.libraryRoot === libraryRoot && cached.mtimeMs === fileStat.mtimeMs) {
+        return cached;
+      }
       return {
         ...cached,
         album: recoveredAlbum,
@@ -275,17 +296,18 @@ function parseTrackNumber(name: string) {
   return Number.isFinite(value) ? value : null;
 }
 
+const albumCollator = new Intl.Collator("zh-CN");
 function compareTracksForAlbum(a: ScannedTrack, b: ScannedTrack) {
-  const albumCompare = `${a.albumArtist || a.artist} ${a.album}`.localeCompare(
-    `${b.albumArtist || b.artist} ${b.album}`,
-    "zh-CN",
-  );
+  const artistA = a.albumArtist || a.artist;
+  const artistB = b.albumArtist || b.artist;
+  const albumCompare = artistA === artistB && a.album === b.album ? 0 :
+    albumCollator.compare(`${artistA} ${a.album}`, `${artistB} ${b.album}`);
   if (albumCompare !== 0) return albumCompare;
   const discCompare = (a.discNumber ?? 0) - (b.discNumber ?? 0);
   if (discCompare !== 0) return discCompare;
   const trackCompare = (a.trackNumber ?? 9999) - (b.trackNumber ?? 9999);
   if (trackCompare !== 0) return trackCompare;
-  return a.title.localeCompare(b.title, "zh-CN");
+  return albumCollator.compare(a.title, b.title);
 }
 
 async function mapWithConcurrency<T, R>(items: T[], limit: number, mapper: (item: T) => Promise<R>) {

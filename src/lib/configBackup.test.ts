@@ -2,6 +2,21 @@ import { describe, expect, it } from "vitest";
 import { buildBackupSnapshot, mergeBackupSnapshot, parseAndValidateBackup } from "./configBackup";
 
 describe("configBackup", () => {
+  it("removes pairing tokens from URLs and nested credentials without losing playback metadata", () => {
+    const clean = buildBackupSnapshot({
+      appVersion: "0.9.3",
+      playlists: [{ trackSnapshots: { song: {
+        streamUrl: "/api/audio?level=hires&token=pair-fixture#play",
+        coverUrl: "https://user:pass-fixture@example.org/cover?access_token=access-fixture&size=90",
+        headers: { Authorization: "Bearer auth-fixture" },
+        apiKey: "api-fixture", sessionKey: "session-fixture", refresh_token: "refresh-fixture",
+      } } }],
+    });
+    expect(JSON.stringify(clean).includes("fixture")).toBe(false);
+    expect(clean.modules.playlists).toEqual([{ trackSnapshots: { song: {
+      streamUrl: "/api/audio?level=hires#play", coverUrl: "https://example.org/cover?size=90",
+    } } }]);
+  });
   it("strips sensitive cookies, passwords, tokens and TURN secrets from exported snapshots", () => {
     const snapshot = buildBackupSnapshot({
       appVersion: "0.9.0",

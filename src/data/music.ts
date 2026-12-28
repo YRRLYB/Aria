@@ -6,12 +6,17 @@ import {
   Heart,
   History,
   Home,
-  Music2,
+  ListMusic,
+  Artists,
+  Daily,
+  NowPlaying,
   Radar,
-} from "lucide-react";
+} from "@/components/icons/controls";
 
 import type { LyricLine } from "../lib/lyricTypes";
 export type { LyricLine, LyricWord } from "../lib/lyricTypes";
+
+export type PluginTrackSource = `plugin:${string}`;
 
 export type Track = {
   id: string;
@@ -29,7 +34,7 @@ export type Track = {
   albumArtist?: string | null;
   duration: string;
   quality: "臻品" | "Hi-Res" | "FLAC" | "Lossless" | "320K" | "128K" | "AAC";
-  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav";
+  source: "local" | "cloud" | "netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav" | PluginTrackSource;
   streamUrl?: string;
   /** Muxed video proxy route; only present for video-capable sources (Bilibili). */
   videoUrl?: string;
@@ -62,7 +67,7 @@ export type Track = {
 
 export type LyricCandidate = {
   id: string;
-  source: "网易云" | "QQ音乐" | "酷狗";
+  source: "网易云" | "QQ音乐" | "酷狗" | (string & {});
   title: string;
   artist: string;
   album: string;
@@ -86,18 +91,19 @@ export type ViewId =
   | "privateCloud"
   | "stats"
   | "settings"
-  | "listenTogether";
+  | "listenTogether"
+  | "plugins";
 
 export const navItems = [
   { id: "home" as const, label: "主页", icon: Home },
-  { id: "player" as const, label: "现在播放", icon: Music2 },
+  { id: "player" as const, label: "现在播放", icon: NowPlaying },
   { id: "local" as const, label: "本地音乐", icon: FolderSearch },
   { id: "liked" as const, label: "我喜欢", icon: Heart },
   { id: "history" as const, label: "播放历史", icon: History },
-  { id: "playlists" as const, label: "歌单", icon: Cloud },
-  { id: "artists" as const, label: "歌手", icon: Music2 },
+  { id: "playlists" as const, label: "歌单", icon: ListMusic },
+  { id: "artists" as const, label: "歌手", icon: Artists },
   { id: "explore" as const, label: "探索", icon: Compass },
-  { id: "daily" as const, label: "每日推荐", icon: Compass },
+  { id: "daily" as const, label: "每日推荐", icon: Daily },
   { id: "radar" as const, label: "私人漫游", icon: Radar },
   { id: "cloud" as const, label: "音乐云盘", icon: Cloud },
   { id: "stats" as const, label: "听歌统计", icon: BarChart3 },

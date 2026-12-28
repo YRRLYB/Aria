@@ -7,6 +7,7 @@ import {
   getBilibiliLikedTracks,
   getBilibiliLyrics,
   getBilibiliPlaylistTracks,
+  reportBilibiliPlayback,
   resolveBilibiliStreamMeta,
   resolveBilibiliVideoMeta,
   resolveBilibiliLink,
@@ -20,6 +21,7 @@ import { bilibiliManifest } from "./manifest";
 /** Bilibili source: anonymous search, DASH audio and optional CC subtitles. */
 export const bilibiliSource: MusicSource = {
   manifest: bilibiliManifest,
+  reportPlayback: reportBilibiliPlayback,
 
   async search({ query, mode, limit, offset }): Promise<SourceSearchPage> {
     if (mode !== "tracks") {

@@ -1,3 +1,5 @@
+import { isSecretField } from "./pluginConfig";
+
 export type BackupModuleKey = "eqPresets" | "playlists" | "preferences" | "desktopLyrics";
 
 export type BackupMergeStrategy = "merge" | "overwrite";
@@ -29,14 +31,41 @@ const FORBIDDEN_BACKUP_KEYS = new Set([
   "accessToken",
   "refreshToken",
   "turnCredential",
+  "encryptedAuth",
+  "encryptedConfig",
+  "headers",
+  "safeHeaders",
+  "localPath",
+  "__proto__",
+  "prototype",
+  "constructor",
 ]);
 
+function scrubUrl(value: string): string {
+  if (!/^(?:https?:\/\/|\/)/i.test(value)) return value;
+  const absolute = /^https?:\/\//i.test(value);
+  try {
+    const url = new URL(value, "https://backup.invalid");
+    if (url.pathname.includes("/api/plugins/resolved-stream/") || url.pathname.includes("/api/aria-room/")) return "";
+    url.username = "";
+    url.password = "";
+    for (const key of Array.from(url.searchParams.keys())) {
+      if (isSecretField(key) || /^(?:auth|sig|signature|key|sk|x-amz-.+)$/i.test(key)) url.searchParams.delete(key);
+    }
+    if (isSecretField(url.hash)) url.hash = "";
+    return absolute || value.startsWith("//") ? url.href : url.pathname + url.search + url.hash;
+  } catch {
+    return "";
+  }
+}
+
 function scrubForbiddenKeys(value: unknown): unknown {
+  if (typeof value === "string") return scrubUrl(value);
   if (Array.isArray(value)) return value.map(scrubForbiddenKeys);
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_BACKUP_KEYS.has(k) || /cookie|password|secret|credential/i.test(k)) continue;
+      if (FORBIDDEN_BACKUP_KEYS.has(k) || isSecretField(k)) continue;
       out[k] = scrubForbiddenKeys(v);
     }
     return out;
@@ -84,7 +113,7 @@ export function parseAndValidateBackup(raw: unknown): AriaBackupSnapshot {
     throw new Error("备份文件格式无效");
   }
   const record = obj as Partial<AriaBackupSnapshot>;
-  if (record.version !== 1 || !record.modules || typeof record.modules !== "object") {
+  if (record.version !== 1 || !record.modules || typeof record.modules !== "object" || Array.isArray(record.modules)) {
     throw new Error("不支持的 Aria 备份版本或结构缺失");
   }
   return {

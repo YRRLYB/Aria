@@ -2,6 +2,15 @@
 @import "./theme.css";
 @import "./dark.css";
 @import "./canvas.css";
+@import "./music-start.css";
+@import "./immersive.css";
+@import "./player.css";
+@import "./collections.css";
+@import "./home.css";
+@import "./chrome.css";
+
+/* Honor the in-app override even when the OS uses the opposite color scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color: var(--text-primary);
@@ -66,7 +75,7 @@ body {
 
 button,
 input {
-  font: inherit;
+  font-family: inherit;
 }
 
 img,
@@ -99,7 +108,17 @@ input[type="range"].player-range {
   color: var(--range-color, #171717);
   outline: none;
   cursor: pointer;
-  transition: background-size 150ms var(--ease-out);
+}
+
+input[type="range"].player-range:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+input[type="range"].player-range:focus-visible,
+input[type="range"].aria-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 input[type="range"].aria-range:hover,
@@ -526,8 +545,23 @@ textarea::selection,
   min-height: 0;
 }
 
-.player-detail-panel {
-  container-type: inline-size;
+.player-options-menu {
+  right: -3rem;
+  max-width: calc(100cqi - 1rem);
+  max-height: min(32rem, calc(100dvh - 14rem));
+  overscroll-behavior: contain;
+}
+
+@container (max-width: 29rem) {
+  .player-header-actions { gap: .15rem; }
+  .player-header-actions > button,
+  .player-header-actions > div > button { width: 2rem; height: 2rem; }
+  .player-header-actions .player-options-menu { right: -5rem; }
+}
+
+.player-artwork-pane .cover-fallback-caption {
+  bottom: 1.75rem;
+  overflow-wrap: anywhere;
 }
 
 .player-track-title {
@@ -856,6 +890,14 @@ textarea::selection,
   animation: aria-eq-c 0.86s ease-in-out -0.48s infinite;
 }
 
+/* Electron can hide the window before Chromium reports document.hidden.
+   Keep audio and the playback clock running, but stop decorative timelines. */
+.aria-stage[data-window-visible="false"] *,
+.aria-stage[data-window-visible="false"] *::before,
+.aria-stage[data-window-visible="false"] *::after {
+  animation-play-state: paused !important;
+}
+
 .aria-slow-marquee {
   display: block;
   width: 100%;
@@ -1106,9 +1148,7 @@ textarea::selection,
 }
 
 .aria-cover-breathe {
-  transition:
-    transform 420ms var(--ease-out),
-    box-shadow 420ms var(--ease-out);
+  transition: scale 240ms var(--ease-out);
 }
 
 .aria-confirm-sheet {
@@ -1136,6 +1176,7 @@ textarea::selection,
 
 @media (prefers-reduced-motion: reduce) {
   .aria-cover-breathe {
+    scale: none;
     transition: none;
   }
 
@@ -1226,85 +1267,6 @@ html[data-window-material="translucent"] {
   transform: scale(0.98);
 }
 
-.aria-immersive-ambient {
-  position: absolute;
-  inset: -12%;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.aria-ambient-orb-a,
-.aria-ambient-orb-b,
-.aria-ambient-orb-c {
-  position: absolute;
-  border-radius: 9999px;
-  transform: translate3d(0, 0, 0);
-  transition: background 900ms var(--ease-out);
-}
-
-.aria-immersive-ambient:not(.is-paused) .aria-ambient-orb-a,
-.aria-immersive-ambient:not(.is-paused) .aria-ambient-orb-b,
-.aria-immersive-ambient:not(.is-paused) .aria-ambient-orb-c {
-  will-change: transform;
-}
-
-.aria-ambient-orb-a {
-  left: -6%;
-  top: -8%;
-  width: 62%;
-  height: 62%;
-  animation: aria-ambient-drift-a 26s ease-in-out infinite alternate;
-}
-
-.aria-ambient-orb-b {
-  right: -8%;
-  bottom: -10%;
-  width: 58%;
-  height: 58%;
-  animation: aria-ambient-drift-b 33s ease-in-out infinite alternate;
-}
-
-.aria-ambient-orb-c {
-  left: 22%;
-  top: 24%;
-  width: 48%;
-  height: 48%;
-  animation: aria-ambient-drift-c 40s ease-in-out infinite alternate;
-}
-
-.aria-immersive-ambient.is-paused .aria-ambient-orb-a,
-.aria-immersive-ambient.is-paused .aria-ambient-orb-b,
-.aria-immersive-ambient.is-paused .aria-ambient-orb-c {
-  animation-play-state: paused;
-}
-
-@keyframes aria-ambient-drift-a {
-  from {
-    transform: translate3d(-2%, -2%, 0) scale(1);
-  }
-  to {
-    transform: translate3d(8%, 6%, 0) scale(1.1);
-  }
-}
-
-@keyframes aria-ambient-drift-b {
-  from {
-    transform: translate3d(2%, 2%, 0) scale(1.04);
-  }
-  to {
-    transform: translate3d(-7%, -6%, 0) scale(0.96);
-  }
-}
-
-@keyframes aria-ambient-drift-c {
-  from {
-    transform: translate3d(-4%, 4%, 0) scale(0.98);
-  }
-  to {
-    transform: translate3d(5%, -5%, 0) scale(1.08);
-  }
-}
-
 @keyframes aria-undo-countdown {
   from {
     transform: scaleX(1);
@@ -1317,12 +1279,4 @@ html[data-window-material="translucent"] {
 .aria-undo-bar {
   transform-origin: left center;
   animation: aria-undo-countdown 10s linear forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .aria-ambient-orb-a,
-  .aria-ambient-orb-b,
-  .aria-ambient-orb-c {
-    animation: none;
-  }
 }

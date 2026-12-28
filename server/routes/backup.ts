@@ -3,6 +3,15 @@ import { z } from "zod";
 import { getPrivateCloudInstance } from "../sources/privateCloudStore";
 import { getWebdavFileText, putWebdavFileText } from "../sources/webdav/client";
 import { HttpError } from "../utils/httpError";
+import { parseAndValidateBackup } from "../../src/lib/configBackup";
+
+function cleanBackup(value: unknown) {
+  try {
+    return parseAndValidateBackup(value);
+  } catch {
+    throw new HttpError(400, "备份文件格式无效", "INVALID_BACKUP");
+  }
+}
 
 const webdavSyncBodySchema = z.object({
   instanceId: z.string().trim().min(1).max(120),
@@ -33,7 +42,7 @@ export function createBackupRouter() {
         throw new HttpError(404, "未找到对应的 WebDAV 实例", "PRIVATE_CLOUD_NOT_FOUND");
       }
       const targetPath = sanitizeBackupRemotePath(parsed.remotePath);
-      const serialized = `${JSON.stringify(parsed.snapshot, null, 2)}\n`;
+      const serialized = `${JSON.stringify(cleanBackup(parsed.snapshot))}\n`;
       await putWebdavFileText(instance, targetPath, serialized);
       res.json({ ok: true, remotePath: targetPath, bytes: Buffer.byteLength(serialized, "utf8") });
     } catch (error) {
@@ -50,7 +59,7 @@ export function createBackupRouter() {
       }
       const targetPath = sanitizeBackupRemotePath(parsed.remotePath);
       const text = await getWebdavFileText(instance, targetPath);
-      const snapshot = JSON.parse(text) as unknown;
+      const snapshot = cleanBackup(text);
       res.json({ ok: true, remotePath: targetPath, snapshot });
     } catch (error) {
       next(error);

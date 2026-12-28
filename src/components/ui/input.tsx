@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Eye, EyeOff, Search, X } from "lucide-react";
+import { Eye, EyeOff, Search, X } from "@/components/icons/controls";
 import { cn } from "@/lib/utils";
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}

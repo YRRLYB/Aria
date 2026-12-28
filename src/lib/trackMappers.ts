@@ -4,13 +4,14 @@ import { BILIBILI_LYRICS_ENABLED } from "@/lib/features";
 import { formatDuration, normalizeQuality, readCachedLyrics } from "@/lib/playerPresentation";
 import { applyYoutubeCachedAudioMeta } from "@/lib/youtubeAudioMeta";
 import { readCachedArtworkOverride } from "@/lib/artworkOverrides";
+import { neteasePlayback } from "./neteasePlayback";
 import type { Track } from "@/data/music";
 
 const LOCAL_DEFAULT_WAVEFORM = [28, 42, 64, 38, 72, 54, 46, 82, 58, 36, 68, 48];
 const PROVIDER_DEFAULT_WAVEFORM = [24, 40, 66, 48, 78, 56, 36, 84, 62, 42, 70, 52];
 const DEFAULT_AVAILABLE_LEVELS: NonNullable<Track["availableLevels"]> = ["standard", "higher", "exhigh"];
 const LOCAL_PLACEHOLDER_LYRICS: Track["lyrics"] = [];
-const PROVIDER_PLACEHOLDER_LYRICS: Record<"netease" | "qq" | "bilibili" | "youtube" | "subsonic" | "webdav", Track["lyrics"]> = {
+const PROVIDER_PLACEHOLDER_LYRICS: Record<string, Track["lyrics"]> = {
   netease: [],
   qq: [],
   bilibili: [],
@@ -91,16 +92,19 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     track.source === "bilibili" ||
     track.source === "youtube" ||
     track.source === "subsonic" ||
-    track.source === "webdav"
-      ? track.source
+    track.source === "webdav" ||
+    track.source.startsWith("plugin:")
+      ? (track.source as Track["source"])
       : "netease";
-  const trackKey = `${source}:${track.id}`;
+  const trackKey = track.id.startsWith(`${source}:`) ? track.id : `${source}:${track.id}`;
+  const playback = source === "netease" ? neteasePlayback(trackKey, track.id, track.streamUrl)
+    : { providerId: track.id, streamUrl: track.streamUrl };
   const lyricsEnabled = source !== "bilibili" || BILIBILI_LYRICS_ENABLED;
   const cachedLyrics = lyricsEnabled ? readCachedLyrics(trackKey) : [];
 
   const uiTrack: Track = {
     id: trackKey,
-    providerId: track.id,
+    providerId: playback.providerId,
     privateCloudInstanceId: track.privateCloudInstanceId,
     albumId: track.albumId ?? null,
     artistIds: track.artistIds ?? EMPTY_ARTIST_IDS,
@@ -112,13 +116,11 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     duration: formatDuration(track.duration),
     quality: normalizeQuality(track.quality),
     source,
-    streamUrl: track.streamUrl
-      ? api.resolveUrl(track.streamUrl)
-      : source === "bilibili"
-        ? api.getSourceStreamUrl("bilibili", track.id)
-        : source === "youtube"
-          ? api.getSourceStreamUrl("youtube", track.id)
-          : undefined,
+    streamUrl: playback.streamUrl
+      ? api.resolveUrl(playback.streamUrl)
+      : source === "bilibili" || source === "youtube" || source.startsWith("plugin:")
+        ? api.getSourceStreamUrl(source, track.id)
+        : undefined,
     videoUrl: track.videoUrl
       ? api.resolveUrl(track.videoUrl)
       : source === "bilibili" || source === "youtube"
@@ -129,9 +131,13 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     coverUrl: track.coverUrl
       ? source === "subsonic" || source === "webdav"
         ? api.resolveUrl(track.coverUrl)
-        : source === "qq" || source === "bilibili" || source === "youtube"
-          ? api.getSourceCoverUrl(source, track.coverUrl)
-          : api.getNeteaseCoverUrl(track.coverUrl)
+        : source.startsWith("plugin:")
+          ? track.coverUrl.startsWith("/api/")
+            ? api.resolveUrl(track.coverUrl)
+            : source.startsWith("plugin:mf-") ? api.getSourceCoverUrl(source, track.coverUrl) : track.coverUrl
+          : source === "qq" || source === "bilibili" || source === "youtube"
+            ? api.getSourceCoverUrl(source, track.coverUrl)
+            : api.getNeteaseCoverUrl(track.coverUrl)
       : undefined,
     likedAt: track.likedAt ?? null,
     bpm: null,
@@ -143,7 +149,7 @@ export function providerTrackToUiTrack(track: ProviderTrack, index: number): Tra
     accent,
     waveform: PROVIDER_DEFAULT_WAVEFORM,
     lyricStatus: !lyricsEnabled ? "missing" : cachedLyrics.length ? "linked" : "searchable",
-    lyrics: !lyricsEnabled ? [] : cachedLyrics.length ? cachedLyrics : PROVIDER_PLACEHOLDER_LYRICS[source],
+    lyrics: !lyricsEnabled ? [] : cachedLyrics.length ? cachedLyrics : (PROVIDER_PLACEHOLDER_LYRICS[source] ?? LOCAL_PLACEHOLDER_LYRICS),
   };
   return source === "youtube" ? applyYoutubeCachedAudioMeta(uiTrack) : uiTrack;
 }

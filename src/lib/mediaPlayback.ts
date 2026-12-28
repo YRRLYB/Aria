@@ -1,3 +1,9 @@
+/** The official cut and the album version can have different lengths. */
+export function resumeMediaPosition(position: number, duration: number | null | undefined): number {
+  if (!Number.isFinite(position) || position <= 0) return 0;
+  return duration && Number.isFinite(duration) && duration > 0 && position >= duration - 0.15 ? 0 : position;
+}
+
 /** Ignore a superseded play request: changing sources or pausing can reject it later. */
 export function requestMediaPlayback(media: Pick<HTMLMediaElement, "play">, onFailure: (error: unknown) => void) {
   let active = true;

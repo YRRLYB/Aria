@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { assertMacBinary } = require("./lib/macho.cjs");
+const { verifyDesktopPlugins } = require("./lib/bundled-plugins.cjs");
 
 const ARCH_BY_ID = {
   1: "x64",
@@ -21,14 +22,17 @@ function appBundle(appOutDir) {
  * electronDist mix-up before the artifact is uploaded.
  */
 module.exports = async function afterPack(context) {
+  const resources = context.electronPlatformName === "darwin"
+    ? path.join(appBundle(context.appOutDir), "Contents", "Resources")
+    : path.join(context.appOutDir, "resources");
+  const unpacked = path.join(resources, "app.asar.unpacked");
+  await verifyDesktopPlugins(path.join(unpacked, "dist-plugins"));
   if (context.electronPlatformName !== "darwin") return;
   const arch = ARCH_BY_ID[context.arch] ?? String(context.arch);
   if (arch !== "x64" && arch !== "arm64") {
     throw new Error(`Unsupported macOS packaging architecture: ${arch}`);
   }
-  const appDir = appBundle(context.appOutDir);
-  const resources = path.join(appDir, "Contents", "Resources");
-  const unpacked = path.join(resources, "app.asar.unpacked");
+  const appDir = path.dirname(path.dirname(resources));
 
   const checks = [
     {

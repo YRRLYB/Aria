@@ -6,6 +6,17 @@ export const qqManifest: SourceManifest = {
   shortName: "QQ",
   version: "1.0.0",
   artworkHosts: ["gtimg.cn", "qpic.y.qq.com"],
+  traits: [
+    "source.core",
+    "source.video",
+    "auth.qr",
+    "auth.cookie",
+    "collection.liked",
+    "collection.playlists",
+    "discovery.daily",
+    "discovery.explore",
+    "media.lyrics",
+  ],
   capabilities: {
     searchModes: ["tracks", "artists", "playlists", "albums"],
     playback: true,
