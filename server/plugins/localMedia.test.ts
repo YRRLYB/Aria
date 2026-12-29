@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
@@ -41,7 +41,10 @@ describe("local media importer", () => {
     expect(script.allowedHosts).toEqual([]);
     const tracks = await manager.scanLocalMedia(script.id, songs);
     expect(tracks).toHaveLength(1);
-    expect(tracks[0]).toMatchObject({ path: path.join(map, "song.wav"), artist: "山谷", album: "osu!", title: "星夜", hasCover: true });
+    // macOS exposes its temporary directory via /var, which resolves to
+    // /private/var. The importer canonicalizes the user-selected directory.
+    const expectedAudio = await realpath(path.join(map, "song.wav"));
+    expect(tracks[0]).toMatchObject({ path: expectedAudio, artist: "山谷", album: "osu!", title: "星夜", hasCover: true });
     expect((await readOrExtractLocalCover(tracks[0], 320)).contentType).toBe("image/webp");
     expect((await manager.scanLocalMedia(script.id, songs))[0].id).toBe(tracks[0].id);
     await manager.setEnabled(script.id, false);
